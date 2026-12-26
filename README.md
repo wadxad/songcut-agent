@@ -1,0 +1,110 @@
+# Songcut Agent · 声帧
+
+用 LangGraph 编排录播选歌、剪辑和投稿前核验。程序在需要用户选择时暂停，将进度保存在 SQLite 中。桌面应用、命令行和其他前端都可以接入同一套流程。
+
+**Python 3.11+ · LangGraph · SQLite · Apache-2.0**
+
+本仓库提供工作流核心、中文与英文选歌指令解析、FFmpeg 剪辑工具和测试。可以离线运行，无需模型密钥或平台账号。自动识曲、推荐模型、桌面界面、封面制作和平台上传由接入方提供。示例使用指定的候选时间段。
+
+## 快速体验
+
+```sh
+git clone https://github.com/wadxad/songcut-agent.git
+cd songcut-agent
+python -m venv .venv
+```
+
+在 Windows PowerShell 中执行 `.\.venv\Scripts\Activate.ps1`，在 macOS 或 Linux 中执行 `source .venv/bin/activate`。然后安装并运行内置示例。
+
+```sh
+python -m pip install -e .
+python -m songcut_agent
+```
+
+示例列出三段模拟候选并选中第 1、3 段。你也可以执行 `python -m songcut_agent --pick "选第 1、2 首"`。
+
+### 用自己的录播剪两段
+
+把 FFmpeg 和 FFprobe 加入 PATH，确保 FFmpeg 带有 libx264 和 FLAC 编码器。下例需要至少 60 秒、同时包含音视频轨的本地录播，以及一个尚不存在的输出目录。
+
+```sh
+python -m songcut_agent recording.mp4 --range-ms 0 10000 --range-ms 20000 30000 --range-ms 40000 60000 --pick "1,3" --output cuts
+```
+
+时间单位是毫秒。命令从原视频中剪出 0–10 秒和 40–60 秒，生成 `cuts/clip-001.mkv` 和 `cuts/clip-003.mkv`。按第一条视频和音频轨转码，导出后校验时长。请使用你有权处理的本地素材。
+
+## 在应用中接入
+
+```python
+from songcut_agent import SongcutAgent
+from songcut_agent.selection import parse_selection
+
+# 识曲工具返回原录播时间线上的毫秒区间。
+with SongcutAgent("studio.sqlite") as agent:
+    step = agent.start("session-01", "projects")
+    assert step.action == "scan"
+    step = agent.resume(step, [(0, 10000), (20000, 30000), (40000, 60000)])
+    assert step.action == "select"
+
+# 可以关闭应用，等待用户答复，再用同一个线程 ID 继续。
+with SongcutAgent("studio.sqlite") as agent:
+    step = agent.current("session-01")
+    step = agent.resume(step, parse_selection("选第 1、3 首"))
+    assert step.action == "build"
+    projects = [step.intervals[i - 1] for i in step.selected]
+    print(projects)  # [(0, 10000), (40000, 60000)]
+    # 实际接入时，在项目保存成功后再回报 True。
+    assert agent.resume(step, True).action == "created"
+```
+
+同一个线程 ID 对应一次工作流。再次运行示例时请换一个 ID，或明确使用 `replace=True` 丢弃该线程的旧进度。每个项目使用独立 ID。需要多进程写入时，由宿主保证同一线程只有一个写入方。
+
+### 选曲与制作
+
+```mermaid
+flowchart LR
+    scan[分析录播] --> choose{用户选歌}
+    choose -->|projects 多选| build[建立项目] --> created[完成]
+    choose -->|produce 单选| clip[打开单曲]
+    clip -->|无成片| export[导出成片]
+    clip -->|已有成片| materials[补齐资料]
+    export --> materials
+    materials --> check[预检] --> approve{确认上传}
+    approve -->|否| declined[结束]
+    approve -->|是| upload[上传并填稿] --> review[人工复核与发布]
+```
+
+使用 `agent.start("song-01", "produce", recording=False, has_video=True)` 可从已有成片开始。若已有候选区间，传入 `intervals=[(start_ms, end_ms), ...]` 跳过扫描。
+
+| 当前 step.action | 宿主执行的操作 | resume 的第二个参数 |
+| --- | --- | --- |
+| scan | 分析录播或导入候选 | 按显示顺序排列的毫秒区间列表 |
+| select | 展示歌名、时间与理由并等待用户选择 | 从 1 开始的编号列表 |
+| build | 保存所选单曲或调用本地剪辑工具 | 成功后传 True |
+| open_clip | 打开或新建一首单曲 | 已有成片传 True，否则传 False |
+| export | 导出并检查成片 | 成功后传 True |
+| materials | 核对标题、封面等资料 | 齐备后传 True |
+| preflight | 核验文件、授权账号及投稿内容 | 通过后传 True |
+| confirm_upload | 展示本次投稿信息并取得用户明确答复 | True 或 False |
+| upload_draft | 调用宿主的授权填稿工具 | 已成功交给填稿工具后传 True |
+
+`created`、`declined` 和 `review` 是终点。最终发布由用户在平台完成。核心不会登录平台、自动提交稿件或在启动时自动执行待处理工具。
+
+### 失败恢复与数据边界
+
+- LangGraph 使用 `interrupt` 和 `Command(resume=...)` 等待外部结果。文件写入、媒体处理和上传放在图节点之外，避免节点恢复时重复调用。
+- 恢复前核对项目、候选顺序和素材版本。宿主应保存检查点 ID 和外部任务 ID，并在重试前确认操作是否已成功，尤其是上传。
+- 无效编号、过期回复和未成功的工具结果不会推进工作流。可用 `agent.current(thread_id)` 查看当前步骤。
+- 数据库保存线程 ID、时间区间、选择编号和步骤状态。请使用不含个人信息的 ID，将数据库放在本地受信任目录。
+
+## 测试
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+缺少 FFmpeg 或 FFprobe 时跳过实际剪辑测试。其余测试覆盖重启恢复、跨项目隔离、过期回复、编号校验和上传确认。
+
+## License
+
+[Apache License 2.0](LICENSE) · Copyright 2026 wadxad

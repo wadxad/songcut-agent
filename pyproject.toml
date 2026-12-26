@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "songcut-agent"
+version = "0.1.0"
+description = "Human-in-the-loop LangGraph workflows for selecting, cutting and preparing song clips"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{name = "wadxad"}]
+dependencies = [
+    "langgraph>=1.3.6,<2",
+    "langgraph-checkpoint-sqlite>=3.2.0,<4",
+]
+
+[project.urls]
+Repository = "https://github.com/wadxad/songcut-agent"
+
+[tool.setuptools.packages.find]
+where = ["src"]
