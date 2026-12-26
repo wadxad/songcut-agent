@@ -2,11 +2,12 @@
 
 [返回首页](../README.md) · [零基础学习教程](beginner.md) · [安装](#install) · [模拟选歌](#demo) · [剪出视频](#cut) · [参数速查](#options) · [排错](#errors)
 
-本手册适用于 **GitHub 开源版 0.1.0**。它在终端里运行，能把你给出的时间段剪成独立视频。安装依赖时通常需要联网，完成后可离线使用，无需填写 API 密钥或登录 B 站。
+本手册适用于 **GitHub 开源版 0.2.0**。它在终端里运行，能把你给出的时间段剪成独立视频。安装依赖时通常需要联网，完成后可离线使用，无需填写 API 密钥或登录 B 站。
 
 | 你想做什么 | 从哪里开始 |
 | --- | --- |
 | 第一次运行，手头没有录播 | [安装](#install)后跑[模拟选歌](#demo) |
+| 想看 Agent 改变下一步，或接入自己的模型 | [自主规划](#planner) |
 | 已经知道一首歌的起止时间 | [剪出第一段视频](#cut) |
 | 一场演出只想保留几首 | [一次剪出多段](#batch) |
 | 想让程序记住歌单，稍后继续选 | [分两次运行的练习](beginner.md) |
@@ -201,3 +202,49 @@ ffmpeg -n -v error -f lavfi -i "testsrc2=size=320x240:rate=24:duration=60" -f la
 - `python -m songcut_agent` 每次独立运行。命令行示例不会保存可跨次恢复的选歌记录。
 - `examples/first_workflow.py` 在当前目录使用 `lesson.sqlite` 保存练习进度。详见[零基础学习教程](beginner.md)。
 - 真实导出的 MKV 文件位于 `--output` 指定的目录。该工具不会把文件上传到视频平台。
+
+<a id="planner"></a>
+## 8. 使用自主规划循环
+
+在仓库根目录激活虚拟环境后运行 `python examples/plan_songs.py`。如果你看到第一次有 `retry_titles`、第二次没有，就跑通了[离线练习](beginner.md#planner)。这个例子不读取视频，也不联网。`python -m songcut_agent` 仍然运行前面的选歌和剪辑流程。
+
+### 把自己的模型接进来
+
+接入歌切应用时可以直接使用 `song_planner`。它提供[中文规划提示词和工具参数定义](../src/songcut_agent/songs.py)。你提供的 `chat` 函数接收两个参数，分别是提示词字符串和本轮请求字典，并返回解析好的 JSON 对象。以下示例假设你已经有 `chat` 和自己的工具实现。
+
+```python
+from songcut_agent import song_planner
+
+loop = song_planner(chat, max_turns=6)
+step = loop.start(
+    "复核待定歌名，跳过已建项目，只把疑似完整的列给我选",
+    {"类型": "录播", "可复核": 2, "候选数": 5},
+    tools=["retry_titles", "count_candidates", "show_candidates"],
+)
+```
+
+每轮只开放已实现且当前允许的工具。收到 `show_candidates` 时，按筛选参数展示候选、保留原编号，等待用户自己选择并结束此次规划。调用 `retry_titles` 时，先由应用确认联网范围，执行后再用 `resume` 交回统计结果。工具名和提示词不会自动安装识曲服务或调用平台接口。
+
+### 自定义一套工具
+
+从 [plan_songs.py](../examples/plan_songs.py) 的 `decide(request)` 开始改。把目标和工具说明交给模型，并让你的客户端将响应解析为一个 Python 字典。每次只返回一个动作。例如，模型要复核未建项目的片段时可以返回下面的 JSON。
+
+```json
+{"tool":"retry_titles","args":{"skip_existing":true}}
+```
+
+| 输入字段 | 含义 |
+| --- | --- |
+| `goal` | 这一次的用户目标 |
+| `context` | 宿主应用提供的当前状态，例如待核数量 |
+| `tools` | 本轮允许请求的工具名 |
+| `history` | 每一步的 `tool`、`args`、执行前的 `context` 和工具实际返回的 `result` |
+| `remaining` | 含本次在内的剩余规划次数 |
+
+1. 每个目标创建一个 `PlanningLoop(decide, schemas, max_turns=6)`。`schemas` 是工具名与可选布尔参数名元组的映射，例如 `{"scan": (), "retry_titles": ("skip_existing",)}`。把各工具含义、允许的参数写入模型指令。
+2. 用 `step = loop.start(goal, context, tools=["scan"])` 开始。`tools` 由你的应用决定，传空列表只允许提问或结束，省略则允许注册的全部工具。
+3. 如果 `step.done` 为假，检查 `step.action` 和 `step.args`，按应用权限执行。需要联网、计费或上传时先征求用户确认。用户取消时丢弃本次循环。不要把模型返回的字符串当作命令执行。
+4. 完成后用 `step = loop.resume(step, result, context, tools=available)` 交回真实结果、最新状态和下轮允许的工具，重复上一步。模型只能看到应用提供的数据。请先移除路径、密钥、原始字幕和无关隐私。
+5. `ask` 和 `finish` 必须带简短的 `message`，都会结束这次规划。达到上限、状态未变又重复调用同一工具时，返回 `limit`。无效参数、越权调用和重复提交旧步骤会抛出 `ValueError`。
+
+一个实例串行处理一个目标。默认最多调用规划函数 6 次，不限制工具内部的请求次数。规划使用内存检查点，退出后清空。跨次等待用户选歌和确认投稿可接入 [SongcutAgent 工作流](../README.md#在应用中接入)。

@@ -147,3 +147,25 @@ created | 本轮已完成，选中的编号为 1 3
 </details>
 
 **下一步**　想看到真实的 MKV 文件，可以跟着[使用手册剪第一段视频](usage.md#cut)。想进一步读源码，建议从[命令行入口](../src/songcut_agent/__main__.py)开始，再看[选歌解析](../src/songcut_agent/selection.py)、[工作流](../src/songcut_agent/workflow.py)和[剪辑工具](../src/songcut_agent/media.py)。
+
+<a id="planner"></a>
+## 7. 给 Agent 同一个目标，试两种结果
+
+你说「复核没把握的歌名，跳过已建项目，然后让我选」。程序还不知道有几首需要复核。它可以先看扫描结果，再决定要不要调用识曲工具。这个反复做决定、执行、看结果的过程，就是 **Agent Loop**。
+
+安装后在仓库根目录运行[这个练习](../examples/plan_songs.py)。
+
+```powershell
+.\.venv\Scripts\python.exe examples/plan_songs.py
+```
+
+macOS 或 Linux 使用 `.venv/bin/python examples/plan_songs.py`。程序会连续模拟两次，最后打印选歌提示后退出，无需输入编号。
+
+| 扫描返回了什么 | 下一步 | 什么时候停 |
+| --- | --- | --- |
+| 有 2 段待核 | 调用 `retry_titles`，跳过已建项目 | 复核后请你试听 |
+| 有 0 段待核 | 直接请你试听 | 立即停下 |
+
+打开练习源码，找到 `run(2)`，把 2 改成 0 再运行。两次结果现在应该一样了。试着找到 `decide` 的判断条件，看看它读的是哪一次工具结果。
+
+练习用几行规则代替模型，扫描和复核都用模拟数字。接入模型时，模型负责提出下一步，应用负责检查能不能做、征求必要的确认、执行工具并返回结果。比如你点了取消，应用就结束规划。想了解传给模型的内容，可以看[接口用法](usage.md#planner)。
