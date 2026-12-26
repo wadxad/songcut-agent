@@ -2,11 +2,11 @@
 
 [返回首页](../README.md) · [零基础学习教程](beginner.md) · [安装](#install) · [模拟选歌](#demo) · [剪出视频](#cut) · [参数速查](#options) · [排错](#errors)
 
-本手册适用于 **GitHub 开源版 0.8.0**。可以自动找音乐段，也能把你给出的时间段剪成独立视频。安装依赖和模型时通常需要联网，完成后可离线使用，无需填写 API 密钥或登录 B 站。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
+本手册适用于 **GitHub 开源版 0.9.0**。可以自动找音乐段，也能把你给出的时间段剪成独立视频。安装依赖和模型时通常需要联网，完成后可离线剪辑，无需填写 API 密钥或登录 B 站。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
 
 | 你想做什么 | 从哪里开始 |
 | --- | --- |
-| 自动找歌、按编号剪录播 | [CED 本地选曲](#ced) |
+| 自动找歌、按编号剪录播 | [内置 OneClick 与 CED](#ced) |
 | 第一次运行，手头没有录播 | [安装](#install)后跑[模拟选歌](#demo) |
 | 想看 Agent 改变下一步，或接入自己的模型 | [自主规划](#planner) |
 | 已经知道一首歌的起止时间 | [剪出第一段视频](#cut) |
@@ -17,9 +17,17 @@
 开源包不附带完整桌面工作台、自动识别歌名的曲库或投稿账号。`songcut-scan` 可以从音频找出候选区间。`python -m songcut_agent` 则使用示例或你填写的 `--range-ms` 区间。
 
 <a id="ced"></a>
-## CED 本地选曲
+## 内置 OneClick 与 CED
 
-**Windows 快速入口**　安装 Python 3.11+（含 Tk），[下载 ZIP](https://github.com/wadxad/songcut-agent/archive/refs/heads/main.zip) 并解压。双击 `Songcut.cmd`。首次会自动创建环境、安装依赖，第一次分析会下载并校验权重。选中本地视频后，等待候选列表，输入 `1,3` 就会导出第 1 和第 3 段。输出为录播同级新目录下的 MKV 文件。
+**Windows 快速入口**　安装 Python 3.11+（含 Tk），[下载 ZIP](https://github.com/wadxad/songcut-agent/archive/refs/heads/main.zip) 并解压。双击 `Songcut.cmd`。首次会自动创建环境、安装依赖，第一次分析会下载并校验权重。选中本地视频后，等待候选列表，输入 `1,3` 就会导出第 1 和第 3 段。输出为录播同级新目录下的 MKV 文件。可先输入 `S` 授权联网识曲，再选编号。直接回车退出。
+
+**本地分段**　无需另装 OneClick、TensorFlow 或配置 API。默认先用 [inaSpeechSegmenter 的语音／音乐模型](https://github.com/ina-foss/inaSpeechSegmenter)（约 6 MB）粗分，再用 CED 调整首尾、提示插话和补查歌声。内置实现每 100 毫秒在 CPU 上抽样，短静音可以合并，音乐超过 40 秒才进入粗选，前留 1 秒、后留 4 秒，合并邻近片段后保留超过 60 秒的区间。精修会改变切点。与独立 GPU 版的结果可能有差异。
+
+| 分段参数 | 适用场景 |
+| --- | --- |
+| `--backend auto` | 默认组合，INA 不可用或无候选时使用 CED，CED 不可用时保留已有 INA 分段 |
+| `--backend oneclick` | 只运行内置 INA，纯 CPU，不需要下载 CED |
+| `--backend ced` | 只用 CED，可检查短歌。`--device gpu` 也只运行 CED |
 
 **命令行入口**　在项目目录里建立并激活虚拟环境后，运行下面的命令。把录播文件名换成自己的路径，每次输出使用新的文件名或文件夹。
 
@@ -38,9 +46,20 @@ songcut-scan "录播.mp4" --interactive
 | `--device cpu` | 只需 `.[scan]`，使用 ONNX Runtime 和 [CED-Small](https://huggingface.co/mispeech/ced-small) 约 23 MB 权重 |
 | `--device gpu` | 在同一环境装好支持显卡的 CUDA 版 PyTorch，然后安装 `python -m pip install -e ".[scan,cuda]"`，使用 [CED-Base](https://huggingface.co/mispeech/ced-base) 约 343 MB 权重。强制 GPU 时不可用会给出错误 |
 
-权重由小米团队发布，模型卡标注 Apache-2.0。程序使用固定版本、校验 SHA-256，只读取 ONNX 或 safetensors，不执行模型仓库的脚本。默认缓存在 Windows 的 `%LOCALAPPDATA%\SongcutStudio\models`，其他平台通常在 `~/.cache/SongcutStudio/models`。离线使用前请用 `--setup` 预装目标设备对应的权重。首次下载如失败，请检查能否访问 Hugging Face。
+CED 权重由小米团队发布，模型卡标注 Apache-2.0。程序校验 SHA-256，只读取指定的 HDF5 数值、ONNX 或 safetensors。默认缓存在 Windows 的 `%LOCALAPPDATA%\SongcutStudio\models`，其他平台通常在 `~/.cache/SongcutStudio/models`。离线使用前请用 `--setup` 预装目标设备对应的权重。下载失败时请检查能否访问 GitHub Releases（INA）和 Hugging Face（CED）。只有一种模型时，可显式选择该后端避免重复下载。
 
-本地处理不上传音视频，**不需要 OneClick、DeepSeek、千问或者其他 API Key**。CED 以 8 秒窗口、4 秒步长分析歌声、音乐和说话，再结合停顿调首尾。列表中的百分比是符合条件的窗口占比。伴奏中带人声、长时间 BGM 或无明显停顿的串烧仍可能误判。建议先试听再投稿。
+本地处理不上传音视频，**无需 DeepSeek 或千问**。CED 以 8 秒窗口、4 秒步长分析歌声、音乐和说话，再结合停顿调首尾。列表中的百分比是符合条件的窗口占比。伴奏中带人声、长时间 BGM 或无明显停顿的串烧仍可能误判。建议先试听再投稿。
+
+### 可选联网查歌名
+
+双击入口在找不到 Node 时尝试安装独立的 Node 运行环境。命令行用户可运行以下命令，第二行表示同意向网易云发送音频指纹。
+
+```sh
+python -m pip install -e ".[scan,identify]"
+songcut-scan "录播.mp4" --identify --json "带歌名的候选.json"
+```
+
+首次识曲从 npm 获取 [ncm-audio-recognize 1.4.0](https://www.npmjs.com/package/ncm-audio-recognize/v/1.4.0) 的编码组件，校验后在本机运行。每个候选最多采样 3 处，每次从 12 秒窗口中提取 6 秒指纹。只提交指纹和匹配参数，无需填 Key。服务可用性取决于网易云，查询失败仍能剪辑。`matches` 保存待核实的歌名和歌手，不自动填入已确认歌名。用 `--setup --identify` 可提前下载组件和模型，不查询歌曲。
 
 <a id="install"></a>
 ## 1. 安装

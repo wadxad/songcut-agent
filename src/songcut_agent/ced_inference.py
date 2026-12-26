@@ -80,6 +80,16 @@ class CedBase:
             return torch.stack((vocals,scores[:,137],scores[:,0]),dim=1).cpu().tolist()
 
 
+def ort_call(function, *args, **kwargs):
+    """Normalize native runtime failures so another local backend can take over."""
+    try:
+        return function(*args, **kwargs)
+    except Exception as exc:
+        if not type(exc).__module__.startswith("onnxruntime."):
+            raise
+        raise RuntimeError(f"ONNX Runtime: {exc}") from exc
+
+
 class CedSmall:
     def __init__(self,path):
         import onnxruntime as ort
@@ -88,11 +98,11 @@ class CedSmall:
                 raise ValueError("CED-Small model checksum mismatch")
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = min(4,os.cpu_count() or 1)
-        self.session = ort.InferenceSession(str(path),sess_options=opts,providers=["CPUExecutionProvider"])
+        self.session = ort_call(ort.InferenceSession,str(path),sess_options=opts,providers=["CPUExecutionProvider"])
 
     def predict(self,pcm):
         import numpy as np
-        scores = self.session.run(["logits"],{"waveform":pcm.astype(np.float32)/32768})[0]
+        scores = ort_call(self.session.run,["logits"],{"waveform":pcm.astype(np.float32)/32768})[0]
         return np.column_stack((scores[:,VOCALS].max(1),scores[:,137],scores[:,0])).tolist()
 
 

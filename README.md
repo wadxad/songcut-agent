@@ -7,12 +7,12 @@
 ### Windows 用户从这里开始
 
 1. 安装 64 位 [Python 3.11 或更高版本](https://www.python.org/downloads/)，保留安装器的 Tcl/Tk 选项。
-2. [下载项目 ZIP](https://github.com/wadxad/songcut-agent/archive/refs/heads/main.zip)，解压后双击 `Songcut.cmd`。首次运行会联网安装依赖并校验 CED 权重。
-3. 选择录播，等本机列出候选时间，再输入想导出的编号，例如 `1,3`。按回车确认后，成片保存在录播旁的新文件夹中。直接回车只查看候选。
+2. [下载项目 ZIP](https://github.com/wadxad/songcut-agent/archive/refs/heads/main.zip)，解压后双击 `Songcut.cmd`。首次运行会联网安装依赖并校验 INA 和 CED 权重。
+3. 选择录播，等本机列出候选时间。想查歌名可输入 `S`，同意将每段最多 3 个音频指纹发给网易云。跳过识曲可直接输入编号，例如 `1,3`。成片保存在录播旁的新文件夹中，直接回车只查看候选。
 
-**自动找音乐段和导出不需要 OneClick、NVIDIA 显卡、API Key 或平台账号。** 默认轻量安装自带 CPU 推理和 FFmpeg 后备程序。有可用的 CUDA 版 PyTorch 与 safetensors 时可走 GPU。详见[设备选择和模型说明](docs/usage.md#ced)。
+**已内置 OneClick 兼容分段和指纹识曲，无需另装 OneClick。** 找音乐段和导出无需 NVIDIA 显卡、API Key 或平台账号。默认用 INA 在 CPU 上找音乐边界，再由 CED 检查歌声、插话和漏歌。CED 自动选择可用的 CUDA 环境或 CPU。详见[设备和识曲说明](docs/usage.md#ced)。
 
-这个入口提供本地分段和原画剪辑。歌声提示无法确认歌名或演唱者身份。完整对话工作台、在线识曲、画图和投稿需要接入方提供。
+这里整合了歌切用到的能力。原 OneClick 的 Web UI、完整对话工作台、画图和投稿服务未随包分发。指纹可能匹配到伴奏或翻唱，结果仅作候选。
 
 | 我想做什么 | 从这里开始 |
 | --- | --- |
@@ -25,7 +25,7 @@
 | 安装、剪一段真实视频，或查命令报错 | [使用手册 · 从安装到导出 MKV](docs/usage.md) |
 | 把选歌、制作和投稿前确认接进自己的应用 | [开发接入示例](#在应用中接入) |
 
-本仓库提供本机 CED 分段、自主规划循环 `PlanningLoop`、可恢复工作流 `SongcutAgent`、中英文选歌指令解析、FFmpeg 剪辑工具和测试。模型权重单独缓存，安装完成后可离线分段和剪辑。
+本仓库提供本机 OneClick 兼容分段、CED 复核、可选指纹识曲、自主规划循环 `PlanningLoop`、可恢复工作流 `SongcutAgent`、中英文选歌指令解析、FFmpeg 剪辑工具和测试。模型权重单独缓存，安装完成后可离线分段和剪辑。
 
 ## 快速体验
 

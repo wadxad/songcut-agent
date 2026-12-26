@@ -12,8 +12,13 @@ if not exist "%PY%" (
     if errorlevel 1 goto fail
 )
 "%PY%" -c "import sys; assert sys.version_info >= (3,11)" || goto fail
-if not exist ".venv\Scripts\songcut-scan.exe" (
+"%PY%" -c "import songcut_agent.oneclick, onnxruntime, h5py, onnx, imageio_ffmpeg" >nul 2>nul
+if errorlevel 1 (
     "%PY%" -m pip install -e ".[scan]" || goto fail
+)
+where node >nul 2>nul
+if errorlevel 1 (
+    "%PY%" -c "import nodejs_wheel" >nul 2>nul || "%PY%" -m pip install -e ".[identify]" || echo Optional Node unavailable. Local cuts still work.
 )
 "%PY%" -X utf8 -m songcut_agent.scan --interactive %*
 if errorlevel 1 goto fail

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "songcut-agent"
-version = "0.8.0"
+version = "0.9.0"
 description = "Human-in-the-loop LangGraph workflows for selecting, cutting and preparing song clips"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -18,7 +18,8 @@ dependencies = [
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.26,<2"]
-scan = ["numpy>=1.26,<3", "onnxruntime>=1.20,<2", "imageio-ffmpeg>=0.5,<1"]
+scan = ["numpy>=1.26,<3", "onnxruntime>=1.20,<2", "imageio-ffmpeg>=0.5,<1", "onnx>=1.16,<2", "h5py>=3.11,<4"]
+identify = ["nodejs-wheel>=22,<25"]
 cuda = ["torch>=2.3", "safetensors>=0.5,<1"]
 
 [project.scripts]
