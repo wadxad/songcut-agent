@@ -11,6 +11,8 @@ FILTERS = {'complete_only':'疑似完整且未标为不选', 'skip_existing':'�
 LABELS = {'count_candidates':'统计候选', 'show_candidates':'展示选歌列表',
           'scan':'综合选曲', 'local_scan':'本地分段', 'retry_titles':'复核待定歌名',
           'listen':'AI 复听',
+          'plan_video':'规划歌切形式和分镜', 'draw_board':'补画分镜',
+          'review_lyrics':'核对歌词时间轴', 'replace_cover':'更换封面',
           'sample':'制作小样', 'export':'导出正片', 'titles':'生成标题',
           'cover':'准备封面', 'check':'投稿预检'}
 SCHEMAS = {name: () for name in LABELS}
@@ -31,6 +33,11 @@ priority_only 仅优先试听。满足目标后直接展示，不能擅自放宽
 另可用 attention_only 只看疑点、listened_only 只看已复听、clean_only 只看复听后有演唱且清晰完整无明显插话无疑点的候选。
 仅要求有演唱时用 singing_only，仅要求无明显插话时用 no_talk_only，均只返回已复听的候选。可与 complete_only 组合。
 sample 制作小样，export 导出，titles 拟标题待用户选，cover 准备封面，check 本机投稿预检。
+单曲要求自主选择形式、制作多图或叙事歌切时，优先 plan_video 根据本曲内容选择形式并生成分镜文字。
+未授权形象生图时只能保留录播画面，不得通过别的工具绕过。已有分镜不重新规划。
+要求制作画面时再用 draw_board 补缺图，文字方案阶段不要画。需要封面时再用 cover，已有封面只在用户要求换时用 replace_cover。
+review_lyrics 用于核对或导入本机歌词时间轴，需要用户试听保存。插画版导出前若无单曲字幕，先完成分镜与封面再核对字幕。
+只要求换封面或校时，就只做对应的一项然后结束，不得擅自重做其他部分。取消或缺少授权时停下。
 除上述筛选及复核参数外 args 必须为空对象。缺少必要信息、需要用户选择标题或声明时用 ask。
 只能准备到预检，上传需用户另发“发布视频”并确认。不要虚构执行结果、发布状态或文件。"""
 

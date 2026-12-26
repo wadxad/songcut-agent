@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [零基础学习教程](beginner.md) · [安装](#install) · [模拟选歌](#demo) · [剪出视频](#cut) · [参数速查](#options) · [排错](#errors)
 
-本手册适用于 **GitHub 开源版 0.4.0**。它在终端里运行，能把你给出的时间段剪成独立视频。安装依赖时通常需要联网，完成后可离线使用，无需填写 API 密钥或登录 B 站。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
+本手册适用于 **GitHub 开源版 0.5.0**。它在终端里运行，能把你给出的时间段剪成独立视频。安装依赖时通常需要联网，完成后可离线使用，无需填写 API 密钥或登录 B 站。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
 
 | 你想做什么 | 从哪里开始 |
 | --- | --- |
@@ -282,3 +282,16 @@ print(part["start"] + note["cue_sec"] * 1000)  # 原录播第 52000 毫秒
 4. 检查 HTTP 状态后，将 SSE 响应逐行交给 `read_review(response.iter_lines(), duration_ms)`。返回值只保留上面示例中的五个字段。输出不完整、标签无效或定位越界时会抛出 `ValueError`。遇到失败请停止并核对用量，避免重复计费。
 5. 将意见按素材标识、区间和模型版本另存。交回规划器的结果可以只含已复听数、推荐数和疑点数。不要把音频、路径和密钥放入规划历史。
 6. 为 `count_candidates` 和 `show_candidates` 实现相应筛选。`attention_only` 看疑点，`listened_only` 看已有复听结果，`singing_only` 和 `no_talk_only` 分别筛有演唱和无明显插话的复听结果。`clean_only` 只保留已复听且无疑点的候选。展示时保留原编号，让用户试听确认。
+
+<a id="direction"></a>
+## 10. 选择歌切形式与单项调整
+
+[形式规划模块](../src/songcut_agent/direction.py) 提供中文提示词与结果校验，宿主负责选择模型、判断授权、调用画图工具和渲染。命令行剪辑流程仍可离线运行。
+
+1. 从项目设置读取是否允许使用形象，默认关闭。未授权时让宿主只使用现场画面。已授权时，先告知用户将送往模型的歌曲信息、备注、字幕范围和费用。
+2. 用 `DIRECTION` 配合可用镜头类型和上下文请求方案。典型形式有 `pv`（6 镜）、`mv`（8 镜，含开端、转折和结局）、`live` 和 `concert`。后两种不生成分镜原画。
+3. 调用 `validate_direction(data, allowed=allowed, kinds=kinds, narrative=has_story_context)`。传入本次允许的形式、镜头类型和是否有叙事依据。镜头只保留类型和描述。文件、切点和执行权限由宿主管理。
+4. 将 `plan_video`、`draw_board`、`cover` 按当前项目状态分轮开放。每次生成图片前重新检查形象权限，确认参考图、服务和张数。切勿把模型生成的路径用作参考图。原画完成后保存结果，只补缺图。
+5. 只想单独调整时可开放 `replace_cover` 或 `review_lyrics`。前者应保留成片和分镜，后者使用用户已有的字幕进行校时并请求试听确认。
+
+运行 `python -m unittest discover -s tests -p test_direction.py` 可离线验证方案格式与工具范围。

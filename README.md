@@ -9,6 +9,7 @@
 | 零基础学 Agent，弄懂程序怎么等我选歌、记住进度 | [入门教程 · 关掉程序后继续选歌](docs/beginner.md) |
 | 让 Agent 根据实际结果决定下一步 | [自主规划练习](docs/beginner.md#planner) · [接入自己的模型](docs/usage.md#planner) |
 | 通过音频检查演唱、插话和缺段 | [复听接口与离线练习](docs/usage.md#listening) |
+| 让 Agent 选择多图 PV、叙事 MV 或现场形式 | [歌切形式与权限](docs/usage.md#direction) |
 | 用其他 Agent 查候选、提请建项目 | [MCP 接入手册和只读演示](docs/mcp.md) |
 | 安装、剪一段真实视频，或查命令报错 | [使用手册 · 从安装到导出 MKV](docs/usage.md) |
 | 把选歌、制作和投稿前确认接进自己的应用 | [开发接入示例](#在应用中接入) |
