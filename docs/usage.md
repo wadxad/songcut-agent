@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [零基础学习教程](beginner.md) · [安装](#install) · [模拟选歌](#demo) · [剪出视频](#cut) · [参数速查](#options) · [排错](#errors)
 
-本手册适用于 **GitHub 开源版 0.6.0**。它在终端里运行，能把你给出的时间段剪成独立视频。安装依赖时通常需要联网，完成后可离线使用，无需填写 API 密钥或登录 B 站。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
+本手册适用于 **GitHub 开源版 0.7.0**。它在终端里运行，能把你给出的时间段剪成独立视频。安装依赖时通常需要联网，完成后可离线使用，无需填写 API 密钥或登录 B 站。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
 
 | 你想做什么 | 从哪里开始 |
 | --- | --- |
@@ -296,3 +296,24 @@ print(part["start"] + note["cue_sec"] * 1000)  # 原录播第 52000 毫秒
 6. 单独调整封面或歌词时可开放 `replace_cover` 或 `review_lyrics`。前者应保留成片和分镜，后者使用用户已有的字幕进行校时并请求试听确认。
 
 运行 `python -m unittest discover -s tests -p test_direction.py` 可离线验证方案格式与工具范围。
+
+<a id="refinement"></a>
+## 11. 离线精修分段与识曲采样
+
+[refinement.py](../src/songcut_agent/refinement.py) 只处理毫秒区间和文字，音频解码、音乐检测、转写与联网识曲由接入方提供。可先用下面的例子看看怎样缩短静音留白。
+
+```python
+from songcut_agent.refinement import refine_intervals, sample_windows
+
+raw = [{"start": 0, "end": 45000, "song": ""}]
+parts = refine_intervals(raw, transcript=[], quiet=[(0, 3000), (41000, 45000)],
+                         duration=45000, protected=[])
+print(parts[0]["start"], parts[0]["end"])  # 2650 41650
+print(sample_windows(parts[0]["start"], parts[0]["end"], retry=True))
+```
+
+传入按时间排列、互不重叠的音乐区间。`transcript` 每行是 `[起点, 终点, 文字]`，`quiet` 来自本地音量分析。将已选用或已人工调整的起止值作为元组放入 `protected`。返回的 `raw_span` 记录调整前的区间，输入列表保持原样。
+
+连唱拆分需要明显停顿和换歌提示，或较长停顿及两侧不同的重复唱句。漏歌补查从原区间外寻找有多句重复的连续转写，可用 `recover=False` 关闭。结果都是候选，仍需试听。宿主更新候选后应按区间重新匹配选中项，不沿用旧编号。
+
+`sample_windows` 返回互不重叠的 12 秒采样起点，传入 `lines` 和 `speech` 可优先选转写较多、较少语音干扰的位置。建议先查前 3 处，证据不足时再查其余位置。`retry=True` 会改变优先顺序。调用联网服务前说明发送内容和次数。自主规划器中的 `refine` 对应本机精修，`scan` 可以包含精修和联网识曲，`retry_titles` 只改歌名资料。

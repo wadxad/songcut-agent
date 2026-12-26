@@ -9,7 +9,7 @@ FILTERS = {'complete_only':'疑似完整且未标为不选', 'skip_existing':'�
            'attention_only':'有疑点', 'listened_only':'已复听', 'clean_only':'复听推荐',
            'singing_only':'复听有演唱', 'no_talk_only':'复听无明显插话'}
 LABELS = {'count_candidates':'统计候选', 'show_candidates':'展示选歌列表',
-          'scan':'综合选曲', 'local_scan':'本地分段', 'retry_titles':'复核待定歌名',
+          'scan':'综合选曲', 'local_scan':'本地分段', 'refine':'精修分段', 'retry_titles':'复核待定歌名',
           'listen':'AI 复听',
           'plan_video':'规划歌切形式和分镜', 'draw_board':'补画分镜',
           'auto_intro':'判断精彩前置', 'background':'准备正片背景',
@@ -23,7 +23,9 @@ GUIDE = """你为当前一个歌切项目规划下一步。按 goal 的要求和
 每次仅输出 {"tool":"工具名","args":{},"message":"简短提示"}，禁止输出其他字段。
 tools 是这轮允许的工具，另可用 ask 提问或 finish 总结，二者必须给出 message，均结束本轮任务。
 remaining 包含本次调用。咨询、否定、含糊或要求切换录播时不要操作。只做用户要求的事，已有成果不要重做。
-scan 综合选曲并评估完整度，local_scan 只在本机分段，不判断完整度。没有候选又要挑歌时优先 scan。
+scan 综合选曲，含切点精修、疑似连唱拆分、漏歌补查和低把握歌名换位置复核。没有候选又要挑歌时优先 scan。
+local_scan 只在本机找音乐区间。明确要求离线精修分段、查漏歌或拆连唱用 refine，结合本机转写和停顿，可能改变候选编号。
+scan 自带精修，不重复调用 refine。精修后展示候选重新选择，不能按旧编号执行。仅复核歌名禁止改动分段。
 retry_titles 只复核可复核的歌名，用户要求跳过已做时设 skip_existing=true。不要用扫描代替复核。
 listen 仅在明确要求听原声、复听或评估音质和插话时用。需用户确认上传候选音频，已建及已复听的自动跳过。
 仅复听有疑点片段可设 attention_only=true。识别歌名不需要 listen。要求离线时禁止 listen。
