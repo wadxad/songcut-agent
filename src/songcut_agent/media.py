@@ -6,9 +6,20 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .workflow import Step
+from .ced_inference import ffmpeg
 
 
 def duration_ms(source: Path) -> int:
+    if not shutil.which("ffprobe"):
+        # The imageio binary is sufficient on a clean machine, without ffprobe.
+        result = subprocess.check_output([ffmpeg(),"-v","error","-nostdin","-i",str(source.resolve(strict=True)),
+            "-map","0:a:0","-c","copy","-progress","pipe:1","-f","null","-"],
+            text=True,timeout=600)
+        times = [int(s.split("=")[1]) for s in result.splitlines()
+                 if s.startswith("out_time_us=") and s.split("=")[1].isdigit()]
+        if not times:
+            raise ValueError("Cannot measure the recording duration")
+        return round(max(times)/1000)
     data = subprocess.check_output([
         "ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type",
         "-of", "json", str(source.resolve(strict=True)),
@@ -38,7 +49,7 @@ def export_selection(step: Step, source: Path, output: Path) -> list[Path]:
             name = f"clip-{number:03d}.mkv"
             target = Path(temp) / name
             subprocess.run([
-                "ffmpeg", "-nostdin", "-v", "error", "-n",
+                ffmpeg(), "-nostdin", "-v", "error", "-n",
                 "-ss", f"{start / 1000:.3f}", "-i", str(source),
                 "-t", f"{(end - start) / 1000:.3f}", "-map", "0:v:0", "-map", "0:a:0",
                 "-map_metadata", "-1", "-map_chapters", "-1",

@@ -4,6 +4,16 @@
 
 **Python 3.11+ · LangGraph · SQLite · Apache-2.0**
 
+### Windows 用户从这里开始
+
+1. 安装 64 位 [Python 3.11 或更高版本](https://www.python.org/downloads/)，保留安装器的 Tcl/Tk 选项。
+2. [下载项目 ZIP](https://github.com/wadxad/songcut-agent/archive/refs/heads/main.zip)，解压后双击 `Songcut.cmd`。首次运行会联网安装依赖并校验 CED 权重。
+3. 选择录播，等本机列出候选时间，再输入想导出的编号，例如 `1,3`。按回车确认后，成片保存在录播旁的新文件夹中。直接回车只查看候选。
+
+**自动找音乐段和导出不需要 OneClick、NVIDIA 显卡、API Key 或平台账号。** 默认轻量安装自带 CPU 推理和 FFmpeg 后备程序。有可用的 CUDA 版 PyTorch 与 safetensors 时可走 GPU。详见[设备选择和模型说明](docs/usage.md#ced)。
+
+这个入口提供本地分段和原画剪辑。歌声提示无法确认歌名或演唱者身份。完整对话工作台、在线识曲、画图和投稿需要接入方提供。
+
 | 我想做什么 | 从这里开始 |
 | --- | --- |
 | 零基础学 Agent，弄懂程序怎么等我选歌、记住进度 | [入门教程 · 关掉程序后继续选歌](docs/beginner.md) |
@@ -15,7 +25,7 @@
 | 安装、剪一段真实视频，或查命令报错 | [使用手册 · 从安装到导出 MKV](docs/usage.md) |
 | 把选歌、制作和投稿前确认接进自己的应用 | [开发接入示例](#在应用中接入) |
 
-本仓库提供自主规划循环 `PlanningLoop`、可恢复工作流 `SongcutAgent`、中英文选歌指令解析、FFmpeg 剪辑工具和测试。可以离线运行，无需模型密钥或平台账号。模型、自动识曲、桌面界面、封面制作和平台上传由接入方提供。
+本仓库提供本机 CED 分段、自主规划循环 `PlanningLoop`、可恢复工作流 `SongcutAgent`、中英文选歌指令解析、FFmpeg 剪辑工具和测试。模型权重单独缓存，安装完成后可离线分段和剪辑。
 
 ## 快速体验
 

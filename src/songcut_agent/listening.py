@@ -89,6 +89,8 @@ def read_review(lines, duration_ms: int) -> dict:
 def concerns(part: dict, note: dict | None = None) -> list[str]:
     """Non-destructive attention flags. Never use them to move cut points."""
     flags = []
+    if not note and part.get("ced",{}).get("risk"):
+        flags.append("CED 提醒复听")
     if part["end"] - part["start"] >= 480_000:
         flags.append("长段，留意连唱")
     if part.get("verdict") == "不选":

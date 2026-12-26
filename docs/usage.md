@@ -2,10 +2,11 @@
 
 [返回首页](../README.md) · [零基础学习教程](beginner.md) · [安装](#install) · [模拟选歌](#demo) · [剪出视频](#cut) · [参数速查](#options) · [排错](#errors)
 
-本手册适用于 **GitHub 开源版 0.7.0**。它在终端里运行，能把你给出的时间段剪成独立视频。安装依赖时通常需要联网，完成后可离线使用，无需填写 API 密钥或登录 B 站。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
+本手册适用于 **GitHub 开源版 0.8.0**。可以自动找音乐段，也能把你给出的时间段剪成独立视频。安装依赖和模型时通常需要联网，完成后可离线使用，无需填写 API 密钥或登录 B 站。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
 
 | 你想做什么 | 从哪里开始 |
 | --- | --- |
+| 自动找歌、按编号剪录播 | [CED 本地选曲](#ced) |
 | 第一次运行，手头没有录播 | [安装](#install)后跑[模拟选歌](#demo) |
 | 想看 Agent 改变下一步，或接入自己的模型 | [自主规划](#planner) |
 | 已经知道一首歌的起止时间 | [剪出第一段视频](#cut) |
@@ -13,7 +14,33 @@
 | 想让程序记住歌单，稍后继续选 | [分两次运行的练习](beginner.md) |
 | 想接入识曲服务、自己的界面或投稿工具 | [开发接入示例](../README.md#在应用中接入) |
 
-开源包不附带桌面窗口、自动识曲服务或投稿账号。看到 `scan` 表示工作流需要候选区间。命令行从内置示例或你填写的 `--range-ms` 读取这些区间。
+开源包不附带完整桌面工作台、自动识别歌名的曲库或投稿账号。`songcut-scan` 可以从音频找出候选区间。`python -m songcut_agent` 则使用示例或你填写的 `--range-ms` 区间。
+
+<a id="ced"></a>
+## CED 本地选曲
+
+**Windows 快速入口**　安装 Python 3.11+（含 Tk），[下载 ZIP](https://github.com/wadxad/songcut-agent/archive/refs/heads/main.zip) 并解压。双击 `Songcut.cmd`。首次会自动创建环境、安装依赖，第一次分析会下载并校验权重。选中本地视频后，等待候选列表，输入 `1,3` 就会导出第 1 和第 3 段。输出为录播同级新目录下的 MKV 文件。
+
+**命令行入口**　在项目目录里建立并激活虚拟环境后，运行下面的命令。把录播文件名换成自己的路径，每次输出使用新的文件名或文件夹。
+
+```sh
+python -m pip install -e ".[scan]"
+songcut-scan --setup --device cpu
+songcut-scan "录播.mp4" --json "候选.json"
+songcut-scan "录播.mp4" --interactive
+```
+
+`--interactive` 会在这次分析后等待选段。也可以用 `--pick 1,3 --output "成片"` 执行已选编号。每次调用都会重新分析，换设备或模型后请再次确认编号。没有系统 FFmpeg 时尝试使用 `imageio-ffmpeg` 提供的程序。
+
+| 运行方式 | 需要准备什么 |
+| --- | --- |
+| 默认 `auto` | 可用 CUDA、PyTorch 和 safetensors 时优先用 GPU，无法使用时回退 CPU |
+| `--device cpu` | 只需 `.[scan]`，使用 ONNX Runtime 和 [CED-Small](https://huggingface.co/mispeech/ced-small) 约 23 MB 权重 |
+| `--device gpu` | 在同一环境装好支持显卡的 CUDA 版 PyTorch，然后安装 `python -m pip install -e ".[scan,cuda]"`，使用 [CED-Base](https://huggingface.co/mispeech/ced-base) 约 343 MB 权重。强制 GPU 时不可用会给出错误 |
+
+权重由小米团队发布，模型卡标注 Apache-2.0。程序使用固定版本、校验 SHA-256，只读取 ONNX 或 safetensors，不执行模型仓库的脚本。默认缓存在 Windows 的 `%LOCALAPPDATA%\SongcutStudio\models`，其他平台通常在 `~/.cache/SongcutStudio/models`。离线使用前请用 `--setup` 预装目标设备对应的权重。首次下载如失败，请检查能否访问 Hugging Face。
+
+本地处理不上传音视频，**不需要 OneClick、DeepSeek、千问或者其他 API Key**。CED 以 8 秒窗口、4 秒步长分析歌声、音乐和说话，再结合停顿调首尾。列表中的百分比是符合条件的窗口占比。伴奏中带人声、长时间 BGM 或无明显停顿的串烧仍可能误判。建议先试听再投稿。
 
 <a id="install"></a>
 ## 1. 安装

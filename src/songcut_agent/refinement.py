@@ -1,6 +1,7 @@
 """Offline fusion of music windows, quiet intervals and timed transcript cues (ms)."""
 from collections import Counter
 import re
+from . import ced
 
 
 _CHANGE = re.compile(r"下一首|接下[來来](?:唱|是|[給给])|再[來来]一首|[换換]一首|下面一首|下首歌|唱完了")
@@ -17,16 +18,19 @@ def _hooks(rows):
     return {key for key, n in _phrases(rows).items() if 2 <= n <= 8}
 
 
-def _breaks(start, end, rows, quiet):
+def _breaks(start, end, rows, quiet, frames):
     """Do not equate a long interlude with a change of song."""
     if end-start < 150_000:
         return []
     cuts = []
     last = start
-    for x, y in quiet:
+    anchors = [(x,y,False) for x,y in quiet]
+    if frames:
+        anchors.extend((a,b,True) for a,b in ced.interruptions(frames,start,end))
+    for x, y, talking in sorted(anchors):
         if y-x < 1100 or x-last < 60_000 or end-y < 60_000:
             continue
-        if any(a < y-300 and b > x+300 for a,b,_ in rows):
+        if not talking and any(a < y-300 and b > x+300 for a,b,_ in rows):
             continue
         before = [r for r in rows if last <= r[0] < x]
         after = [r for r in rows if y <= r[0] < end]
@@ -37,9 +41,13 @@ def _breaks(start, end, rows, quiet):
             continue
         announcement = any(_CHANGE.search(s) for a,b,s in rows if x-12_000 <= a <= y+8000)
         independent = y-x >= 4000 and min(len(old),len(new)) >= 2 and end-last >= 270_000
-        if not announcement and not independent:
+        if not announcement and (talking or not independent):
             continue
-        cuts.append((x+550, y-350, "换歌提示与停顿" if announcement else "两组独立重复唱句与停顿"))
+        if frames and any(ced.describe(frames,u,v).get("vocal_pct",0)<8
+                          for u,v in ((last,x),(y,end))):
+            continue
+        reason = "换歌提示与停顿" if announcement else "两组独立重复唱句与停顿"
+        cuts.append((x+550, y-350, "CED 说话段与换歌提示" if talking else reason))
         last = y-350
     return cuts
 
@@ -54,7 +62,7 @@ def _edges(start, end, rows, quiet, lower, upper):
     for x,y in quiet:
         if y-x < 600:
             continue
-        if x <= start <= y and 950 <= y-start <= 4500:
+        if x <= start <= y and 950 <= y-start <= 5500:
             left = max(start, y-350)
         elif start-2100 <= y < start and any(y-400 <= a < start-200 for a,_ in head):
             left = max(lower, y-350)
@@ -89,7 +97,7 @@ def _missed(gaps, rows, quiet):
                 group.append((a,b,key))
 
 
-def refine_intervals(items, transcript, quiet, duration, *, protected=(), recover=True):
+def refine_intervals(items, transcript, quiet, duration, *, protected=(), recover=True, frames=()):
     """Return new records without editing the inputs. Pass ordered, non-overlapping
     music and quiet spans, and protect user-owned windows by (start, end).
     """
@@ -112,7 +120,7 @@ def refine_intervals(items, transcript, quiet, duration, *, protected=(), recove
         nearby = [r for r in rows if r[0] < b+3000 and r[1] > a-3000]
         pauses = [(x,y) for x,y in quiet if x <= b+3000 and y >= a-3000]
         start,end = _edges(a,b,nearby,pauses,lo,hi)
-        splits = _breaks(start,end,nearby,pauses)
+        splits = _breaks(start,end,nearby,pauses,frames)
         for left,right,why in [*splits,(end,end,"")]:
             part = dict(item,start=start,end=left)
             if splits or (start,left)!=(a,b):
@@ -132,14 +140,23 @@ def refine_intervals(items, transcript, quiet, duration, *, protected=(), recove
         for a,b in _missed(gaps,rows,quiet):
             out.append(dict(start=a,end=b,song="",origin="转写补查",refinement="疑似漏歌",
                             reason="原音乐段外有重复唱句，需试听核对是否为清唱或背景播放。"))
+        if frames:
+            for a,b in ced.recover_singing(frames,gaps,rows,quiet):
+                if not any(s["start"] < b and s["end"] > a for s in out):
+                    out.append(dict(start=a,end=b,song="",origin="CED 补查",refinement="疑似漏歌",
+                                    reason="检测到持续歌声，请试听确认是否清唱、短歌或背景播放。"))
+    for part in out:
+        part.pop("ced",None)
+        if frames:
+            part["ced"] = ced.describe(frames,part["start"],part["end"])
     return sorted(out,key=lambda s:s["start"])
 
 
-def sample_windows(start, end, *, lines=(), speech=(), retry=False, limit=5):
+def sample_windows(start, end, *, lines=(), speech=(), retry=False, limit=5, vocals=(), talking=()):
     """Space out 12 second probes, preferring dense text without long speech cues."""
     if end-start < 12_000:
         return []
-    if 24_000 <= end-start < 36_000:
+    if not talking and not vocals and 24_000 <= end-start < 36_000:
         return [start,end-12_000][:limit]
     order = (.19,.81,.45,.65,.32) if retry else (.36,.67,.52,.18,.83)
     selected = []
@@ -148,10 +165,15 @@ def sample_windows(start, end, *, lines=(), speech=(), retry=False, limit=5):
         spread = min(8000,(end-start)//16)
         options = [p for p in range(max(start,point-spread),min(end-12_000,point+spread)+1,1000)]
         options += [point,start,end-12_000]
+        for a,b in vocals:
+            options.extend(p for p in (a,(a+b)//2-6000,b-12000) if start<=p<=end-12000)
         def rank(p):
             cues = sum(1 for a,b,*_ in lines if a < p+12_000 and b > p)
             talk = sum(max(0,min(p+12_000,b)-max(p,a)) for a,b in speech)
-            return min(cues,4)*1200 - min(12_000,talk)*.6 - abs(p-point)*.3
+            singing = sum(max(0,min(p+12_000,b)-max(p,a)) for a,b in vocals)
+            chatter = sum(max(0,min(p+12_000,b)-max(p,a)) for a,b in talking)
+            distance = min(abs(p-point),30000) if vocals or talking else abs(p-point)
+            return min(cues,4)*1200 - min(12_000,talk)*.6 - distance*.3 + singing*.8 - chatter*1.5
         valid = [p for p in options if all(abs(p-v) >= 12_000 for v in selected)]
         if not valid or len(selected) >= limit:
             continue
