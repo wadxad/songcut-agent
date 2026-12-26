@@ -1,5 +1,6 @@
 """Opt-in audio review. This module never opens files or makes network requests."""
 import base64
+import hashlib
 import json
 
 
@@ -17,6 +18,12 @@ integrity 选 疑似完整/可能缺段/待核，仅在演唱有自然开头和�
 talk 判断演唱期间的插话，选 未见明显/短句/频繁/待核。sound 选 清晰/噪声/削波/待核。
 cue_sec 是最值得人工复查的位置相对于这段音频起点的整数秒，优先标出插话、缺段或噪声，无疑点或无法定位填 null。
 不要输出其他字段，不确定时用待核。"""
+
+
+def note_key(root: dict, part: dict) -> str:
+    """Stable key shared by the desktop reviewer and read-only tools."""
+    payload = [1, MODEL, root.get("identity"), part["start"], part["end"]]
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 def audio_request(mp3: bytes) -> dict:
