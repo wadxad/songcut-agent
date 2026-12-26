@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "songcut-agent"
-version = "0.9.0"
+version = "1.0.0"
 description = "Human-in-the-loop LangGraph workflows for selecting, cutting and preparing song clips"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -20,14 +20,24 @@ dependencies = [
 mcp = ["mcp>=1.26,<2"]
 scan = ["numpy>=1.26,<3", "onnxruntime>=1.20,<2", "imageio-ffmpeg>=0.5,<1", "onnx>=1.16,<2", "h5py>=3.11,<4"]
 identify = ["nodejs-wheel>=22,<25"]
+desktop = [
+    "PySide6>=6.8,<7", "requests>=2.32,<3", "Pillow>=11,<14",
+    "opencv-python-headless>=4.11,<5", "ffmpeg-binaries==1.1.0",
+    "playwright>=1.56,<2",
+]
+whisper = ["openai-whisper>=20240930"]
 cuda = ["torch>=2.3", "safetensors>=0.5,<1"]
 
 [project.scripts]
 songcut-mcp = "songcut_agent.mcp_server:main"
 songcut-scan = "songcut_agent.scan:main"
+songcut-desktop = "songcut_desktop.__main__:main"
 
 [project.urls]
 Repository = "https://github.com/wadxad/songcut-agent"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+songcut_desktop = ["assets/*.svg"]

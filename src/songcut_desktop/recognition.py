@@ -1,0 +1,361 @@
+"""综合选曲中的补查。联网前由工作台一次性说明服务和数据范围。"""
+import copy
+import ctypes
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+from collections import Counter
+from functools import lru_cache
+from difflib import SequenceMatcher
+
+import requests
+from . import core as c
+from . import selection
+from . import providers as ai
+from songcut_agent.refinement import sample_windows
+from songcut_agent import fingerprint as ncm
+
+
+def fingerprint_tools(cfg):
+    node=ncm.node()
+    if not node:return None
+    js=Path(cfg.get('segmenter') or '.')/'music'/'ncm_recognize.js'
+    if cfg.get('segmenter') and js.is_file() and (js.parent/'node_modules/ncm-audio-recognize/src/sandbox.bundle.cjs').is_file():
+        return node,js
+    return node,None
+
+
+def sample_starts(seg, lines=(), *, retry=False):
+    events=seg.get('ced',{})
+    return sample_windows(*c.interval(seg),lines=lines,speech=seg.get('speech',[]),
+                          retry=retry,limit=5 if lines or retry else 3,
+                          vocals=events.get('vocals',()),talking=events.get('speech',()))
+
+
+def fingerprint(source,start,tools):
+    node,js=tools
+    if js is None:
+        hit=ncm.match(ncm.encode(source,start,c.MODELS,node))
+        if hit:
+            name=selection.clean_title(hit['song'])
+            if name:return dict(song=name,artist=hit['artist'][:80])
+        return None
+    env={k:v for k,v in os.environ.items() if k not in ai.ENV.values()}
+    with tempfile.TemporaryDirectory(prefix='songcut-match-') as tmp:
+        wav=Path(tmp)/'sample.wav'
+        c.run(['ffmpeg','-nostdin','-v','error','-ss',f'{start/1000:.3f}','-i',source,
+               '-t','12','-map','0:a:0','-vn','-ac','1','-ar','48000','-c:a','pcm_s16le',wav],timeout=25)
+        output=c.run([node,js,wav],timeout=25,cwd=js.parent,env=env)
+    result=json.loads(output.splitlines()[-1])
+    if not isinstance(result,dict):raise ValueError('识曲响应格式异常')
+    if not result.get('success'):
+        if result.get('error')=='no match':return None
+        raise ValueError('网易云识曲暂不可用')
+    name=selection.clean_title(result.get('title'))
+    if not name:return None
+    return dict(song=name,artist=str(result.get('artist') or '')[:80])
+
+
+@lru_cache(maxsize=4096)
+def normalized(line):
+    text=re.sub(r'[\W_]+','',line.casefold())
+    if os.name=='nt' and text:
+        buf=ctypes.create_unicode_buffer(len(text)*2+2)
+        if ctypes.windll.kernel32.LCMapStringW(0x804,0x02000000,text,-1,buf,len(buf)):
+            text=buf.value
+    return text
+
+
+def lyric_matches(lines,lyrics):
+    """Require distinct lines. Repeated chorus fragments count only once."""
+    ref={normalized(re.sub(r'^\[.*?\]','',line)) for line in lyrics.splitlines()[:350]}
+    ref={line for line in ref if 6<=len(line)<=140}
+    if not ref:return 0
+    count=0
+    for text in dict.fromkeys(normalized(line) for line in lines):
+        if not 6<=len(text)<=120:continue
+        matches=[v for v in ref if (len(text)>=8 and text in v) or
+                 (abs(len(v)-len(text))<=len(text)*.33 and
+                  len(set(text)&set(v))>=min(4,len(set(text))) and
+                  SequenceMatcher(None,text,v).ratio()>=.81)]
+        if matches:
+            ref.remove(min(matches,key=lambda v:abs(len(v)-len(text))))
+            count+=1
+        if count>=5:break
+    return count
+
+
+def lyric_request(method,params):
+    response=requests.get('https://lrclib.net/api/'+method,params=params,
+                          headers={'User-Agent':'Songcut-Agent/1.0'},timeout=(4,8),allow_redirects=False)
+    if method=='get' and response.status_code==404:return None
+    if response.status_code!=200:raise ValueError('歌词库未响应')
+    return response.json()
+
+
+def lyrics_for(title,artist=''):
+    params={'track_name':title}
+    if artist:params['artist_name']=artist
+    rows=lyric_request('search',params)
+    if not isinstance(rows,list):raise ValueError('歌词库格式异常')
+    return [v for v in rows[:16] if isinstance(v,dict) and isinstance(v.get('trackName'),str)
+            and normalized(v['trackName'])==normalized(title)]
+
+
+def prepare(root,items,children):
+    old={c.interval(s):s for s in root['candidates']}
+    result=copy.deepcopy(items)
+    edits=root.get('song_edits',{})
+    for seg in result:
+        key=c.interval(seg)
+        prior=tuple(seg['raw_span']) if seg.get('refinement')=='首尾精修' else key
+        prev=old.get(key,old.get(prior,{}))
+        child=children.get(key,{})
+        title=edits.get(f'{key[0]}-{key[1]}',prev.get('song') or seg['song'] or child.get('song',''))
+        if title and not selection.clean_title(title) and not child.get('song_edited') and f'{key[0]}-{key[1]}' not in edits:
+            title=''
+        if title!=seg['song']:c.clear_credit(seg)
+        seg['song']=title
+        for row in (prev,child):
+            if not seg.get('original') or row.get('original_url'):
+                seg.update(c.inherit_credit(title,row))
+        for k in ('picked','recognition','matches','song_edited','original_edited'):
+            if k in prev:seg[k]=prev[k]
+        if key in old:
+            for k in ('verdict','integrity','talk','cue','reason','probe_count'):
+                if k in prev:seg[k]=prev[k]
+        if f'{key[0]}-{key[1]}' in edits:
+            seg['song_edited']=True
+            seg['recognition']='手动确认' if title else '手动留空'
+            seg.pop('matches',None)
+    return result
+
+
+def title_verified(seg):
+    return bool(seg.get('song') and (seg.get('original_url') or
+                seg.get('recognition','').startswith(('高把握','已有资料','已核实','手动确认'))))
+
+
+def retry_indices(root,tasks,selected_numbers=()):
+    """Use original intervals. A protected version of a song takes precedence."""
+    protected=set()
+    children=set()
+    for t in tasks:
+        if t.get('parent_id')!=root['id'] or not t.get('suggested'):continue
+        key=c.interval(t['suggested'])
+        children.add(key)
+        if (t.get('locked') or t.get('check') or t.get('bv') or t.get('song_edited')
+                or t.get('original_edited') or t.get('original_url') or title_verified(t['suggested'])
+                or (t.get('song') and t['song']!=t['suggested'].get('song'))):
+            protected.add(key)
+    targets=[]
+    for i,s in enumerate(root['candidates']):
+        key=c.interval(s)
+        a,b=key
+        if key in protected or f'{a}-{b}' in root.get('song_edits',{}):continue
+        if s.get('song_edited') or s.get('original_edited') or title_verified(s):continue
+        if (s.get('verdict')=='不选' and not s.get('picked')
+                and i+1 not in selected_numbers and key not in children):continue
+        targets.append(i)
+    return targets
+
+
+def child_updates(root,results,tasks,*,recheck=False):
+    """Match on original boundaries, never the edited cut or a song title alone."""
+    by_interval={c.interval(seg):seg for seg in results}
+    updates=[]
+    for child in tasks:
+        if child.get('parent_id')!=root['id'] or not child.get('suggested') or child['locked']:continue
+        if child.get('identity')!=root.get('identity') or child.get('check'):continue
+        seg=by_interval.get(c.interval(child['suggested']))
+        if not seg or not seg['song']:continue
+        fields={}
+        if recheck:
+            if (not title_verified(seg) or child.get('song_edited') or child.get('original_edited')
+                    or child.get('bv') or child.get('original_url') or title_verified(child['suggested'])):
+                continue
+            if any(child.get(k) for k in ('video','title','cover','subtitle','sample')):continue
+            if child['song'] and child['song']!=seg['song']:
+                if child['song']!=child['suggested'].get('song'):continue
+                fields['song']=seg['song']
+                c.clear_credit(fields)
+                fields.update(c.inherit_credit(seg['song'],seg))
+        if not child['song'] and not child.get('song_edited'):fields['song']=seg['song']
+        if not child['original'] and not child.get('original_edited'):
+            fields.update(c.inherit_credit(fields.get('song',child['song']),seg))
+        if fields or recheck:
+            fields['suggested']=dict(child['suggested'],**fields,recognition=seg.get('recognition',''))
+            updates.append((child,fields))
+    return updates
+
+
+def complete(root,items,groups,cfg,progress,deep,tools,children):
+    selection.ensure_source(root)
+    issues=[]
+    old={c.interval(s):s for s in root['candidates']}
+    results=selection.assess(items,[],cfg,progress)
+    for seg in results:
+        prev=old.get(c.interval(seg),{})
+        if prev.get('verdict'):
+            seg.update({k:prev[k] for k in ('verdict','integrity','talk','cue','reason') if k in prev})
+        elif groups:seg['reason']='尚未核实是否实唱，请试听。'
+    if deep:
+        for i,batch in enumerate(groups,1):
+            progress(f'DeepSeek 核对演唱段落 {i}/{len(groups)}')
+            try:
+                assessed=selection.assess(items,[batch],cfg,lambda _:None)
+            except ValueError as exc:
+                issues.append('初筛未完成，'+str(exc)[:90])
+                deep=False
+                break
+            for block in batch:
+                index=block['id']
+                if assessed[index]['reason'].startswith('模型漏报') and results[index].get('verdict')!='待核':continue
+                results[index]=assessed[index]
+    for item,seg in zip(items,results):
+        if seg.get('ced',{}).get('risk') and seg.get('verdict')=='优先试听':
+            seg['verdict']='待核'
+            seg['reason']='CED 提示复听，'+seg['reason']
+        if item.get('song_edited') or item.get('original_edited'):
+            seg['song']=item['song']
+            c.clear_credit(seg)
+            seg.update(c.inherit_credit(item['song'],item))
+    return resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,issues)
+
+
+def retry_titles(root,indices,groups,cfg,progress,deep,tools):
+    """Verify only the supplied candidates, retaining all selection and timing fields."""
+    selection.ensure_source(root)
+    items=[root['candidates'][i] for i in indices]
+    results=copy.deepcopy(items)
+    for seg in results:
+        seg.pop('matches',None)
+    return resolve_titles(root,items,results,groups,cfg,progress,deep,tools,{},[],recheck=True)
+
+
+def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,issues,*,recheck=False):
+    blocks={b['id']:b for group in groups for b in group}
+    def can_verify(i):
+        item=items[i]
+        child=children.get(c.interval(item),{})
+        return not (title_verified(item) or item.get('song_edited') or item.get('original_edited')
+                    or child.get('song') or child.get('song_edited') or child.get('original_edited')
+                    or child.get('locked') or child.get('check') or child.get('bv'))
+    targets=[i for i,s in enumerate(results) if recheck or (
+             (s.get('verdict')!='不选' or s.get('picked') or c.interval(s) in children)
+             and not items[i].get('song_edited') and not items[i].get('original_edited')
+             and (not s['song'] or not s.get('original') or can_verify(i)))]
+    targets.sort(key=lambda i:results[i].get('verdict')!='优先试听')
+    if not tools and any(not results[i]['song'] for i in targets):issues.append('未找到 Node，请运行Songcut.cmd')
+    failures=0
+    for n,i in enumerate(targets,1):
+        seg=results[i]
+        if (not recheck and not can_verify(i)) or not tools or failures>=2:continue
+        hits=[]
+        lines=blocks.get(i,{}).get('lines',[])
+        starts=sample_starts(seg,lines,retry=recheck)
+        seg['probe_count']=0
+        for j,start in enumerate(starts,1):
+            label='换位置复核' if j>3 else '指纹识曲'
+            progress(f'网易云{label} {n}/{len(targets)} · 第 {j} 个采样点')
+            seg['probe_count']=j
+            try:
+                hit=fingerprint(root['source'],start,tools)
+                failures=0
+            except (ValueError,OSError,IndexError):
+                failures+=1
+                if '指纹识曲部分失败' not in issues:issues.append('指纹识曲部分失败')
+                break
+            if hit:hits.append(hit)
+            if len(hits)>=2 and len({normalized(v['song']) for v in hits})==1:
+                if recheck or not seg['song'] or normalized(seg['song'])==normalized(hits[0]['song']):
+                    break
+        if hits:seg['matches']=hits
+        elif starts:seg.pop('matches',None)
+    # Use the same consented transcript windows. Never pass downloaded lyrics to a model.
+    proposals={}
+    wanted=set(targets)
+    if deep:
+        for n,group in enumerate(groups,1):
+            retry=[]
+            for block in group:
+                index=block['id']
+                if index not in wanted:continue
+                seg=results[index]
+                hits=seg.get('matches',[])
+                conflict=any(normalized(h['song'])!=normalized(seg['song']) for h in hits)
+                if not recheck and seg.get('original') and not conflict:continue
+                hint='' if recheck or can_verify(index) else seg['song']
+                retry.append(dict(block,name_hint=hint,fingerprints=hits))
+            if not retry:continue
+            progress(f'DeepSeek 复核歌名与原唱 · 第 {n} 组')
+            try:proposals.update(selection.identify([retry],cfg,lambda _:None,include_original=True))
+            except ValueError as exc:
+                issues.append('补查未完成，'+str(exc)[:80])
+                break
+    cache={}
+    lyric_errors=0
+    checks=targets+[i for i,s in enumerate(results) if i not in wanted and s['song'] and not items[i]['song']
+                    and can_verify(i) and s['verdict']!='不选' and len(blocks.get(i,{}).get('lines',[]))>=3]
+    for n,i in enumerate(checks,1):
+        seg=results[i]
+        if not recheck and not can_verify(i) and seg['song']:
+            guess=proposals.get(i,{})
+            if not seg.get('original') and guess.get('song')==seg['song']:
+                seg.update(c.inherit_credit(seg['song'],guess))
+            continue
+        hits=seg.get('matches',[])
+        guess=proposals.get(i,{})
+        counts=Counter(normalized(m['song']) for m in hits)
+        names=[s for s in (seg['song'],guess.get('song'),*(m['song'] for m in hits)) if s]
+        choices={normalized(s):s for s in reversed(names)}
+        lines=[v[2] for v in blocks.get(i,{}).get('lines',[]) if seg['start']<=v[0]<seg['end']]
+        scores={}
+        for k,title in choices.items():
+            if len(lines)<2 or lyric_errors>=2:continue
+            progress(f'歌词库交叉核对 {n}/{len(checks)} · {title}')
+            if k not in cache:
+                try:cache[k]=lyrics_for(title)
+                except (ValueError,requests.RequestException):
+                    lyric_errors+=1
+                    cache[k]=[]
+                    if '歌词库部分查询失败' not in issues:issues.append('歌词库部分查询失败')
+            scores[k]=max((lyric_matches(lines,row['plainLyrics']) for row in cache[k]
+                           if isinstance(row.get('plainLyrics'),str)),default=0)
+        verified=[k for k,v in scores.items() if v>=2]
+        agreed=[k for k,v in counts.items() if v>=2]
+        pick=normalized(seg['song'])
+        if recheck or pick:
+            # Never let a previous guess count as new evidence. Conflicts stay pending.
+            strong_names=set(verified+agreed)
+            if len(strong_names)!=1:
+                if not hits and items[i].get('matches'):seg['matches']=items[i]['matches']
+                seg['recognition']='待核 · '+(' / '.join(choices.values()) or '暂无线索')
+                continue
+            pick=next(iter(strong_names))
+            if normalized(seg['song'])!=pick:
+                if not recheck and pick not in verified:
+                    seg['recognition']='待核 · 歌名与指纹冲突 · '+' / '.join(choices.values())
+                    continue
+                c.clear_credit(seg)
+        elif not pick:
+            if len(verified)==1 and (not agreed or verified==agreed):pick=verified[0]
+            elif not verified and len(choices)==1 and (agreed or guess):pick=next(iter(choices))
+        if pick:
+            seg['song']=choices[pick]
+            if not seg.get('original') and normalized(guess.get('song',''))==pick:
+                seg.update(c.inherit_credit(guess['song'],guess))
+            sources=[]
+            if scores.get(pick,0)>=2:sources.append('歌词吻合')
+            if counts[pick]:sources.append(f'指纹命中 {counts[pick]} 次')
+            strong=pick in verified or pick in agreed
+            seg['recognition']=('高把握 · ' if strong else '待核 · ')+('、'.join(sources) or '字幕识曲')
+        else:
+            seg['recognition']='待核 · '+(' / '.join(choices.values()) or '暂无线索')
+    for seg in results:
+        if seg['song'] and not seg.get('recognition'):
+            seg['recognition']='已有资料' if seg.get('original_url') else '歌名待核'
+    selection.ensure_source(root)
+    return results,issues

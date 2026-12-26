@@ -1,21 +1,26 @@
 # Songcut Agent · 声帧
 
-用 LangGraph 编排录播选歌、剪辑和投稿前核验。程序在需要用户选择时暂停，将进度保存在 SQLite 中。桌面应用、命令行和其他前端都可以接入同一套流程。
+在左边管理录播和单曲项目，在右边和 Agent 对话。导入录播后先试听选歌，再调整切点、歌词、封面和视频形式。需要时打开工作台做精细编辑。
 
-**Python 3.11+ · LangGraph · SQLite · Apache-2.0**
+**Windows 桌面版 · Python 3.11+ · LangGraph · Apache-2.0**
 
-### Windows 用户从这里开始
+![空白工作区中的声帧 Agent](docs/studio.png)
 
-1. 安装 64 位 [Python 3.11 或更高版本](https://www.python.org/downloads/)，保留安装器的 Tcl/Tk 选项。
-2. [下载项目 ZIP](https://github.com/wadxad/songcut-agent/archive/refs/heads/main.zip)，解压后双击 `Songcut.cmd`。首次运行会联网安装依赖并校验 INA 和 CED 权重。
-3. 选择录播，等本机列出候选时间。想查歌名可输入 `S`，同意将每段最多 3 个音频指纹发给网易云。跳过识曲可直接输入编号，例如 `1,3`。成片保存在录播旁的新文件夹中，直接回车只查看候选。
+## Windows 快速开始
 
-**已内置 OneClick 兼容分段和指纹识曲，无需另装 OneClick。** 找音乐段和导出无需 NVIDIA 显卡、API Key 或平台账号。默认用 INA 在 CPU 上找音乐边界，再由 CED 检查歌声、插话和漏歌。CED 自动选择可用的 CUDA 环境或 CPU。详见[设备和识曲说明](docs/usage.md#ced)。
+1. 安装 64 位 [Python](https://www.python.org/downloads/)，推荐 3.12。下载[项目 ZIP](https://github.com/wadxad/songcut-agent/archive/refs/heads/main.zip)，完整解压到可写目录。
+2. 双击 `Songcut.cmd`。首次启动会创建虚拟环境，安装工作台、FFmpeg 和 FFprobe，并尝试下载 INA、CED-Small 两个模型。保留启动窗口，等待桌面界面出现。
+3. 点「导入录播」，发送「主播：你的主播名」并确认。发送「本地分段」，试听后勾选，或回复「第 1 首」。新建的单曲会出现在左侧。发送「原画导出」并核对区间。
 
-这里整合了歌切用到的能力。原 OneClick 的 Web UI、完整对话工作台、画图和投稿服务未随包分发。指纹可能匹配到伴奏或翻唱，结果仅作候选。
+**本地分段、手动剪辑和导出不需要 API Key、NVIDIA 显卡或独立 OneClick。** 想让 Agent 自主规划，在左下角「模型与路径设置」保存自己的 DeepSeek Key，再切换到「自主规划 · DeepSeek」。计费由服务商直接向使用者收取。可选千问复听、千问或可灵生图。投稿使用自己的 B 站账号，上传前单独确认，最终发布由本人操作。
+
+- [桌面使用指南](docs/desktop.md)介绍可选账号、主播形象授权、七种制作形式、歌词时间轴和投稿。
+- 只想按编号快速剪片，双击 `Scan.cmd`。命令行和其他平台见[分段与导出](docs/usage.md#ced)。
+- 需要离线转写，可选运行 `Whisper.cmd` 安装额外依赖和模型。也可以直接导入 SRT。
 
 | 我想做什么 | 从这里开始 |
 | --- | --- |
+| 第一次用对话工作台 | [桌面使用指南](docs/desktop.md) |
 | 零基础学 Agent，弄懂程序怎么等我选歌、记住进度 | [入门教程 · 关掉程序后继续选歌](docs/beginner.md) |
 | 让 Agent 根据实际结果决定下一步 | [自主规划练习](docs/beginner.md#planner) · [接入自己的模型](docs/usage.md#planner) |
 | 通过音频检查演唱、插话和缺段 | [复听接口与离线练习](docs/usage.md#listening) |
@@ -27,7 +32,7 @@
 
 本仓库提供本机 OneClick 兼容分段、CED 复核、可选指纹识曲、自主规划循环 `PlanningLoop`、可恢复工作流 `SongcutAgent`、中英文选歌指令解析、FFmpeg 剪辑工具和测试。模型权重单独缓存，安装完成后可离线分段和剪辑。
 
-## 快速体验
+## 命令行和开发接入
 
 ```sh
 git clone https://github.com/wadxad/songcut-agent.git

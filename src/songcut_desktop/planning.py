@@ -1,0 +1,268 @@
+"""Desktop adapter for the bounded LangGraph planner. All UI work stays on the GUI thread."""
+
+from songcut_agent import song_planner
+from songcut_agent.songs import FILTERS, LABELS
+
+from . import agent
+from . import agent_direction as direction
+from . import agent_intro
+from . import audio_review
+from . import core as c
+from . import providers
+from . import recognition
+
+
+LIMIT = 6
+
+
+def matching(root, existing, flags):
+    result = []
+    for n, s in enumerate(root['candidates'], 1):
+        note = audio_review.note_for(root, s)
+        issues = audio_review.concerns(s, note)
+        if flags.get('complete_only') and (
+                (note or s).get('integrity') != '疑似完整' or s.get('verdict') == '不选'):
+            continue
+        if flags.get('skip_existing') and c.interval(s) in existing:
+            continue
+        if flags.get('verified_only') and not recognition.title_verified(s):
+            continue
+        if flags.get('priority_only') and s.get('verdict') != '优先试听':
+            continue
+        if flags.get('attention_only') and not issues:
+            continue
+        if flags.get('listened_only') and not note:
+            continue
+        if flags.get('singing_only') and (not note or note['voice'] != '有演唱'):
+            continue
+        if flags.get('no_talk_only') and (not note or note['talk'] != '未见明显'):
+            continue
+        if flags.get('clean_only') and (not note or issues):
+            continue
+        result.append(n)
+    return result
+
+
+def snapshot(t, tasks, existing, picks, cfg=None):
+    """No media, filenames, free-form tool output or project identifiers in policy input."""
+    if t['kind'] == 'recording':
+        parts = t['candidates']
+        retry = recognition.retry_indices(t, tasks, picks)
+        new = sum(c.interval(parts[i]) not in existing for i in retry)
+        context = dict(类型='录播', 候选数=len(parts), 可复核=len(retry), 未建且可复核=new,
+                       已建=sum(c.interval(s) in existing for s in parts),
+                       已评估=sum(bool(s.get('verdict')) for s in parts),
+                       CED分析数=sum(bool(s.get('ced')) for s in parts),
+                       CED提示复听=sum(bool(s.get('ced',{}).get('risk')) for s in parts),
+                       疑似完整=len(matching(t, existing, {'complete_only': True})),
+                       已复听=len(matching(t, existing, {'listened_only': True})),
+                       复听有演唱=len(matching(t, existing, {'singing_only': True})),
+                       复听无明显插话=len(matching(t, existing, {'no_talk_only': True})),
+                       复听推荐=len(matching(t, existing, {'clean_only': True})),
+                       有疑点=len(matching(t, existing, {'attention_only': True})))
+        tools = ['count_candidates', 'show_candidates'] if parts else ['scan', 'local_scan']
+        tools.append('refine')
+        if parts and not context['已评估'] and (any(s.get('refinement') for s in parts) or
+                [c.interval(s) for s in parts] == [c.interval(s) for s in t.get('music',[])]):
+            tools.append('scan')
+        if retry:
+            tools.append('retry_titles')
+        context['千问复听可用'] = audio_review.available(cfg or {})
+        if parts and context['千问复听可用'] and audio_review.targets(t, existing, set(picks) or set(range(1,len(parts)+1))):
+            tools.append('listen')
+        return context, tools
+    missing = agent.missing(t)
+    context = dict(类型='单曲' if t['kind']=='clip' else '已有成品', 待补=missing,
+                   已预检=bool(t.get('check')), 已有小样=bool(t.get('sample')),
+                   可选标题数=len(t.get('titles', [])))
+    tools = []
+    if t['kind']=='clip':
+        details, tools = direction.clip_status(t,cfg or {})
+        context.update(details)
+    if t['song'] and not t['title'] and not t.get('titles'):
+        tools.append('titles')
+    if t['cover']:
+        tools.append('replace_cover')
+    elif c.art_policy(t)!=c.PORTRAIT or direction.reference(t,cfg or {}):
+        tools.append('cover')
+    if not missing:
+        tools.append('check')
+    return context, tools
+
+
+class PlannerMixin:
+    plan_loop = None
+
+    def start_plan(self, goal, *, clip_creation=False):
+        if not self.t or self.t['locked']:
+            self.reply = ('当前版本已锁定，不能发起规划。\n' if self.t else '') + agent.summary(self.t)
+            return
+        self.plan_project = self.t['id']
+        self.plan_goal = goal
+        self.clip_creation = clip_creation
+        self.plan_picks = self.chat.picker.selected() if self.chat.picker else []
+        self.plan_used = set()
+        self.plan_step = None
+        self.plan_cancelled = False
+        cfg = self.cfg.copy()
+        self.plan_loop = song_planner(lambda guide, request: providers.chat(cfg, guide, request),
+                                      max_turns=LIMIT)
+        self.next_plan()
+
+    def plan_state(self):
+        if not self.t or self.t['id'] != self.plan_project or self.t['locked']:
+            raise ValueError('项目已改变或锁定，已停止规划。')
+        context, tools = snapshot(self.t, self.tasks, self.existing(), self.plan_picks, self.cfg)
+        if self.clip_creation:
+            allowed = {'plan_video','draw_board','cover','review_lyrics','sample','background','auto_intro'}
+            tools = [name for name in tools if name in allowed]
+            if 'plan_video' in tools and 'plan_video' not in self.plan_used:
+                tools = ['plan_video']
+            elif 'auto_intro' in tools and 'auto_intro' not in self.plan_used:
+                tools = ['auto_intro']
+        return context, tools
+
+    def next_plan(self, result=None):
+        context, available = self.plan_state()
+        tools = [k for k in available if k not in self.plan_used]
+        if self.plan_used & {'scan','refine'}:
+            tools = [k for k in tools if k not in ('scan','refine','local_scan')]
+        loop, step, goal = self.plan_loop, self.plan_step, self.plan_goal
+        self.plan_step = None
+        self.action = 'planning'
+        self.reply = ''
+        self.show_candidates = False
+        self.step = None
+        turn = 1 if not step else min(LIMIT, step.turn + 1)
+        msg = f'自主规划 {turn}/{LIMIT} · 正在判断下一步…'
+
+        def work(report):
+            report(msg)
+            decision = (loop.resume(step, result, context, tools=tools) if step
+                        else loop.start(goal, context, tools=tools))
+            report('已收到规划结果')
+            return decision
+
+        def ready(decision):
+            if self.plan_cancelled:
+                return
+            if (context, available) != self.plan_state():
+                raise ValueError('项目状态已变化，请重新发起规划。')
+            self.handle_plan(decision)
+        self.run(msg, work, ready, cancellable=True)
+
+    def handle_plan(self, step):
+        name, flags = step.action, step.args
+        if step.done:
+            self.plan_loop = None
+            self.reply = {'ask':'需要你确认 · ', 'finish':'规划助手 · ', 'limit':''}[name] + step.message
+            return
+        self.plan_step = step
+        self.previous_cover = self.t.get('cover')
+        self.previous_subtitle = self.t.get('subtitle')
+        label = LABELS[name]
+        if flags:
+            label += '（' + '、'.join(FILTERS[k] for k in flags) + '）'
+        self.chat.append('assistant', f'第 {step.turn} 步 · {label}')
+        if name in ('show_candidates', 'count_candidates'):
+            numbers = matching(self.t, self.existing(), flags)
+            summary = f'符合条件的片段有 {len(numbers)} 段。'
+            if name == 'count_candidates':
+                self.chat.append('assistant', summary)
+                self.next_plan({'匹配数':len(numbers)})
+                return
+            self.plan_loop = None
+            if not numbers:
+                self.reply = summary + '没有调整筛选条件。发送“候选歌曲”可查看全部。'
+                return
+            self.picker_flags = flags
+            self.reply = summary + '请按原编号试听、勾选后建立项目。发送“候选歌曲”可查看全部。'
+            self.execute('candidates', None)
+            return
+        self.plan_used.add(name)
+        self.plan_saved = False
+        self.plan_unavailable = ''
+        self.say('')
+        if name == 'listen':
+            self.action = name
+            audio_review.review(self, **flags)
+        elif name == 'scan' and self.t['candidates']:
+            self.action = 'scan'
+            self.analyze_music()
+        else:
+            self.execute(name, None)
+
+    def save_selection(self, *args, **kwargs):
+        value = super().save_selection(*args, **kwargs)
+        if self.plan_loop:
+            self.plan_saved = True
+        if getattr(self, 'mcp', None) and self.mcp.job:
+            self.mcp.saved = True
+        return value
+
+    def cancel_work(self):
+        if self.action == 'listen':
+            self.listen_stopped = True
+        if self.plan_loop:
+            self.plan_cancelled = True
+        super().cancel_work()
+
+    def observe_plan(self, error):
+        """Return True when another worker was launched. Never send raw UI messages."""
+        step = self.plan_step
+        if error or self.plan_cancelled or not step:
+            self.plan_loop = None
+            self.show_candidates = False
+            if self.plan_cancelled:
+                self.reply = '已停止规划，保留已完成的部分。'
+            return False
+        name = step.action
+        t = self.t
+        if name in ('refine','scan','local_scan'):
+            self.plan_picks = [i for i,s in enumerate(t['candidates'],1)
+                               if c.interval(s) in self.checked_spans]
+        context, _ = self.plan_state()
+        detail = self.reply or self.status.toolTip()
+        if self.plan_unavailable:
+            self.chat.append('assistant', detail)
+            self.next_plan({'未执行':name, '原因':self.plan_unavailable})
+            return True
+        success = {
+            'scan': self.plan_saved,
+            'local_scan': bool(t['candidates']),
+            'refine': self.plan_saved,
+            'retry_titles': self.plan_saved,
+            'listen': self.plan_saved,
+            'plan_video': self.plan_saved,
+            'auto_intro': self.plan_saved,
+            'background': bool(context.get('已有正片背景')),
+            'draw_board': self.plan_saved,
+            'review_lyrics': bool(t.get('subtitle') and self.previous_subtitle!=t['subtitle']),
+            'replace_cover': bool(t.get('cover') and self.previous_cover!=t['cover']),
+            'sample': bool(t.get('sample')),
+            'export': bool(t['video']),
+            'titles': bool(t.get('titles')),
+            'cover': bool(t['cover']),
+            'check': bool(t.get('check')),
+        }[name]
+        if not success:
+            self.plan_loop = None
+            self.reply = (detail + '\n' if detail else '') + LABELS[name] + '未完成，规划已停止。'
+            return False
+        if name == 'review_lyrics':
+            detail = '已另存并应用校对后的字幕。'
+        elif name == 'titles':
+            detail = '\n'.join(f'{n}. {s}' for n,s in enumerate(t['titles'],1)) + '\n回复“用第1个标题”即可选用。'
+        elif name == 'check':
+            detail = '投稿预检通过，尚未上传。\n'+self.report_text(t)+'\n如需上传，请发送“发布视频”并确认。'
+        elif name in ('sample','export','cover'):
+            detail = t[{'sample':'sample','export':'video','cover':'cover'}[name]]
+            if name=='sample' and t.get('intro_enabled'):
+                detail += '\n'+agent_intro.describe(t)
+        elif name == 'refine':
+            detail = t['message']
+        elif name == 'local_scan':
+            detail = f"找到 {len(t['candidates'])} 个音乐区间。"
+        self.chat.append('assistant', LABELS[name]+'已完成。\n'+detail)
+        self.next_plan({'已完成':name, '结果':context})
+        return True

@@ -101,6 +101,7 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--workspace", type=Path, help="Folder containing studio.db")
     group.add_argument("--studio", action="store_true", help="Use the local Windows desktop workspace")
+    group.add_argument("--agent", action="store_true", help="Use the open-source Windows Agent workspace")
     group.add_argument("--demo", action="store_true", help="Use read-only simulated projects")
     parser.add_argument("--requests", action="store_true", help="Enable the desktop approval queue")
     args = parser.parse_args()
@@ -113,10 +114,10 @@ def main():
                 create_server(Path(tmp)).run(transport="stdio")
             return
         folder = args.workspace
-        if args.studio:
+        if args.studio or args.agent:
             if not os.environ.get("LOCALAPPDATA"):
                 parser.error("Set --workspace explicitly on this platform")
-            folder = Path(os.environ["LOCALAPPDATA"]) / "SongcutStudio"
+            folder = Path(os.environ["LOCALAPPDATA"]) / ("SongcutAgent" if args.agent else "SongcutStudio")
         if not (folder / "studio.db").is_file():
             parser.error("Open Songcut Agent first to initialize studio.db")
         create_server(folder, requests=args.requests).run(transport="stdio")

@@ -2,10 +2,11 @@
 
 [返回首页](../README.md) · [零基础学习教程](beginner.md) · [安装](#install) · [模拟选歌](#demo) · [剪出视频](#cut) · [参数速查](#options) · [排错](#errors)
 
-本手册适用于 **GitHub 开源版 0.9.0**。可以自动找音乐段，也能把你给出的时间段剪成独立视频。安装依赖和模型时通常需要联网，完成后可离线剪辑，无需填写 API 密钥或登录 B 站。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
+本手册适用于 **GitHub 开源版 1.0.0**。可以自动找音乐段，也能把你给出的时间段剪成独立视频。安装依赖和模型时通常需要联网，完成后可离线剪辑，无需填写 API 密钥或登录 B 站。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
 
 | 你想做什么 | 从哪里开始 |
 | --- | --- |
+| 使用桌面工作台、设置密钥 | [桌面使用指南](desktop.md) |
 | 自动找歌、按编号剪录播 | [内置 OneClick 与 CED](#ced) |
 | 第一次运行，手头没有录播 | [安装](#install)后跑[模拟选歌](#demo) |
 | 想看 Agent 改变下一步，或接入自己的模型 | [自主规划](#planner) |
@@ -14,12 +15,12 @@
 | 想让程序记住歌单，稍后继续选 | [分两次运行的练习](beginner.md) |
 | 想接入识曲服务、自己的界面或投稿工具 | [开发接入示例](../README.md#在应用中接入) |
 
-开源包不附带完整桌面工作台、自动识别歌名的曲库或投稿账号。`songcut-scan` 可以从音频找出候选区间。`python -m songcut_agent` 则使用示例或你填写的 `--range-ms` 区间。
+桌面版请双击 `Songcut.cmd`，详见[对话工作台与个人账号配置](desktop.md)。以下介绍独立的命令行入口。`songcut-scan` 可以从音频找出候选区间。`python -m songcut_agent` 则使用示例或你填写的 `--range-ms` 区间。
 
 <a id="ced"></a>
 ## 内置 OneClick 与 CED
 
-**Windows 快速入口**　安装 Python 3.11+（含 Tk），[下载 ZIP](https://github.com/wadxad/songcut-agent/archive/refs/heads/main.zip) 并解压。双击 `Songcut.cmd`。首次会自动创建环境、安装依赖，第一次分析会下载并校验权重。选中本地视频后，等待候选列表，输入 `1,3` 就会导出第 1 和第 3 段。输出为录播同级新目录下的 MKV 文件。可先输入 `S` 授权联网识曲，再选编号。直接回车退出。
+**Windows 快速入口**　安装 Python 3.11+（含 Tk），[下载 ZIP](https://github.com/wadxad/songcut-agent/archive/refs/heads/main.zip) 并解压。双击 `Scan.cmd`。首次会自动创建环境、安装依赖，第一次分析会下载并校验权重。选中本地视频后，等待候选列表，输入 `1,3` 就会导出第 1 和第 3 段。输出为录播同级新目录下的 MKV 文件。可先输入 `S` 授权联网识曲，再选编号。直接回车退出。
 
 **本地分段**　无需另装 OneClick、TensorFlow 或配置 API。默认先用 [inaSpeechSegmenter 的语音／音乐模型](https://github.com/ina-foss/inaSpeechSegmenter)（约 6 MB）粗分，再用 CED 调整首尾、提示插话和补查歌声。内置实现每 100 毫秒在 CPU 上抽样，短静音可以合并，音乐超过 40 秒才进入粗选，前留 1 秒、后留 4 秒，合并邻近片段后保留超过 60 秒的区间。精修会改变切点。与独立 GPU 版的结果可能有差异。
 

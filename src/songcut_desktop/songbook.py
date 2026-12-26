@@ -1,0 +1,272 @@
+"""Single-song lyric candidates, timing and translations. All times are local milliseconds."""
+from difflib import SequenceMatcher
+from statistics import median
+from datetime import datetime
+from pathlib import Path
+import re
+import ctypes
+import os
+from . import core as c
+from . import providers as ai
+from . import recognition as rec
+
+
+def lrc(text):
+    pattern=r'\[(\d+):(\d{1,2})(?:[.:](\d{1,3}))?\]'
+    stamps={}
+    offset=re.search(r'\[offset:([+-]?\d+)\]',text,re.I)
+    for line in text.splitlines():
+        for m,s,u in re.findall(pattern,line):
+            ms=int(m)*60000+int(s)*1000+int(u.ljust(3,'0'))-(int(offset[1]) if offset else 0)
+            words=re.sub(pattern,'',line).strip()
+            stamps.setdefault(ms,[])
+            if words and words not in stamps[ms]:stamps[ms].append(words)
+    keys=sorted(stamps)
+    return [[a,min(a+8500,b),'\n'.join(stamps[a])] for a,b in zip(keys,keys[1:]+[keys[-1]+4500] if keys else [])
+            if stamps[a] and b-a>60]
+
+
+def align(lines,transcript):
+    # Unique lyric anchors avoid shifting a repeated chorus onto an earlier repeat.
+    normalized=[rec.normalized(row[2].splitlines()[0]) for row in lines]
+    evidence=[(a,rec.normalized(s)) for a,b,s in transcript if 400<b-a<12000]
+    pairs=[]
+    for row,key in zip(lines,normalized):
+        if len(key)<5 or normalized.count(key)>1:continue
+        hits=[(SequenceMatcher(None,key,x).ratio(),a) for a,x in evidence
+              if abs(a-row[0])<45000 and abs(len(x)-len(key))<=max(3,len(key)//2)]
+        if hits and max(hits)[0]>=.77:pairs.append((row[0],max(hits)[1]))
+    if len(pairs)<3:return 0,0
+    center=median(y-x for x,y in pairs)
+    good=[(x,y) for x,y in pairs if abs(y-x-center)<1400]
+    if len({y for _,y in good})<3 or good[-1][0]-good[0][0]<12000:return 0,0
+    return round(median(y-x for x,y in good)),len(good)
+
+
+def signature(t):
+    return [t.get('identity'),t['start'],t['end'],t['artist'],rec.normalized(t['song']),
+            rec.normalized(t.get('original',''))]
+
+
+def confirmed(t,tasks):
+    """Only reuse reviewed captions from this exact recording, interval and song."""
+    if not t.get('identity') or not t['song']:return
+    key=signature(t)
+    for other in tasks:
+        if (not other.get('lyric_review') and other.get('lyric_key')==key and signature(other)==key and
+                other.get('subtitle') and Path(other['subtitle']).is_file()):
+            try:
+                if c.stamp(other['subtitle'])==other.get('lyric_stamp'):
+                    return {k:other[k] for k in ('subtitle','lyric_key','lyric_stamp','lyric_origin','lyric_offset')}
+            except OSError:continue
+
+
+def previous(t):
+    if not t.get('subtitle') or not Path(t['subtitle']).is_file():return None
+    return dict(subtitle=t['subtitle'],lyric_offset=t.get('lyric_offset',0),
+                lyric_key=t.get('lyric_key'),lyric_stamp=t.get('lyric_stamp'),
+                lyric_origin=t.get('lyric_origin','单曲字幕'),lyric_review=t.get('lyric_review',[]),take=signature(t),
+                file_stamp=c.stamp(t['subtitle']))
+
+
+def restore(t):
+    data=dict(t.get('previous_lyrics') or {})
+    data.setdefault('lyric_review',[])
+    if data.pop('take',None)!=signature(t):
+        raise ValueError('当前切点或歌曲资料已改变，请重新对歌词。')
+    if data.pop('file_stamp',None)!=c.stamp(data['subtitle']):
+        raise ValueError('旧版字幕文件有变化，请用「更多」重新导入。')
+    data['previous_lyrics']=previous(t)
+    return data
+
+
+def reviewed(t,path,origin):
+    return dict(subtitle=path,lyric_offset=0,lyric_key=signature(t),lyric_stamp=c.stamp(path),
+                lyric_origin=origin,lyric_review=[],previous_lyrics=previous(t))
+
+
+def spellings(s):
+    yield s
+    if os.name=='nt' and s:
+        for flag in (0x02000000,0x04000000):
+            buf=ctypes.create_unicode_buffer(len(s)*2+2)
+            if ctypes.windll.kernel32.LCMapStringW(0x804,flag,s,-1,buf,len(buf)) and buf.value!=s:
+                yield buf.value
+
+
+def history(t,root):
+    """Other performances can supply words but must be reviewed before use."""
+    if not root:return []
+    cues=evidence(t)
+    found=[]
+    for title in dict.fromkeys(spellings(t['song'])):
+        folder=Path(root)/c.safe_name(title)
+        if not folder.is_dir():continue
+        for path in sorted([*folder.glob('*.srt'),*folder.glob('*/*.srt')],reverse=True):
+            if path.parent.name=='工程' or not rec.normalized(path.stem).startswith(rec.normalized(title)):continue
+            try:rows=c.subtitles(path)
+            except (OSError,ValueError):continue
+            offset,n=align(rows,cues)
+            note='选中后自动校准' if n else '需校时 · 选中后自动处理'
+            found.append(((n,False,0),f'本地 · {path.parent.name} / {path.stem} · {len(rows)} 行 · {note}',rows,offset,path))
+            if len(found)>=12:return found
+    return found
+
+
+def evidence(t):
+    try:return c.excerpt(t)
+    except (OSError,ValueError):return []
+
+
+def netease_json(route,params):
+    response=rec.requests.get('https://music.163.com/api/'+route,params=params,
+                              timeout=(4,8),allow_redirects=False)
+    if response.status_code!=200:raise ValueError('网易云音乐暂时无法连接')
+    data=response.json()
+    if not isinstance(data,dict) or data.get('code')!=200:raise ValueError('网易云音乐响应异常')
+    return data
+
+
+def netease_candidates(title,artist,album,duration):
+    """Use only track metadata and text captions. No audio or recording leaves the machine."""
+    data=netease_json('search/get/web',dict(s=title,type=1,limit=20,offset=0))
+    result=data.get('result')
+    if not isinstance(result,dict):raise ValueError('搜索结果异常')
+    tracks=[]
+    songs=result.get('songs') or []
+    if not isinstance(songs,list):raise ValueError('搜索结果异常')
+    for item in songs[:20]:
+        if not isinstance(item,dict) or rec.normalized(str(item.get('name','')))!=rec.normalized(title):continue
+        if not isinstance(item.get('artists'),list):continue
+        names=[s['name'] for s in item['artists'] if isinstance(s,dict) and isinstance(s.get('name'),str)]
+        singer='、'.join(names)
+        record=item.get('album') or {}
+        album_name=record.get('name','') if isinstance(record,dict) else ''
+        if artist and rec.normalized(artist)!=rec.normalized(singer):continue
+        if album and rec.normalized(album)!=rec.normalized(str(album_name)):continue
+        if not isinstance(item.get('id'),int) or not isinstance(item.get('duration'),(float,int)):continue
+        tracks.append((abs(item['duration']-duration),item['id'],dict(trackName=item['name'],
+                      artistName=singer,albumName=album_name,duration=item['duration']/1000)))
+    seen=set()
+    for _,track_id,info in sorted(tracks,key=lambda x:x[0]):
+        if track_id in seen:continue
+        seen.add(track_id)
+        data=netease_json('song/lyric',dict(id=track_id,lv=-1))
+        lyrics=data.get('lrc')
+        text=lyrics.get('lyric') if isinstance(lyrics,dict) else None
+        if isinstance(text,str) and not data.get('nolyric') and not data.get('uncollected'):
+            yield dict(info,syncedLyrics=text)
+        if len(seen)>=4:break
+
+
+_CREDIT=re.compile(r'^\s*(?:作词|作曲|词曲|编曲|制作人|混音|录音|母带|和声|吉他|演唱|原唱|词|曲|策划|出品|监制|版权)\s*[:：]')
+
+
+def find(t,*,fallback=False):
+    title=t['song'].strip()
+    original=t.get('original','').strip()
+    album=t.get('album','').strip()
+    duration=t['end']-t['start']
+    cues=evidence(t)
+    versions={}
+    issues=set()
+    def consider(song,source='LRCLIB'):
+        if not isinstance(song,dict):return
+        if rec.normalized(str(song.get('trackName',title)))!=rec.normalized(title):return
+        artist=str(song.get('artistName') or '未知')
+        if original and rec.normalized(original)!=rec.normalized(artist):
+            issues.add('已排除同名的其他歌手版本')
+            return
+        if album and rec.normalized(album)!=rec.normalized(str(song.get('albumName') or '')):
+            issues.add('专辑不符')
+            return
+        if song.get('instrumental'):
+            issues.add('已排除纯伴奏')
+            return
+        text=song.get('syncedLyrics')
+        rows=lrc(text) if isinstance(text,str) else []
+        if source=='网易云音乐':
+            rows=[row for row in rows if not _CREDIT.match(row[2]) and
+                  not re.match(r'^\s*(?:纯音乐|纯伴奏|此歌曲为没有填词)',row[2])]
+            if len(rows)<3:return
+        if not rows:
+            if song.get('plainLyrics'):issues.add('有纯文本歌词，缺少时间轴')
+            return
+        key=(artist,tuple(map(tuple,rows)))
+        offset,n=align(rows,cues)
+        try:delta=abs(round(float(song.get('duration') or 0)*1000)-duration)
+        except (TypeError,ValueError,OverflowError):delta=duration
+        note='选中后自动校准'
+        warning='时长差大，可能是不同编曲 · ' if delta>max(12000,duration*.08) else ''
+        label=f"{source} · {artist} · {len(rows)} 行 · {warning}时长差 {delta/1000:.1f} 秒 · {note}"
+        rank=(n,bool(original),-delta)
+        if key not in versions or rank>versions[key][0]:
+            candidate=(rank,label,rows,offset)
+            versions[key]=(*candidate,source) if fallback else candidate
+
+    def query(fn,*args):
+        try:return fn(*args)
+        except (ValueError,rec.requests.RequestException):
+            issues.add('歌词库连接或响应异常')
+            return None
+
+    if original:
+        params=dict(track_name=title,artist_name=original,duration=round(duration/1000))
+        if album:params['album_name']=album
+        exact=query(rec.lyric_request,'get',params)
+        if isinstance(exact,dict) and exact.get('trackName'):consider(exact)
+        if not versions:issues.add('未命中精确版本')
+    if not versions:
+        for name in dict.fromkeys(spellings(title)):
+            for song in (query(rec.lyrics_for,name,original) if original else query(rec.lyrics_for,name)) or []:
+                consider(song)
+            if original and not versions:
+                for song in query(rec.lyrics_for,name) or []:consider(song)
+            if versions:break
+    if fallback and not versions:
+        try:
+            for song in netease_candidates(title,original,album,duration):
+                consider(song,'网易云音乐')
+            if not versions:issues.add('网易云音乐未找到同名匹配的同步歌词')
+        except (ValueError,rec.requests.RequestException):
+            issues.add('网易云音乐连接或响应异常')
+    if not versions:
+        detail='，'.join(sorted(issues)) or '没有同名同步歌词'
+        raise ValueError(f'{detail}。请核对原唱或导入单曲 SRT / LRC。现有字幕已保留。')
+    return sorted(versions.values(),key=lambda x:x[0],reverse=True)
+
+
+def translate(rows,cfg,report):
+    if not rows:raise ValueError('请先取得歌词。')
+    result=[]
+    for pos in range(0,len(rows),32):
+        part=rows[pos:pos+32]
+        report(f'翻译第 {pos+1} 至 {pos+len(part)} 行…')
+        items=[dict(id=i,text=s.splitlines()[0]) for i,(_,_,s) in enumerate(part)]
+        data=ai.chat(cfg,'逐行翻译提供的歌词，保留词序、粤语和原意，不补写其他歌词。按每行语言判断。'
+                     '中文歌返回繁体原词和英文译文，英文歌返回繁体译文和英文原词，日文歌返回日文原词和繁体译文。'
+                     '返回 {"lines":[{"id":0,"top":"主行","bottom":"副行"}]}，保持原编号与行数。',items)
+        values=data.get('lines')
+        if not isinstance(values,list) or len(values)!=len(part):raise ValueError('译文行数不符，原字幕未改动。')
+        for i,((a,b,_),v) in enumerate(zip(part,values)):
+            if not isinstance(v,dict) or v.get('id')!=i or not all(isinstance(v.get(k),str) and v[k].strip() for k in ('top','bottom')):
+                raise ValueError('译文编号或内容异常，原字幕未改动。')
+            result.append([a,b,'\n'.join(' '.join(v[k].split()) for k in ('top','bottom'))])
+    return result
+
+
+def store(t,rows,cfg):
+    if not rows:raise ValueError('没有可用歌词。')
+    output=Path(cfg['output'])/c.safe_name(t['artist'])/c.safe_name(c.clip_name(t))/'歌词版本'
+    output.mkdir(parents=True,exist_ok=True)
+    stem=datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    def ts(x):return c.clock(x).replace('.',',')
+    content='\n\n'.join(f'{i}\n{ts(a)} --> {ts(b)}\n{s}' for i,(a,b,s) in enumerate(rows,1))
+    # Consecutive saves may share a Windows clock tick. Never overwrite the previous take.
+    for n in range(1000):
+        dest=output/(stem+(f'-{n}' if n else '')+'.srt')
+        try:
+            with dest.open('x',encoding='utf-8') as f:f.write(content)
+            return str(dest)
+        except FileExistsError:continue
+    raise OSError('无法创建新的歌词版本，请检查输出目录。')

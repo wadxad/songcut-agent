@@ -1,0 +1,771 @@
+"""声帧 Agent 入口。对话和工作台共用同一任务、编辑控件与后台队列。"""
+import os
+import json
+from pathlib import Path
+
+from PySide6.QtWidgets import QInputDialog, QStackedWidget, QComboBox
+from songcut_agent import SongcutAgent
+
+from . import agent
+from . import agent_direction as direction
+from . import agent_intro
+from . import audio_review
+from . import core as c
+from . import performers
+from . import providers
+from . import recognition
+from . import selection
+from .agent_ui import Chat
+from .design import ask, button
+from .studio import Studio, main
+from .planning import PlannerMixin
+from .desktop_requests import DesktopRequests
+
+
+class AgentStudio(PlannerMixin, Studio):
+    chat = None
+    action = None
+
+    def __init__(self, store):
+        super().__init__(store)
+        self.workflow = SongcutAgent(store.directory/'agent-workflows.sqlite')
+        self.step = None
+        self.setWindowTitle('声帧 Agent  ·  B 站歌切')
+        self.modes = QStackedWidget()
+        self.classic = self.takeCentralWidget()
+        self.modes.addWidget(self.classic)
+        self.setCentralWidget(self.modes)
+        self.chat = Chat(self)
+        self.mcp = DesktopRequests(self)
+        self.modes.addWidget(self.chat)
+        self.status_row.insertWidget(0, button('←  返回 Agent', self.conversation, 'primary'))
+        self.conversation()
+
+    def closeEvent(self, event):
+        super().closeEvent(event)
+        if event.isAccepted():
+            self.mcp.timer.stop()
+            self.workflow.close()
+
+    def advance(self, action, result=True):
+        if self.step is None or self.step.action != action:
+            raise ValueError('当前步骤已变化，请检查项目进度。')
+        self.step = self.workflow.resume(self.step,result)
+
+    def candidate_intervals(self):
+        return tuple(c.interval(s) for s in self.t['candidates'])
+
+    def picker_step(self, *, scan=False):
+        thread = 'projects:'+self.t['id']
+        intervals = () if scan else self.candidate_intervals()
+        saved = self.workflow.current(thread)
+        if not scan and saved and saved.action=='select' and saved.intervals==intervals:
+            self.step = saved
+        else:
+            self.step = self.workflow.start(thread,'projects',intervals=intervals,replace=True)
+        return self.step.action
+
+    def confirm_upload(self,message):
+        if not self.chatting():
+            return super().confirm_upload(message)
+        approved = super().confirm_upload(message)
+        self.advance('confirm_upload',approved)
+        return self.step.action=='upload_draft'
+
+    def chatting(self):
+        return self.chat is not None and self.modes.currentWidget() is self.chat
+
+    def conversation(self):
+        if self.busy:
+            return
+        self.pause_preview()
+        self.persist()
+        self.modes.setCurrentWidget(self.chat)
+        self.chat.refresh()
+        self.chat.input.setFocus()
+
+    def editor(self, page=None):
+        if self.busy:
+            return
+        self.modes.setCurrentWidget(self.classic)
+        if page is None:
+            page = 2 if self.t and self.t['locked'] else 1 if self.t and not self.t['source'] else 0
+        self.tab(page)
+
+    def say(self, text):
+        super().say(text)
+        if self.chatting():
+            self.chat.progress.setText(self.status.text())
+            self.chat.progress.setToolTip(text)
+            if self.chat.picker and not self.action and text:
+                self.chat.picker.reason.setText(text)
+                self.chat.picker.play_state()
+
+    def warn(self, text):
+        if self.chatting() and self.action:
+            self.finish('操作未完成。\n' + text[:1800])
+        else:
+            super().warn(text)
+
+    def run(self, msg, fn, done, failed=None, cancellable=False):
+        if not self.chatting():
+            return super().run(msg, fn, done, failed, cancellable)
+
+        def complete(result):
+            done(result)
+            if (not self.busy and self.action=='produce' and self.step and
+                    self.step.action=='export' and self.t['video']):
+                self.advance('export')
+                self.chat.append('assistant','成片已导出并通过解码检查。\n'+self.t['video'])
+                self.produce_next()
+            if (not self.busy and self.action=='publish' and self.step and
+                    self.step.action=='upload_draft' and self.t['locked']
+                    and self.t['state'] in (*c.ACTIVE,'待人工发布')):
+                self.advance('upload_draft')
+            if not self.busy:
+                self.finish()
+
+        def failure(error):
+            if failed and failed(error):
+                if not self.busy:
+                    self.finish()
+                return True
+            return False
+
+        super().run(msg, fn, complete, failure, cancellable)
+        self.chat.running(True)
+
+    def record(self, t, values):
+        before = t['state']
+        super().record(t, values)
+        if self.chat and before != t['state'] and not (self.action and self.t is t):
+            self.chat.history.add(t['id'], 'assistant', t['state']+'  ·  '+t['message'])
+            if self.chatting() and self.t is t:
+                self.chat.refresh()
+
+    def update_task(self, **kw):
+        super().update_task(**kw)
+        if getattr(self, 'mcp', None) and self.mcp.job:
+            if (self.action == 'local_scan' and kw.get('candidates')) or (
+                    self.action == 'check' and kw.get('check')):
+                self.mcp.saved = True
+
+    def request(self, text, *, approved=None):
+        if self.busy or self.action:
+            return
+        self.action = 'request'
+        self.step = None
+        self.reply = ''
+        self.previous_video = self.t and self.t['video']
+        self.previous_sample = self.t and self.t.get('sample')
+        self.previous_subtitle = self.t and self.t.get('subtitle')
+        self.previous_cover = self.t and self.t.get('cover')
+        self.request_goal = text
+        self.show_candidates = False
+        self.picker_flags = {}
+        self.retry_picks = ()
+        picker = self.chat.picker
+        self.checked_spans = {c.interval(picker.parts[n-1]) for n in picker.selected()} if picker else set()
+        self.pause_preview()
+        self.say('')
+        try:
+            if len(text) > 2000:
+                raise ValueError('请将消息缩短到 2000 字以内。')
+            command = approved or agent.parse(text)
+            if self.chat.picker and not command and c.re.fullmatch(r'\d+(?:\s*[,，、 ]\s*\d+)*',text):
+                command = agent.parse('选'+text)
+            # Navigation and cancelled file pickers should not clutter the old project.
+            if not command or command[0] not in ('import','product','editor','settings','people','art','draft','rename'):
+                self.chat.append('user', text)
+            if command:
+                self.execute(*command)
+            elif self.chat.mode.currentIndex()==2:
+                self.start_plan(text)
+            elif self.chat.mode.currentIndex():
+                self.interpret(text)
+            else:
+                self.reply = '可以在输入框下方选择“自主规划”处理多步目标，或试试下面的说法。\n\n'+agent.HELP
+            if not self.busy:
+                self.finish()
+        except Exception as e:
+            self.finish(str(e))
+
+    def interpret(self, text):
+        self.action = 'interpret'
+        previous = [s[:500] for role,s in self.chat.history.recent(self.chat.project)
+                    if role=='user'][:-1][-4:]
+
+        def ready(result):
+            command, answer = result
+            if answer:
+                self.reply = answer
+            elif ask(self, '确认 Agent 操作', '建议在当前项目执行以下指令\n\n'+command+'\n\n继续？'):
+                self.chat.append('assistant','将执行“'+command+'”。')
+                self.say('')
+                self.execute(*agent.parse(command))
+            else:
+                self.reply = '已取消，没有执行建议的操作。'
+        self.run('DeepSeek 正在理解请求…',
+                 lambda _:agent.suggest(self.cfg,self.t,text,previous),ready)
+
+    def finish(self, error=''):
+        if not self.action:
+            return
+        self.mcp.finish(error)
+        if self.plan_loop:
+            try:
+                if self.observe_plan(error):
+                    return
+            except Exception as exc:
+                self.plan_loop = None
+                error = str(exc)
+        if not error and self.step and self.step.action=='scan' and self.t['candidates']:
+            self.advance('scan',self.candidate_intervals())
+        if self.action=='choose_after_scan' and not error and self.t['candidates']:
+            self.action = 'produce'
+            self.chat.append('assistant',agent.candidates(self.t))
+            self.produce_next()
+            if self.busy or not self.action:
+                return
+        action, self.action = self.action, None
+        if not self.chatting():
+            self.chat.running(False)
+            return
+        t = self.t
+        key = t['id'] if t else ''
+        if self.chat.project != key and action in ('candidate','cut','parent') and not error:
+            self.chat.append('assistant', '已切换到“'+agent.project_name(t)+'”。')
+        self.chat.refresh()
+        self.chat.running(False)
+        msg = error or self.reply
+        if not msg and action=='review_lyrics':
+            msg = ('已保存校对后的单曲字幕。原文件保留，已导出的歌切需重新导出才能更新歌词。'
+                   if t.get('subtitle') and t['subtitle']!=self.previous_subtitle else '未保存新的时间轴，原字幕保留。')
+        if not msg and action in ('import','product','rename','people','folder','play','play_sample','view_cover'):
+            return
+        if not msg and action in ('scan','local_scan','refine','choose_after_scan','pick'):
+            self.show_candidates = True
+            msg = self.status.toolTip()
+        if not msg and action in ('titles','local_title') and t.get('titles') and self.status.toolTip():
+            msg = '\n'.join(f'{i}. {s}' for i,s in enumerate(t['titles'],1))+'\n回复“用第1个标题”即可选用。请核对原唱和歌词。'
+        if not msg and action in ('export','raw') and t['video'] and t['video']!=self.previous_video:
+            msg = '成片已导出并通过解码检查。\n'+t['video']+'\n可以播放成片，或继续准备标题和封面。'
+        elif not msg and action in ('export','raw','produce') and t['kind']=='clip':
+            msg = '未完成导出，原文件保留。\n'+agent.summary(t)
+        if not msg and action in ('publish','resume','verify','register') and t['locked']:
+            msg = agent.summary(t)
+        if not msg and action == 'check' and t.get('check'):
+            msg = '投稿预检通过。\n'+self.report_text(t)+'\n\n确认资料无误后，可以说“发布视频”。'
+        if not msg and action == 'sample' and t.get('sample') and t['sample']!=self.previous_sample:
+            msg = '已生成带声小样。\n'+t['sample']
+            if t.get('intro_enabled'):
+                msg += '\n'+agent_intro.describe(t)
+        if self.show_candidates and not error:
+            if action in ('refine','scan','pick','choose_after_scan') and self.checked_spans and not self.retry_picks:
+                self.retry_picks = [i for i,s in enumerate(t['candidates'],1) if c.interval(s) in self.checked_spans]
+            if msg:
+                self.chat.append('assistant',msg)
+            if self.picker_flags:
+                self.chat.append('filtered', json.dumps(self.picker_flags))
+            else:
+                self.chat.append('picker' if t['candidates'] else 'assistant',agent.candidates(t))
+            if self.chat.picker and self.retry_picks:
+                self.chat.picker.restore_selection(self.retry_picks)
+            return
+        if not msg:
+            msg = self.status.toolTip() or '已取消，未继续执行。'
+        self.chat.append('assistant',msg)
+
+    def retry_titles(self):
+        root = self.t
+        if root['kind']!='recording':
+            self.reply = '请在左侧选择原录播，再发送“重新识别未核实歌名片段”。'
+            return
+        parts = root['candidates']
+        if not parts:
+            self.reply = '本场还没有候选片段。请先发送“帮我挑歌”或“本地分段”。'
+            return
+        self.show_candidates = True
+        if self.chat.picker:
+            self.retry_picks = self.chat.picker.selected()
+        indices = recognition.retry_indices(root,self.tasks,self.retry_picks)
+        if self.plan_loop and self.plan_step.args.get('skip_existing'):
+            existing = self.existing()
+            indices = [i for i in indices if c.interval(parts[i]) not in existing]
+        if not indices:
+            if self.plan_loop:
+                self.plan_unavailable = '没有符合条件的待核片段'
+            self.reply = '没有可复核的片段。已跳过高把握、手改、已预检或锁定的项目，以及未被选用的“不选”片段。未联网识曲。'
+            return
+        selection.ensure_source(root)
+        targets = [parts[i] for i in indices]
+        tools = recognition.fingerprint_tools(self.cfg)
+        try:
+            rows = c.subtitles(root['transcript']) if root['transcript'] else []
+        except (OSError,ValueError):
+            rows = []
+        groups = selection.evidence(targets,rows,context_ms=0)
+        deep = bool(groups and ((c.HOME/'deep.bin').is_file() or os.getenv(providers.ENV['deep'])))
+        lines = {b['id']:b['lines'] for group in groups for b in group}
+        fingerprint_count = sum(len(recognition.sample_starts(s,lines.get(i,()),retry=True))
+                                for i,s in enumerate(targets)) if tools else 0
+        number_list = '、'.join(str(i+1) for i in indices)
+        notes = [f'本场 {len(parts)} 段，只复核 {len(indices)} 段（编号 {number_list}）。',
+                 '保留切点和选曲建议。仅在歌词或多次指纹提供一致证据时更新歌名，并同步未手改、未制作的单曲。']
+        if fingerprint_count:
+            notes.append(f'改换采样位置，向网易云发送本机提取的音频指纹，每段最多 5 次，共最多 {fingerprint_count} 次。')
+        if deep:
+            notes.append(f'向 DeepSeek 发送目标区间、语音提示、段内字幕和指纹结果，最多 {len(groups)} 次，可能计费。')
+        if groups:
+            notes.append('向 LRCLIB 查询候选歌名，在本机比对歌词。')
+        else:
+            notes.append('没有可用的片段字幕，本次只使用指纹。')
+        can_check_lyrics = any(targets[b['id']]['song'] and len(b['lines'])>=2
+                               for group in groups for b in group)
+        if not (deep or fingerprint_count or can_check_lyrics):
+            if self.plan_loop:
+                self.plan_unavailable = '无可用识曲线索，保留原歌名'
+            self.reply = f'找到 {len(indices)} 段待核歌名，暂时没有可用的识曲线索。请运行Songcut.cmd 准备 Node，或在工作台转写、导入原片字幕并配置 DeepSeek。未联网识曲。'
+            return
+        if not ask(self,'重新识别未核实歌名','\n\n'.join(notes)+'\n\n确认联网复核？'):
+            self.reply = '已取消，未联网识曲，原有歌名和切点已保留。'
+            return
+
+        def done(result):
+            checked,issues = result
+            merged = list(parts)
+            confident = []
+            pending = []
+            for i,seg in zip(indices,checked,strict=True):
+                merged[i] = seg
+                if recognition.title_verified(seg):
+                    old = parts[i]['song'] or '待识曲'
+                    name = seg['song'] if seg['song']==old else old+' → '+seg['song']
+                    confident.append(f"{i+1:02}  {name}  ·  {seg['recognition']}")
+                else:
+                    pending.append(str(i+1))
+            synced = self.save_selection(merged,issues,rechecked=checked)
+            lines = [f'复核了 {len(checked)} 段，{len(confident)} 段高把握，{len(pending)} 段仍待核。同步了 {synced} 个单曲项目。']
+            lines.extend(confident)
+            if pending:
+                lines.append('仍待核的编号为 '+'、'.join(pending)+'。已保留原歌名，请试听确认。')
+            self.reply = '\n'.join(lines+issues)
+        self.run('正在复核待定歌名…',lambda p:recognition.retry_titles(
+            root,indices,groups,self.cfg,p,deep,tools),done,cancellable=True)
+
+    def build_selected(self, numbers):
+        t = self.t
+        self.show_candidates = True
+        if not numbers:
+            self.reply = '请先勾选要做的歌。' if t['candidates'] else ''
+            return
+        if any(n<1 or n>len(t['candidates']) for n in numbers):
+            self.reply = '有编号超出本场候选范围，本次没有建项目。'
+            return
+        if not self.mcp.job and self.chat.picker and set(numbers) - self.chat.picker.visible_numbers:
+            self.reply = '编号不在当前筛选结果内，没有建项目。下面列出全部候选，请重新选择。'
+            return
+        existing = self.existing()
+        indices = [n-1 for n in numbers if c.interval(t['candidates'][n-1]) not in existing]
+        if not indices:
+            self.reply = '这些片段已建过项目，保留原有的切点和成片。'
+            self.chat.expand_project = t['id']
+            return
+        if not self.choose_artist():
+            self.reply = '未选择主播，没有建立项目。'
+            return
+        self.picker_step()
+        self.advance('select',numbers)
+        created = self.batch(indices=[n-1 for n in self.step.selected],mode=c.LIVE)
+        self.advance('build')
+        self.show_candidates = False
+        self.chat.search.clear()
+        self.chat.expand_project = t['id']
+        names = '、'.join(agent.project_name(clip) for clip in created)
+        self.reply = f'已在左侧“{agent.project_name(t)}”下新建 {len(created)} 个单曲项目。\n{names}'
+        if len(created)<len(numbers):
+            self.reply += '\n已跳过重复片段。'
+        self.reply += '\n点左侧歌名就能继续制作。其他候选仍可在“候选歌曲”里选择。'
+
+    def choose_artist(self):
+        if self.t['artist']:
+            return True
+        if not self.performers:
+            val,ok = QInputDialog.getText(self,'添加主播','输入演唱者名称，稍后可在主播管理中补充资料。')
+            if ok and val.strip():
+                self.set_field('artist',val.strip())
+                self.reply = ''
+            return bool(self.t['artist'])
+        val, ok = QInputDialog.getItem(self,'选择主播','请先指定演唱者',
+                                      [performers.profile(self.cfg,k)['name'] for k in self.performers],0,False)
+        if ok and val:
+            self.set_field('artist',val)
+            self.reply = ''
+        return bool(self.t['artist'])
+
+    def set_field(self, field, value):
+        if field == 'project_name':
+            if not value or len(value)>90 or '\n' in value:
+                raise ValueError('项目名请使用 1 至 90 个字符。')
+            self.t[field] = value
+            self.persist()
+            self.reply = '项目已改名为“'+value+'”。'
+            return
+        if self.t['locked']:
+            raise ValueError('此版本已锁定，请先检查原稿件。')
+        if self.t['kind']=='recording' and field!='artist':
+            raise ValueError('请先选一段建立单曲，再修改歌曲资料。')
+        if field=='title' and len(value)>80:
+            raise ValueError('投稿标题请控制在 80 字以内。')
+        widget = self.fields[field]
+        if isinstance(widget,QComboBox):
+            index = widget.findText(value)
+            if field == 'artist':
+                if index<0:
+                    index = widget.findData(value)
+                if index<=0 or not widget.itemData(index):
+                    values=performers.profile({},value)
+                    performers.validate(self.cfg,self.performers,'',values)
+                    if not ask(self,'添加主播',f'将「{value}」保存为新主播并选用？默认使用直播原画，不授予 Agent 形象生图权限。'):
+                        self.reply='已取消添加。'
+                        return
+                    self.save_performer(value,values,True)
+                    self.reply=f'已选择主播「{value}」。'
+                    return
+            elif value not in (c.STATEMENTS[1:] if field=='statement' else c.VIDEO_GUIDES):
+                raise ValueError('可选值有 '+ '、'.join(c.STATEMENTS[1:] if field=='statement' else c.VIDEO_GUIDES))
+            widget.setCurrentIndex(index)
+            if self.t[field] != (widget.itemData(index) if field=='artist' else value):
+                self.reply = '未修改。'
+                return
+        else:
+            widget.setText(value)
+        self.persist()
+        name = next(label for label,key in agent.FIELDS.items() if key==field)
+        self.reply = '已保存'+name+'。\n'+agent.summary(self.t)
+
+    def select_clip(self, action, arg):
+        t = self.t
+        if action=='candidate':
+            number, export = arg
+            if t['kind'] != 'recording' or not 1 <= number <= len(t['candidates']):
+                raise ValueError('请在录播项目里查看候选歌曲，并选择列表中的编号。')
+            seg = t['candidates'][number-1]
+            start, end, song = seg['start'], seg['end'], ''
+        else:
+            start, end, song, export = arg
+            number = None
+            seg = dict(start=start,end=end,song=song,origin='手动切点',reason='请试听确认')
+        if not 0 <= start < end <= t['duration'] or end-start < 500:
+            raise ValueError(f"请核对起止时间。录播时长为 {c.clock(t['duration'])}，片段至少需要半秒。")
+        if t['kind'] == 'recording':
+            if not self.choose_artist():
+                return
+            old = self.existing().get((start,end))
+            if old:
+                self.open_segment(seg,number)
+                if (self.t['start'],self.t['end'])!=(start,end) or (song and self.t['song']!=song):
+                    self.reply = '这段已建过单曲，保留先前调整的切点和歌名。请核对后再导出。\n'+agent.summary(self.t)
+                    return
+            else:
+                clip = self.make_clip(seg,number)
+                # Quick cuts start with the source picture. The editor still offers all seven modes.
+                clip['video_mode'] = c.LIVE
+                self.new(clip)
+        else:
+            self.a.setText(c.clock(start))
+            self.b.setText(c.clock(end))
+            if not self.times():
+                raise ValueError('切点未保存，请核对时间。')
+            if song:
+                self.set_field('song',song)
+        if self.t['locked']:
+            self.reply = agent.summary(self.t)
+            return False
+        if export:
+            self.enter_clip()
+            self.action = 'export'
+            self.reply = ''
+            self.export()
+        else:
+            self.reply = agent.summary(self.t)+'\n可以制作小样，或核对切点后导出正片。'
+        return True
+
+    def enter_clip(self):
+        if self.chat.project!=self.t['id']:
+            self.chat.append('assistant','已切换到“'+agent.project_name(self.t)+'”。')
+            self.chat.refresh()
+        self.previous_video = self.t['video']
+
+    def produce(self):
+        t = self.t
+        recording = t['kind']=='recording'
+        thread = 'produce:'+t['id']
+        saved = self.workflow.current(t.get('agent_run') or thread)
+        if not recording and saved and saved.action=='materials' and t['video'] and (
+                t.get('agent_checkpoint')==saved.checkpoint):
+            self.step = saved
+        else:
+            self.step = self.workflow.start(thread,'produce',recording=recording,
+                intervals=self.candidate_intervals() if recording else (),
+                has_video=bool(t['video']) or t['kind']=='product',replace=True)
+        self.produce_next()
+
+    def produce_next(self):
+        if self.step.action=='scan':
+            self.action = 'choose_after_scan'
+            return self.hybrid()
+        if self.step.action=='select':
+            parts = self.t['candidates']
+            options = [f"{i}. {part['song'] or '待识曲'}    {agent.span(part)}"
+                       for i,part in enumerate(parts,1)]
+            choice,ok = QInputDialog.getItem(self,'选一首歌','选择要制作并投稿的片段',options,0,False)
+            if not ok:
+                return
+            self.advance('select',[options.index(choice)+1])
+        if self.step.action=='open_clip':
+            if not self.select_clip('candidate',(self.step.selected[0],False)):
+                return
+            self.enter_clip()
+            self.advance('open_clip',bool(self.t['video']))
+        self.reply = ''
+        self.t['agent_run'] = self.step.thread
+        self.persist()
+        if self.step.action=='export':
+            if self.choose_artist():
+                self.export()
+            return
+        if self.step.action=='materials':
+            self.guided_post()
+
+    def guided_post(self):
+        self.action = 'publish'
+        t = self.t
+        t['agent_checkpoint'] = self.step.checkpoint
+        self.persist()
+        self.reply = '已暂停，资料保存在本机。回复“继续制作”可接着准备投稿。'
+        if not self.choose_artist():
+            return
+        if not t['video']:
+            self.pick_video()
+            if not t['video']:
+                return
+        for key,label in (('song','歌名'),('original','已核实的原唱'),('title','投稿标题')):
+            if t[key]:
+                continue
+            default = ''
+            if key=='title':
+                default = next(iter(t.get('titles',[])),providers.title_prefix(t))
+            value,ok = QInputDialog.getText(self,'准备投稿','请填写'+label,text=default)
+            if not ok or not value.strip():
+                return
+            self.set_field(key,value.strip())
+            self.reply = '已暂停。回复“继续制作”可接着准备投稿。'
+        if not t['cover']:
+            self.pick_cover()
+            if not t['cover']:
+                return
+        if t['statement'] not in c.STATEMENTS[1:]:
+            self.execute('statement',None)
+            if t['statement'] not in c.STATEMENTS[1:]:
+                return
+        self.action = 'publish'
+        self.reply = ''
+        self.prepare_post(True)
+
+    def raw_export(self):
+        t = self.t
+        if not self.choose_artist():
+            return
+        if not ask(self,'原画导出',f"{c.byline(t)}  ·  {c.clip_name(t)}\n{agent.span(t)}\n"
+                   '直接截取录播画面和原音，不加字幕、前置或音轨处理。成功后设为当前成片，保留旧文件。继续？'):
+            return
+
+        def done(path):
+            self.invalidate()
+            self.update_task(video=path, rendered_mode=c.LIVE, folder=str(Path(path).parent),
+                             state='待预检', message='已按原画导出，保留原制作参数。')
+        self.run('正在剪辑录播原画…',lambda p:c.export_cut(dict(t,burn=False),self.cfg,p),done,cancellable=True)
+
+    def prepare_post(self, publish):
+        t = self.t
+        needed = agent.missing(t)
+        if needed:
+            self.reply = ('投稿还缺'+'、'.join(needed)+'。\n'
+                          '可输入“歌名：曲名”“原唱：歌手名”“生成标题”“选择封面”或“创作声明”。'
+                          '也可以打开工作台补齐资料。')
+            return
+        if not publish:
+            return self.check()
+        if self.step is None:
+            self.step = self.workflow.start('produce:'+t['id'],'produce',
+                                            recording=False,has_video=True,replace=True)
+        self.advance('materials')
+
+        def ready(result):
+            self.update_task(**result,state='已预检',message='预检通过，请核对资料。')
+            self.advance('preflight')
+            self.reply = '预检通过，尚未上传。确认后可再说“发布视频”。'
+            self.send('fill')
+            if self.busy:
+                self.reply = ''
+        self.invalidate()
+        self.persist()
+        self.run('正在核对成片、音轨和投稿资料…',lambda _:c.preflight(t,self.cfg),ready)
+
+    def execute(self, action, arg):
+        self.action = action
+        t = self.t
+        common = {'import':self.add_source, 'product':self.add_product, 'people':self.manage_performers,
+                  'settings':lambda:self.editor(3), 'editor':self.editor, 'folder':self.open_dir}
+        if action in common:
+            return common[action]()
+        if action=='help':
+            self.reply = agent.HELP
+            return
+        if action=='status':
+            self.reply = agent.summary(t)
+            if t and t['locked'] and t['state'] in c.ACTIVE:
+                self.reply += '\n上传完成后会自动核验，请保持原页面打开。'
+            return
+        if not t:
+            self.reply = agent.summary(None)
+            return
+        if action=='rename':
+            value,ok = QInputDialog.getText(self,'重命名项目','只修改 Agent 中的项目名',text=agent.project_name(t))
+            if ok:
+                self.set_field('project_name',value.strip())
+            return
+        if action=='set':
+            return self.set_field(*arg)
+        if action=='parent':
+            if t['parent_id'] not in self.nodes:
+                raise ValueError('这个项目没有关联的录播。')
+            self.go_parent()
+            self.reply = agent.summary(self.t)
+            return
+        if action in ('play','play_sample','view_cover'):
+            return self.open_file({'play':'video','play_sample':'sample','view_cover':'cover'}[action])
+        if action=='account':
+            return self.browser('open')
+        if action=='draft' and t['kind']!='recording':
+            return self.editor(2)
+        if t['locked']:
+            if t['state'] not in (*c.ACTIVE,'已登记发布') and not t['bv']:
+                if action in ('resume','verify'):
+                    return self.send(action)
+                if action=='register':
+                    return self.register()
+            self.reply = '这个版本已锁定，不会重复上传。\n'+agent.summary(t)
+            return
+        if action=='artist':
+            self.reply = '在右上角选择主播，或回复“主播：名字”。'
+            return
+        if action=='retry_titles':
+            return self.retry_titles()
+        if action in ('listen','listen_issues'):
+            self.action = 'listen'
+            return audio_review.review(self, attention_only=action=='listen_issues', approved_numbers=arg)
+        if action=='make':
+            action = self.action = {'recording':'scan','clip':'export','product':'check'}[t['kind']]
+        if action=='produce':
+            return self.produce()
+        if action in ('cut','candidate') and t['kind']!='product':
+            return self.select_clip(action,arg)
+        if t['kind']=='recording':
+            if action in ('review_issues','review_clean','reviewed'):
+                key = {'review_issues':'attention_only','review_clean':'clean_only','reviewed':'listened_only'}[action]
+                self.picker_flags = {key:True}
+                if not t['candidates']:
+                    self.reply = agent.candidates(t)
+                    return
+                self.picker_step()
+                self.show_candidates = True
+                self.reply = '按原编号展示。发送“候选歌曲”查看全部。'
+                return
+            if action=='pick' and self.picker_step(scan=not any(s.get('verdict') for s in t['candidates']))=='select':
+                self.show_candidates = True
+                self.reply = '已找到本场的选曲结果。要重新分析可以说“自动选曲”。'
+                return
+            if action in ('scan','pick'):
+                if action=='scan':
+                    self.picker_step(scan=True)
+                return self.hybrid()
+            if action=='local_scan':
+                self.picker_step(scan=True)
+                return self.local_music(False)
+            if action=='refine':
+                self.picker_step(scan=True)
+                return self.local_music(True,local_only=True)
+            if action=='candidates':
+                self.picker_step()
+                self.show_candidates = True
+                return
+            if action in ('batch','build'):
+                numbers = arg if action=='build' else self.chat.picker.selected() if self.chat.picker else []
+                return self.build_selected(numbers)
+            self.reply = '请先从录播里选一首歌。\n'+agent.candidates(t)
+            return
+        if t['kind']=='clip':
+            if action=='auto_clip':
+                if self.chat.mode.currentIndex()!=2 and not ask(self,'本次启用自主制作',
+                        '将制作目标和项目状态摘要交给 DeepSeek，最多 6 轮规划，可能计费。分镜设计、生图和导出会另行确认。继续？'):
+                    self.reply = '已取消自主制作。'
+                    return
+                return self.start_plan('从原画、现场字幕、常规歌切、港风电台、PV、MV、OP 中自主选形式，判断精彩前置。按所选形式准备所需背景或分镜原画，制作封面。需要歌词且缺失时核对时间轴，准备好后制作小样，先不导出或上传。',clip_creation=True)
+            if action in ('auto_intro','intro_on','intro_off','edit_intro','show_intro'):
+                return agent_intro.adjust(self,action)
+            if action=='plan_video':
+                return direction.plan_video(self, self.plan_goal if self.plan_loop else self.request_goal)
+            if action=='direction':
+                self.reply = direction.plan_text(t)
+                return
+            if action=='draw_board':
+                return direction.draw_board(self)
+            if action=='board':
+                if t['video_mode'] not in c.ILLUSTRATED:
+                    self.reply = '当前形式不使用分镜。可说“规划歌切形式”。'
+                    return
+                self.storyboard()
+                self.reply = '当前分镜可在“查看分镜”中继续编辑。'
+                return
+            if action=='review_lyrics':
+                return direction.review_lyrics(self)
+            if action=='raw':
+                return self.raw_export()
+            if action in ('export','sample','background','lyrics'):
+                if self.choose_artist():
+                    return {'export':self.export,'sample':self.render_sample,
+                            'background':self.draw_scene,'lyrics':self.sync_lyrics}[action]()
+                return
+        if action in ('check','publish'):
+            return self.prepare_post(action=='publish')
+        if action=='statement':
+            value,ok = QInputDialog.getItem(self,'创作声明','按本曲实际使用的画面、封面等素材选择',
+                                          c.STATEMENTS[1:],0,False)
+            if ok:
+                self.set_field('statement',value)
+            return
+        if action=='title_choice':
+            if not 1 <= arg <= len(t.get('titles',[])):
+                raise ValueError('没有这个编号，请先生成标题。')
+            return self.set_field('title',t['titles'][arg-1])
+        if action=='replace_cover':
+            return direction.replace_cover(self,self.plan_goal if self.plan_loop else '')
+        if action=='redraw_cover':
+            return direction.generate_cover(self)
+        if action=='cover':
+            if c.art_policy(t)==c.PORTRAIT or (direction.permitted(t,self.cfg) and
+                    (self.plan_loop or direction.current(t))):
+                return direction.generate_cover(self)
+            self.prepare_art()
+            return self.generate()
+        actions = {'art':lambda:self.editor(1), 'titles':self.copywriting, 'local_title':self.local_title,
+                   'pick_cover':self.pick_cover,'pick_video':self.pick_video,'package':self.package}
+        if action in actions:
+            return actions[action]()
+        self.reply = '当前项目不适用这项操作。\n'+agent.summary(t)
+
+
+if __name__ == '__main__':
+    main(AgentStudio)
