@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [零基础学习教程](beginner.md) · [安装](#install) · [模拟选歌](#demo) · [剪出视频](#cut) · [参数速查](#options) · [排错](#errors)
 
-本手册适用于 **GitHub 开源版 0.2.0**。它在终端里运行，能把你给出的时间段剪成独立视频。安装依赖时通常需要联网，完成后可离线使用，无需填写 API 密钥或登录 B 站。
+本手册适用于 **GitHub 开源版 0.3.0**。它在终端里运行，能把你给出的时间段剪成独立视频。安装依赖时通常需要联网，完成后可离线使用，无需填写 API 密钥或登录 B 站。
 
 | 你想做什么 | 从哪里开始 |
 | --- | --- |
@@ -248,3 +248,37 @@ step = loop.start(
 5. `ask` 和 `finish` 必须带简短的 `message`，都会结束这次规划。达到上限、状态未变又重复调用同一工具时，返回 `limit`。无效参数、越权调用和重复提交旧步骤会抛出 `ValueError`。
 
 一个实例串行处理一个目标。默认最多调用规划函数 6 次，不限制工具内部的请求次数。规划使用内存检查点，退出后清空。跨次等待用户选歌和确认投稿可接入 [SongcutAgent 工作流](../README.md#在应用中接入)。
+
+<a id="listening"></a>
+## 9. 用复听意见辅助选歌
+
+有些片段的歌名很确定，中途却插入了聊天。识别歌名和评估这段音频是否适合剪辑，是两个不同的任务。`listen` 用于后者。
+
+复核流程参考了[春虫拾音的审阅设计](https://github.com/h625552911-spec/Chunchong-Shiyin/tree/v1.0.1)。它的可疑片段标记、原位试听和独立旁注适合人工校对。这里独立实现了复听接口，保留原始切点和歌名，不依赖春虫拾音的程序或权重。
+
+### 先试离线检查
+
+在仓库根目录运行 `python -m unittest discover -s tests -p test_listening.py`。测试使用模拟响应，无需联网。也可以在安装后的 Python 环境中运行下面的代码。
+
+```python
+from songcut_agent.listening import concerns
+
+part = {"start": 10000, "end": 232000, "integrity": "疑似完整"}
+note = {"voice": "有演唱", "integrity": "疑似完整",
+        "talk": "短句", "sound": "清晰", "cue_sec": 42}
+print(concerns(part, note))  # ['留意插话']
+print(part["start"] + note["cue_sec"] * 1000)  # 原录播第 52000 毫秒
+```
+
+`cue_sec` 是片段内的相对秒数，可以为 `None`。原片区间使用毫秒。满 8 分钟的候选会提示留意连唱，程序不会自动拆段。没有复听意见时，`concerns(part)` 也可根据已有字段提示需要核对的地方。
+
+### 接入千问 Omni
+
+[复听模块](../src/songcut_agent/listening.py) 提供请求构造、响应校验和疑点规则。CLI 默认离线，库不会自行发起请求。宿主应用控制凭据、选段、联网、费用确认和存储。使用前请核对[百炼官方文档](https://help.aliyun.com/zh/model-studio/qwen-omni)。
+
+1. 在 `song_planner` 的本轮工具列表加入 `listen`。唯一可选参数 `attention_only` 表示只复听有疑点的候选。由宿主限定当前项目和勾选范围，跳过已建和已复听的区间。
+2. 先让用户确认具体区间、音频接收方、总时长和请求次数。每段会发送完整声音，包括可能的私人对话。只处理获授权的素材。
+3. 每次提取一段不超过 10 分钟的单声道 MP3，移除元数据。将字节传给 `audio_request(mp3)` 生成请求体。宿主用对应区域的百炼 Chat Completions 接口提交，启用流式读取。
+4. 检查 HTTP 状态后，将 SSE 响应逐行交给 `read_review(response.iter_lines(), duration_ms)`。返回值只保留上面示例中的五个字段。输出不完整、标签无效或定位越界时会抛出 `ValueError`。遇到失败请停止并核对用量，避免重复计费。
+5. 将意见按素材标识、区间和模型版本另存。交回规划器的结果可以只含已复听数、推荐数和疑点数。不要把音频、路径和密钥放入规划历史。
+6. 为 `count_candidates` 和 `show_candidates` 实现相应筛选。`attention_only` 看疑点，`listened_only` 看已有复听结果，`singing_only` 和 `no_talk_only` 分别筛有演唱和无明显插话的复听结果。`clean_only` 只保留已复听且无疑点的候选。展示时保留原编号，让用户试听确认。
