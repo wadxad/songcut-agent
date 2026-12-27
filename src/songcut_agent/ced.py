@@ -77,6 +77,7 @@ def describe(frames, start, end):
     return dict(label=label,risk=risk,cue=cue,vocal_pct=round(voice*100),
                 speech_pct=round(talk*100),music_pct=round(music*100),
                 vocals=list(_ranges(frames,_voice,start,end)),
+                overlap=list(_ranges(frames,lambda f: f[0]>=.08 and f[2]>=.35,start,end)),
                 speech=list(_ranges(frames,_talk,start,end)))
 
 

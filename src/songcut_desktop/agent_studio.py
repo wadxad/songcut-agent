@@ -663,6 +663,21 @@ class AgentStudio(PlannerMixin, Studio):
             return
         if action=='retry_titles':
             return self.retry_titles()
+        if action in ('polish','undo_polish','join_parts','repair_speech'):
+            from . import polish, speech_edit
+            if action=='repair_speech':
+                if t['kind']!='clip':
+                    self.reply = '先打开单曲项目，再发送「处理插话」。录播可先用「智能精修」查找插话。'
+                    return
+                return speech_edit.start(self)
+            if t['kind']!='recording':
+                self.reply = '请先选择原录播。'
+                return
+            if action=='undo_polish':
+                return polish.undo(self)
+            if action=='join_parts':
+                return polish.manual_join(self,arg)
+            return polish.start(self)
         if action in ('listen','listen_issues'):
             self.action = 'listen'
             return audio_review.review(self, attention_only=action=='listen_issues', approved_numbers=arg)

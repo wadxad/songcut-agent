@@ -36,8 +36,8 @@ Get-FileHash -Algorithm SHA256 .\Songcut-Agent-*-win-x64-*.exe
 - **排查安装日志**　在资源管理器地址栏输入 `%LOCALAPPDATA%\SongcutAgent`，打开 `setup.log`。对外反馈前请遮盖用户名、目录等个人信息。
 
 ```powershell
-.\Songcut-Agent-1.0.3-win-x64-Online.exe --models
-.\Songcut-Agent-1.0.3-win-x64-Offline.exe --repair
+.\Songcut-Agent-1.1.0-win-x64-Online.exe --models
+.\Songcut-Agent-1.1.0-win-x64-Offline.exe --repair
 ```
 
 ## 数据、更新与卸载

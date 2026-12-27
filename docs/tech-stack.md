@@ -12,6 +12,12 @@
 
 [分段实现](../src/songcut_agent/ina.py) · [切点精修](../src/songcut_agent/refinement.py) · [指纹识曲](../src/songcut_agent/fingerprint.py) · [视频形式决策](../src/songcut_agent/direction.py)
 
+## 智能精修与音频修复
+
+LangGraph 可在录播项目调用 `polish`，在单曲调用 `repair_speech`。两种工具也有本地命令，不依赖云端规划。外层规划保留 6 步限制，精修工具内部独立运行 1 至 4 轮。每次调整后按素材和新时间区间匹配复听记录，检查新增缺陷并回退。模型不能代替用户确认上传。
+
+[同曲和边界判断](../src/songcut_agent/quality.py) · [复查循环](../src/songcut_desktop/polish.py) · [插话副本与字幕重排](../src/songcut_desktop/speech_edit.py) · [使用与限制](quality.md)
+
 ## 组件与职责
 
 | 模块 | 使用的技术 | 负责什么 |

@@ -20,6 +20,7 @@
 | 我想做什么 | 从这里开始 |
 | --- | --- |
 | 第一次用对话工作台 | [桌面使用指南](docs/desktop.md) |
+| 粗切后多轮复听、合并同曲、去除中途说话 | [智能精修与插话处理](docs/quality.md) |
 | 了解分段模型、Agent 框架和安装包组件 | [技术栈与录播处理流程](docs/tech-stack.md) |
 | 零基础学 Agent，弄懂程序怎么等我选歌、记住进度 | [入门教程 · 关掉程序后继续选歌](docs/beginner.md) |
 | 让 Agent 根据实际结果决定下一步 | [自主规划练习](docs/beginner.md#planner) · [接入自己的模型](docs/usage.md#planner) |

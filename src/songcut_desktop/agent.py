@@ -32,6 +32,10 @@ ACTIONS = {
     '下一步': 'status', '打开目录': 'folder', '重命名项目': 'rename',
     '自动选曲': 'scan', '综合选曲': 'scan', '自动切歌': 'scan', '识别歌曲': 'scan',
     '精修分段':'refine', '本地精修分段':'refine', '精修切点':'refine',
+    '智能精修':'polish', '一键智能精修':'polish', '自主精修':'polish', '复听并精修':'polish',
+    '撤销智能精修':'undo_polish', '撤销合并':'undo_polish', '合并勾选片段':'join_parts',
+    '处理插话':'repair_speech', '去除插话':'repair_speech', '消除中途说话':'repair_speech',
+    '去除说话声':'repair_speech', '剪掉中间聊天':'repair_speech',
     'CED 分段':'refine', 'CED分段':'refine', 'ced分段':'refine', 'CED 复查':'refine',
     '重新识别未核实歌名片段': 'retry_titles', '复核待定歌名': 'retry_titles',
     'AI 复听': 'listen', 'AI复听': 'listen', '复听候选': 'listen', '复听疑点': 'listen_issues',
@@ -104,6 +108,11 @@ def parse(text):
     m = NUMBER.fullmatch(s)
     if m:
         return 'candidate', (ordinal(m[1]), bool(m[2]))
+    join = re.fullmatch(r'(?:合并|拼接)(.+?)(?:为一首歌|为一首)?',s)
+    if join:
+        picks = parse_selection('选'+join[1])
+        if picks and len(picks)>1:
+            return 'join_parts',picks
     selected = parse_selection(s)
     if selected:
         return 'build', selected
@@ -169,6 +178,7 @@ def candidates(t):
 
 
 HELP = """导入录播后可以说
+智能精修　·　合并第1、2段　·　撤销智能精修
 帮我挑歌，让我选　·　选第 1、3 首建项目
 重新识别未核实歌名片段
 勾选候选后发送“AI 复听”　·　查看疑点　·　复听推荐
@@ -177,6 +187,7 @@ HELP = """导入录播后可以说
 说“做歌切并发布视频”可以从当前步骤继续制作和准备投稿。
 
 单曲可以说
+处理插话（先对比试听，再另建副本）
 自主制作歌切　·　规划歌切形式　·　查看分镜　·　补画分镜
 自动判断精彩前置　·　开启精彩前置　·　关闭精彩前置　·　调整精彩前置
 换个封面　·　核对歌词时间轴

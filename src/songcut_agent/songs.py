@@ -10,7 +10,7 @@ FILTERS = {'complete_only':'疑似完整且未标为不选', 'skip_existing':'�
            'singing_only':'复听有演唱', 'no_talk_only':'复听无明显插话'}
 LABELS = {'count_candidates':'统计候选', 'show_candidates':'展示选歌列表',
           'scan':'综合选曲', 'local_scan':'本地分段', 'refine':'精修分段', 'retry_titles':'复核待定歌名',
-          'listen':'AI 复听',
+          'listen':'AI 复听', 'polish':'智能精修', 'repair_speech':'处理单曲插话',
           'plan_video':'规划歌切形式和分镜', 'draw_board':'补画分镜',
           'auto_intro':'判断精彩前置', 'background':'准备正片背景',
           'review_lyrics':'核对歌词时间轴', 'replace_cover':'更换封面',
@@ -28,6 +28,10 @@ local_scan 只在本机找音乐区间。要求 CED 分析、离线精修、查�
 CED 的歌声和说话提示不能确认是否为主播演唱、歌名或完整度。要求本地检查不要用 listen 上传音频。
 千问复听不可用时跳过 listen，不得声称复听完成，仍可本地挑歌和展示候选。
 scan 自带精修，不重复调用 refine。精修后展示候选重新选择，不能按旧编号执行。仅复核歌名禁止改动分段。
+polish 用于录播的多轮智能精修、复听后补齐首尾、查漏、检查同曲碎片和合并建议。也能从空录播本地分段开始。
+用户要求反复检查和修正、同曲拼合时优先直接用 polish，不要先调 scan。其内部循环按用户设置逐轮复查，联网补名和千问复听需要用户勾选、确认。
+只做单项复听或补名时仍用 listen 或 retry_titles。合并保留间隔，需用户确认；处理单曲中途说话用 repair_speech，用户试听选择后另建副本。
+不能声称已自动去掉说话或保证歌声无损。已修改候选后用 show_candidates 交还用户选择，不要自动建项目。
 retry_titles 只复核可复核的歌名，用户要求跳过已做时设 skip_existing=true。不要用扫描代替复核。
 listen 仅在明确要求听原声、复听或评估音质和插话时用。需用户确认上传候选音频，已建及已复听的自动跳过。
 仅复听有疑点片段可设 attention_only=true。识别歌名不需要 listen。要求离线时禁止 listen。

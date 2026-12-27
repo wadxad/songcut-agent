@@ -61,7 +61,7 @@ def snapshot(t, tasks, existing, picks, cfg=None):
                        复听推荐=len(matching(t, existing, {'clean_only': True})),
                        有疑点=len(matching(t, existing, {'attention_only': True})))
         tools = ['count_candidates', 'show_candidates'] if parts else ['scan', 'local_scan']
-        tools.append('refine')
+        tools.extend(('refine','polish'))
         if parts and not context['已评估'] and (any(s.get('refinement') for s in parts) or
                 [c.interval(s) for s in parts] == [c.interval(s) for s in t.get('music',[])]):
             tools.append('scan')
@@ -79,6 +79,7 @@ def snapshot(t, tasks, existing, picks, cfg=None):
     if t['kind']=='clip':
         details, tools = direction.clip_status(t,cfg or {})
         context.update(details)
+        tools.append('repair_speech')
     if t['song'] and not t['title'] and not t.get('titles'):
         tools.append('titles')
     if t['cover']:
@@ -125,6 +126,8 @@ class PlannerMixin:
     def next_plan(self, result=None):
         context, available = self.plan_state()
         tools = [k for k in available if k not in self.plan_used]
+        if 'polish' in self.plan_used:
+            tools = [k for k in tools if k in ('show_candidates','count_candidates')]
         if self.plan_used & {'scan','refine'}:
             tools = [k for k in tools if k not in ('scan','refine','local_scan')]
         loop, step, goal = self.plan_loop, self.plan_step, self.plan_goal
@@ -218,7 +221,7 @@ class PlannerMixin:
             return False
         name = step.action
         t = self.t
-        if name in ('refine','scan','local_scan'):
+        if name in ('refine','scan','local_scan','polish'):
             self.plan_picks = [i for i,s in enumerate(t['candidates'],1)
                                if c.interval(s) in self.checked_spans]
         context, _ = self.plan_state()
@@ -228,6 +231,8 @@ class PlannerMixin:
             self.next_plan({'未执行':name, '原因':self.plan_unavailable})
             return True
         success = {
+            'polish': self.plan_saved,
+            'repair_speech': False,
             'scan': self.plan_saved,
             'local_scan': bool(t['candidates']),
             'refine': self.plan_saved,
@@ -259,7 +264,7 @@ class PlannerMixin:
             detail = t[{'sample':'sample','export':'video','cover':'cover'}[name]]
             if name=='sample' and t.get('intro_enabled'):
                 detail += '\n'+agent_intro.describe(t)
-        elif name == 'refine':
+        elif name in ('refine','polish'):
             detail = t['message']
         elif name == 'local_scan':
             detail = f"找到 {len(t['candidates'])} 个音乐区间。"
