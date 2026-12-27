@@ -29,6 +29,17 @@ ACTIONS = {
     '导入录播': 'import', '新建项目': 'import', '导入成品': 'product', '导入已有成品': 'product',
     '帮助': 'help', '你能做什么': 'help', '项目工具': 'editor', '剪辑工具': 'editor',
     '录播选曲': 'editor', '切点与正片': 'editor', '标题与封面': 'art',
+    '全部候选':'candidates','显示全部候选':'candidates','打开候选列表':'candidates',
+    '勾选推荐':'mark_recommended','全选推荐':'mark_recommended','清空勾选':'clear_picks',
+    '取消勾选':'clear_picks','清空选择':'clear_picks','清空':'clear_picks',
+    '停止云端规划':'stop_planning','撤销调整':'undo_polish',
+    '复听':'listen','复听勾选片段':'listen_selected','复听勾选的歌曲':'listen_selected',
+    '复听选中的':'listen_selected','复听我选的':'listen_selected','复听勾选项':'listen_selected','查看全部候选':'candidates',
+    '听这首':'audition','试听':'audition','试听这首':'audition','试听10秒':'audition',
+    '停止试听':'stop_audition','重查这首':'recheck_current','重新识别这首歌':'recheck_current',
+    '编辑这首':'adjust_candidate','调整这首':'adjust_candidate','调整切点':'edit_current','编辑单曲':'editor','打开剪辑':'editor',
+    '打开封面':'art','打开标题与封面':'art','打开剪辑窗口':'editor','打开切点与正片':'editor',
+    '调整封面':'art','编辑封面':'art','编辑标题':'art','打开投稿资料':'art','打开投稿核验':'draft',
     '设置': 'settings', '主播管理': 'people', '项目进度': 'status', '进度': 'status',
     '下一步': 'status', '打开目录': 'folder', '重命名项目': 'rename',
     '自动选曲': 'scan', '综合选曲': 'scan', '识别歌曲': 'scan',
@@ -138,6 +149,44 @@ def title_request(text, *, follow=False):
     return None
 
 
+def candidate_action(text):
+    compact=re.sub(r'\s+','',text).rstrip('。！!').replace('ai','AI').replace('Ai','AI')
+    if compact in ACTIONS:
+        return ACTIONS[compact],None
+    number=rf'第?({INDEX})(?:首|段|号|条)?(?:歌曲|歌|候选)?'
+    move=re.fullmatch(rf'(?:把|将)?{number}的?(开头|起点|开始|结尾|终点|结束)(提前|往前|延后|推迟|往后)(半|\d{{1,4}}(?:\.\d{{1,3}})?)秒',compact)
+    if move:
+        delta=500 if move[4]=='半' else c.parse_time(move[4])
+        return 'shift_candidate',(ordinal(move[1]),move[2] in ('结尾','终点','结束'),
+                                 -delta if move[3] in ('提前','往前') else delta)
+    for pattern,action in ((r'(?:打开|编辑|调整|修改|精调)(?:一下)?','adjust_candidate'),
+                           (r'(?:试听|听听|播放|听一下)(?:一下)?','audition')):
+        m=re.fullmatch(rf'{pattern}{number}(?:的?(?:切点|时间轴|调整窗口))?',compact)
+        if m and (action!='adjust_candidate' or not compact.startswith('打开') or compact.endswith(('切点','时间轴','调整窗口'))):
+            return action,ordinal(m[1])
+    m=re.fullmatch(rf'{number}(?:试听|听听)(?:一下)?',compact)
+    if m:
+        return 'audition',ordinal(m[1])
+    m=re.fullmatch(rf'(?:把)?{number}(?:的)?(?:调整切点|调整时间轴|改切点|调整一下|打开调整窗口)',compact)
+    if m:
+        return 'adjust_candidate',ordinal(m[1])
+    m=re.fullmatch(r'(?:用)?(?:AI)?复听(?:一下)?(.+?)|(.+?)(?:用)?(?:AI)?复听(?:一下)?',compact)
+    if m:
+        values=m[1] or m[2]
+        if values in ('勾选的','勾选','选中的','我选的','勾选的片段','勾选的歌曲','选中歌曲','选中片段'):
+            return 'listen_selected',None
+        if re.fullmatch(rf'第?{INDEX}(?:首|段)?(?:[、,，和及]第?{INDEX}(?:首|段)?)*(?:歌|歌曲)?',values):
+            return 'listen',list(dict.fromkeys(ordinal(x) for x in re.findall(INDEX,values)))
+    m=re.fullmatch(r'(?:把)?(.+?)合并(?:成一首歌?)?|合并(?:一下)?(.+?)(?:为一首歌?|成一首歌?)?',compact)
+    if m:
+        values=m[1] or m[2]
+        if values in ('勾选','勾选的','勾选的片段','选中的片段','选中片段','勾选的歌曲'):
+            return 'join_parts',None
+        if re.fullmatch(rf'第?{INDEX}(?:首|段)?(?:[、,，和及]第?{INDEX}(?:首|段)?)+',values):
+            return 'join_parts',list(dict.fromkeys(ordinal(x) for x in re.findall(INDEX,values)))
+    return None
+
+
 def parse(text):
     """Full matches only. A question or a negation must never run an embedded command."""
     s = re.sub(r'^(?:请帮我|麻烦帮我|请|帮我)\s*', '', text.strip(), count=1)
@@ -145,6 +194,9 @@ def parse(text):
         return ACTIONS[s.rstrip('。！!')], None
     if re.fullmatch(r'(?:原唱|主播|演唱者|歌名|标题)(?:是|叫)?(?:谁|什么)[？?]?', s):
         return 'status', None
+    specific=candidate_action(s)
+    if specific:
+        return specific
     target = title_request(s)
     if target:
         return 'title_target',target
@@ -244,12 +296,16 @@ HELP = """导入录播后可以说
 帮我挑歌，让我选　·　选第 1、3 首建项目
 第二首重新识别歌名　·　第2首改成《正确歌名》
 重新识别未核实歌名片段
-勾选候选后发送“AI 复听”　·　查看疑点　·　复听推荐
+试听第2首　·　双击候选或说“调整第2首”　·　第2首开头提前2秒　·　撤销调整
+勾选推荐　·　清空勾选　·　勾选后发送“建立项目”
+AI 复听　·　复听第2、4首　·　查看疑点　·　复听推荐
+合并勾选片段　·　全部候选　·　录播选曲
 自动选曲　·　本地分段　·　精修分段　·　第 1 首并导出
 剪 01:20 到 04:30《歌名》并导出
 说“做歌切并发布视频”可以从当前步骤继续制作和准备投稿。
 
 单曲可以说
+切点与正片　·　标题与封面　·　投稿核验
 处理插话（先对比试听，再另建副本）
 自主制作歌切　·　规划歌切形式　·　查看分镜　·　补画分镜
 自动判断精彩前置　·　开启精彩前置　·　关闭精彩前置　·　调整精彩前置

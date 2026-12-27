@@ -50,7 +50,7 @@ def protected(t, children):
                 or s.get('original_url') or f'{a}-{b}' in t.get('song_edits',{})
                 or s.get('recognition','').startswith(('手动确认','已核实','已有资料'))
                 or note_key(t,s) in t.get('audio_notes',{})
-                or '草稿' in s.get('origin','')):
+                or '手动' in s.get('origin','') or '草稿' in s.get('origin','')):
             locked.add((a,b))
     return locked
 

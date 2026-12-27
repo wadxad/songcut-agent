@@ -123,6 +123,8 @@ class ProjectsMixin:
         tree.setIndentation(15)
         tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         tree.currentItemChanged.connect(self.select)
+        tree.setExpandsOnDoubleClick(False)
+        tree.itemDoubleClicked.connect(self.open_project)
         tree.setContextMenuPolicy(Qt.CustomContextMenu)
         tree.customContextMenuRequested.connect(self.context_menu)
         tree.itemChanged.connect(self.mark_family)
@@ -143,6 +145,18 @@ class ProjectsMixin:
         self.undo = button('撤销删除',lambda:self.restore_removed(self.undo_keys),'railAction')
         self.undo.hide()
         side.addLayout(row((self.trash,1),self.undo))
+
+    def open_project(self,item,column):
+        h=self.host
+        if self.managing or h.busy or h.action or column!=0 or not h.t or h.t['id']!=item.data(0,KEY):
+            return
+        if h.t['kind']=='recording':
+            if h.t['candidates']:
+                self.submit('候选歌曲')
+            else:
+                self.input.setFocus()
+        else:
+            h.editor()
 
     def select(self, item, previous):
         if item and not self.managing and not self.host.busy:

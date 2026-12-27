@@ -66,13 +66,15 @@ def commit(host, data, msg, undo=False, *, automatic=False):
     t = host.t
     selection.ensure_source(t)
     update = dict(t, candidates=data["candidates"], music=data.get("music",[]),
+                  song_edits=data.get("song_edits",{}),
                   audio_notes=data.get("audio_notes",{}), message=msg, auto_pick=None)
     if automatic:
         from .autocut import pick_token
         update["transcript"] = data.get("transcript","")
         update["auto_pick"] = pick_token(update)
     update["quality_undo"] = None if undo else dict(candidates=copy.deepcopy(t["candidates"]), music=copy.deepcopy(t.get("music",[])),
-        after=signature(update), children=sorted(host.existing()))
+        after=signature(update), children=sorted(host.existing()),
+        song_edits=copy.deepcopy(t.get("song_edits",{})),auto_pick=t.get("auto_pick"))
     host.store.save(t["id"],update)
     t.update(update)
     host.load()
@@ -91,8 +93,15 @@ def undo(host):
             or sorted(host.existing()) != [tuple(x) for x in old["children"]]):
         host.reply = "没有可撤销的精修，或项目、候选已变化。为保护后续编辑，未恢复。"
         return
-    if ask(host,"撤销精修","恢复上次调整前的候选和分段？已完成的复听意见仍按原时间保存。"):
-        commit(host,dict(t,candidates=old["candidates"],music=old["music"]),"已恢复上次精修前的候选。",True)
+    selected_parts=t["candidates"]
+    selected=[i for i,s in enumerate(selected_parts,1) if c.interval(s) in host.checked_spans]
+    if ask(host,"撤销调整","恢复上次调整前的候选和分段？已完成的复听意见仍按原时间保存。"):
+        restored=dict(t,candidates=old["candidates"],music=old["music"],
+                      song_edits=old.get("song_edits",t.get("song_edits",{})),auto_pick=old.get("auto_pick"))
+        from .autocut import awaiting_pick
+        commit(host,restored,"已恢复上次调整前的候选。",True,automatic=awaiting_pick(restored))
+        if len(old["candidates"])==len(selected_parts):
+            host.retry_picks=selected
 
 
 def manual_join(host, numbers):

@@ -425,6 +425,141 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(chat.call_args.args[2]["previous_goals"],["我想了解一下制作步骤"])
             self.assertEqual(approve.call_count,2)
 
+    def test_text_only_actions_and_suggestions(self):
+        from songcut_desktop import agent,agent_ui,audio_review
+        from PySide6.QtWidgets import QPushButton
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        w,t,parts=self.dispute()
+        chat=w.chat
+        parts[1]["verdict"]="优先试听"
+        self.submit_wait(w,"候选歌曲")
+        self.assertFalse(chat.picker.findChildren(QPushButton))
+        self.assertFalse(any(hasattr(chat,n) for n in ("tools","quick","attach","project_tools","cards")))
+        self.assertTrue(all(agent.parse(s) for s in agent_ui.suggestions(t)))
+        chat.input.setPlainText("/查看疑")
+        self.assertTrue(chat.hints.isVisible())
+        before=chat.history.recent(t["id"])
+        QTest.keyClick(chat.input,Qt.Key_Return)
+        self.assertEqual(chat.input.toPlainText(),"查看疑点")
+        self.assertEqual(chat.history.recent(t["id"]),before)
+        QTest.keyClick(chat.input,Qt.Key_Return)
+        self.assertTrue(chat.picker.flags["attention_only"])
+        self.submit_wait(w,"全部候选")
+        self.submit_wait(w,"勾选推荐")
+        self.assertEqual(chat.picker.selected(),[2])
+        self.submit_wait(w,"清空勾选")
+        self.assertEqual(chat.picker.selected(),[])
+        with patch.object(audio_review,"review") as listen:
+            self.submit_wait(w,"复听勾选的歌曲")
+            self.submit_wait(w,"复听第2、18首")
+            listen.assert_not_called()
+            self.submit_wait(w,"帮我AI复听第2、4首")
+            self.assertEqual(listen.call_args.kwargs["approved_numbers"],[2,4])
+        self.assertEqual(agent.parse("把第2、3段合并"),("join_parts",[2,3]))
+        self.assertEqual(agent.parse("把第二首开头提前2秒"),("shift_candidate",(2,False,-2000)))
+        self.assertEqual(agent.parse("第2段结尾往后半秒"),("shift_candidate",(2,True,500)))
+        self.assertEqual(agent.parse("合并勾选片段"),("join_parts",None))
+        self.assertIsNone(agent.parse("不要复听第二首"))
+        self.assertEqual(len(w.tasks),1)
+
+    def test_double_click_adjust_and_undo(self):
+        from songcut_desktop import candidate_editor,autocut,polish
+        from PySide6.QtCore import Qt,QTimer
+        from PySide6.QtTest import QTest
+        w=self.window()
+        source=self.video()
+        parts=[dict(start=0,end=1200,song="甲",reason="test"),
+               dict(start=1500,end=3800,song="乙",reason="test",recognition="高把握")]
+        t=self.core.task(kind="recording",source=str(source),identity=self.core.stamp(source),
+                         duration=4000,end=4000,candidates=parts)
+        t["auto_pick"]=autocut.pick_token(t)
+        w.new(t)
+        w.conversation()
+        self.submit_wait(w,"候选歌曲")
+        w.chat.input.setPlainText("未发送的草稿")
+        picker=w.chat.picker
+        picker.restore_selection([1,2])
+        self.app.processEvents()
+        tree=picker.songs
+        pos=tree.visualItemRect(picker.items[1]).center()
+        QTest.mouseClick(tree.viewport(),Qt.LeftButton,pos=pos)
+        self.assertEqual(picker.selected(),[1,2])
+        opened=[]
+        def adjust():
+            dialog=self.app.activeModalWidget()
+            if isinstance(dialog,candidate_editor.CandidateEditor):
+                opened.append(dialog.index)
+                dialog.song.setText("新歌名")
+                dialog.nudge(dialog.start,500)
+                dialog.accept()
+                if dialog.isVisible():
+                    dialog.reject()
+        QTimer.singleShot(50,adjust)
+        QTest.mouseDClick(tree.viewport(),Qt.LeftButton,pos=pos)
+        self.assertEqual(opened,[1])
+        self.assertEqual(len(w.tasks),1)
+        self.assertEqual(w.chat.input.toPlainText(),"未发送的草稿")
+        self.assertEqual(t["candidates"][1]["start"],2000)
+        self.assertEqual(w.chat.picker.selected(),[1,2])
+        self.assertEqual(w.store.load()[1][0]["song_edits"],{"2000-3800":"新歌名"})
+        self.assertTrue(autocut.awaiting_pick(t))
+        with patch.object(polish,"ask",return_value=True):
+            self.submit_wait(w,"撤销调整")
+        self.assertEqual(t["candidates"],parts)
+        self.assertEqual(t["song_edits"],{})
+        self.assertTrue(autocut.awaiting_pick(t))
+        self.assertEqual(w.chat.picker.selected(),[1,2])
+        seen=[]
+        def cancel():
+            dialog=self.app.activeModalWidget()
+            if dialog:
+                seen.append(dialog.interval())
+                dialog.song.setText("未保存")
+                dialog.reject()
+        QTimer.singleShot(40,cancel)
+        self.submit_wait(w,"第二首开头延后半秒")
+        self.assertEqual(seen,[(2000,3800)])
+        self.assertEqual(t["candidates"],parts)
+
+    def test_existing_candidate_opens_child_without_creating(self):
+        w,t,parts=self.dispute()
+        child=self.core.task(kind="clip",parent_id=t["id"],identity=t["identity"],source=t["source"],
+                             start=950000,end=1482000,duration=t["duration"],suggested=parts[1].copy(),song="旧歌名")
+        w.new(child)
+        w.select_project(t["id"])
+        w.conversation()
+        self.submit_wait(w,"调整第2首")
+        self.assertIs(w.t,child)
+        self.assertTrue(w.tools_window.isVisible())
+        self.assertEqual(w.stack.currentIndex(),0)
+        self.assertEqual(len(w.tasks),2)
+        w.tools_window.reject()
+        self.assertTrue(w.chatting())
+
+    def test_reopen_project_with_saved_picker(self):
+        w,t,parts=self.dispute()
+        self.submit_wait(w,"候选歌曲")
+        w.close()
+        reopened=self.window()
+        self.assertIsNotNone(reopened.chat.picker)
+        self.assertEqual(len(reopened.chat.picker.parts),17)
+        self.assertIs(reopened.chat,reopened.centralWidget())
+
+    def test_candidate_bounds_and_preview(self):
+        from songcut_desktop import candidate_editor
+        w,t,parts=self.dispute()
+        for a,b in ((-1,1482000),(10000,1482000),(950000,1500001),(960000,960200)):
+            with self.assertRaises(ValueError):
+                candidate_editor.revise(t,1,"试改",a,b)
+        with patch.object(w,"play_preview") as play:
+            self.submit_wait(w,"试听第二首")
+            play.assert_called_once()
+            self.assertEqual(w.limit,960000)
+            self.assertEqual(w.chat.picker.songs.currentItem().text(0),"02")
+        self.assertEqual(t["candidates"][1]["song"],"旧歌名")
+        self.assertEqual(len(w.tasks),1)
+
     def test_chat_selection_and_reload(self):
         from songcut_desktop import selection
         w=self.window()

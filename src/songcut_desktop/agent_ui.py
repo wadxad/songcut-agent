@@ -1,10 +1,10 @@
 """Agent 的项目导航、消息流和输入框。"""
-from PySide6.QtCore import Qt, Signal, QSize, QTimer, QPointF
+from PySide6.QtCore import Qt, Signal, QTimer, QPointF
 from PySide6.QtGui import QColor, QPainter, QPen, QLinearGradient
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QFrame, QSizePolicy, QLineEdit,
+    QWidget, QVBoxLayout, QHBoxLayout, QFrame, QSizePolicy,
     QPlainTextEdit, QComboBox, QTreeWidgetItem, QLabel, QScrollArea, QStackedWidget,
-    QPushButton, QMenu, QProgressBar, QGraphicsDropShadowEffect, QTreeWidget, QHeaderView,
+    QListWidget, QProgressBar, QGraphicsDropShadowEffect, QTreeWidget, QHeaderView,
 )
 
 import json
@@ -42,12 +42,10 @@ QPushButton#new {background:#7655ea;border:none;color:white;font-size:15px;font-
 QPushButton#new:hover, QPushButton#send:hover {background:#8769f4;}
 QPushButton#plain {background:transparent;color:#d4d9ed;text-align:left;border:none;padding:7px 8px;}
 QPushButton#plain:hover {background:#303650;}
-QPushButton#switch {border:1px solid #e1deee;color:#5640b5;background:#faf9ff;padding:7px 13px;}
-QPushButton#chipAction {border:1px solid #e1e3ed;border-radius:13px;color:#4d5673;background:white;padding:6px 13px;font-size:13px;}
-QPushButton#choice {border:1px solid #e2e4ef;border-radius:15px;background:white;padding:0;}
-QPushButton#choice:hover, QPushButton#chipAction:hover,QPushButton#switch:hover {background:#f5f3ff;border-color:#a595f0;color:#563bd1;}
-QPushButton#attach,QPushButton#edit {background:#f4f4fa;border:none;padding:5px;color:#545b78;border-radius:9px;}
-QPushButton#attach:hover,QPushButton#edit:hover {background:#ebe7ff;}
+QLabel#planner {font-size:13px;font-weight:600;color:#6952c5;}
+QListWidget#hints {border:1px solid #e1def6;border-radius:12px;background:white;padding:5px;outline:0;}
+QListWidget#hints::item {padding:6px 10px;border-radius:7px;color:#49446a;}
+QListWidget#hints::item:selected {color:#5537bf;background:#f1eeff;}
 QPushButton#send {background:#6946df;border:0;border-radius:18px;color:white;font-weight:600;font-size:21px;padding:0;}
 QComboBox {background:#f6f6fb;border:0;font-size:13px;padding:7px 23px 7px 11px;color:#535a76;}
 QComboBox:hover {background:#efecff;}
@@ -105,43 +103,79 @@ class Wave(QWidget):
         p.end()
 
 
+def suggestions(t):
+    general=['导入录播','导入成品','主播管理','设置','帮助','停止云端规划']
+    if not t:
+        return general
+    if t['kind']=='recording':
+        actions=['自动歌切','候选歌曲','试听第1首','调整第1首','第1首开头提前2秒','查看疑点','AI复听','复听第1、2首',
+                 '合并勾选片段','重查这首','勾选推荐','清空勾选','建立项目','选1、3建项目',
+                 '复听推荐','查看复听结果','全部候选','复核待定歌名','撤销调整','撤销合并',
+                 '本地分段','精修分段','智能精修','自动选曲','录播选曲']
+    elif t['locked']:
+        actions=['项目进度','投稿核验','核验原页','原页续填','登记BV','播放成片']
+    else:
+        actions=['标题与封面','生成标题','选择封面','生成封面','换个封面','查看封面','创作声明',
+                 '选择成片','播放成片','投稿资料','投稿预检','投稿核验','另存投稿包','继续制作','发布视频']
+        if t['kind']=='clip':
+            actions=['自动歌切','自主制作歌切','切点与正片','核对歌词时间轴','一键对歌词','处理插话',
+                     '查看歌切方案','规划歌切形式','查看分镜','补画分镜','生成背景','自动判断精彩前置',
+                     '调整精彩前置','关闭精彩前置','制作小样','播放小样','导出正片','返回录播']+actions
+    return actions+['打开目录','项目进度']+general
+
+
 class Input(QPlainTextEdit):
     submitted = Signal()
 
-    def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and not event.modifiers() & Qt.ShiftModifier:
+    def __init__(self,chat):
+        super().__init__()
+        self.chat=chat
+        self.textChanged.connect(self.hints)
+
+    def hints(self):
+        text=self.toPlainText()
+        menu=self.chat.hints
+        menu.clear()
+        if not text.startswith('/'):
+            menu.hide()
+            return
+        term=text[1:].strip().casefold()
+        menu.addItems([s for s in dict.fromkeys(suggestions(self.chat.host.t)) if term in s.casefold()])
+        menu.setVisible(bool(menu.count()))
+        menu.setFixedHeight(14+min(4,menu.count())*31)
+        menu.setCurrentRow(0)
+
+    def fill(self,item):
+        if item:
+            self.setPlainText(item.text())
+            self.moveCursor(self.textCursor().MoveOperation.End)
+            self.setFocus()
+
+    def keyPressEvent(self,event):
+        menu=self.chat.hints
+        if not menu.isHidden():
+            if event.key() in (Qt.Key_Down,Qt.Key_Up):
+                delta=1 if event.key()==Qt.Key_Down else -1
+                menu.setCurrentRow((menu.currentRow()+delta)%menu.count())
+                return
+            if event.key() in (Qt.Key_Tab,Qt.Key_Enter,Qt.Key_Return):
+                self.fill(menu.currentItem())
+                return
+            if event.key()==Qt.Key_Escape:
+                self.clear()
+                return
+        if event.key() in (Qt.Key_Return,Qt.Key_Enter) and not event.modifiers() & Qt.ShiftModifier:
             self.submitted.emit()
         else:
             super().keyPressEvent(event)
 
 
-def choices(t):
-    if not t:
-        return [('导入录播','record','从直播录像里选歌'), ('导入成品','folder','继续准备 B 站投稿'),
-                ('帮助','window','查看常用说法')], ['主播管理','设置']
-    if t['kind'] == 'recording':
-        items = [('自动歌切','song','分段、补查歌名，等你选歌'), ('指定切点','cut','按时间截取一首歌'),
-                 ('制作并投稿','export','从选歌到上传填稿')]
-        quick = ['自动歌切','本地分段','智能精修','候选歌曲']
-        if t['candidates']:
-            quick.insert(2,'复核待定歌名')
-        return items, quick
-    if t['locked']:
-        if t['bv'] or t['state'] in c.ACTIVE:
-            return [('项目进度','record','查看最新状态'), ('播放成片','play','复核本地视频'),
-                    ('投稿核验','check','查看投稿信息')], ['项目进度','投稿核验']
-        return [('核验原页','check','检查稿件填写情况'), ('原页续填','pen','继续处理原稿件'),
-                ('登记BV','window','手动发布后登记')], ['核验原页','原页续填','登记BV']
-    if t['kind'] == 'clip' and not t['video']:
-        if t.get('sample'):
-            return [('播放小样','play','核对声音与精彩前置'), ('导出正片','export','确认后制作成片'),
-                    ('继续制作','record','导出并准备投稿资料')], [
-                        '播放小样','查看封面' if t['cover'] else '自动歌切','导出正片','继续制作','换个封面']
-        steps = ['查看分镜','补画分镜'] if t.get('boards',{}).get(t['video_mode']) else ['规划歌切形式']
-        return [('制作小样','play','先试听一小段'), ('导出正片','export','使用当前制作设置'),
-                ('原画导出','cut','保留录播画面')], ['自动歌切','处理插话',*steps,'核对歌词时间轴','换个封面']
-    return [('投稿资料','pen','核对标题与封面'), ('投稿预检','check','检查文件和音轨'),
-            ('发布视频','export','确认后上传并填稿')], ['播放成片','生成标题','换个封面','投稿预检','发布视频']
+class SongTree(QTreeWidget):
+    def keyPressEvent(self,event):
+        if event.key() in (Qt.Key_Return,Qt.Key_Enter) and self.currentItem():
+            self.itemDoubleClicked.emit(self.currentItem(),1)
+        else:
+            super().keyPressEvent(event)
 
 
 def clear(layout):
@@ -152,6 +186,15 @@ def clear(layout):
             item.widget().deleteLater()
 
 
+def recommended(host,flags):
+    existing=host.existing()
+    visible=set(planning.matching(host.t,existing,flags))
+    return {n for n,s in enumerate(host.t['candidates'],1)
+            if n in visible and c.interval(s) not in existing
+            and (not audio_review.concerns(s,note) if (note:=audio_review.note_for(host.t,s))
+                 else s.get('verdict')=='优先试听')}
+
+
 class SongPicker(QFrame):
     """Only the latest candidate reply is interactive. Numbers always refer to the source order."""
     def __init__(self, chat, flags=None):
@@ -159,24 +202,23 @@ class SongPicker(QFrame):
         self.setObjectName('songPicker')
         self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
         self.host = h = chat.host
+        self.chat = chat
         self.parts = h.t['candidates']
         existing = h.existing()
         self.flags = flags or {}
         self.visible_numbers = visible = set(planning.matching(h.t, existing, self.flags))
         self.notes = [audio_review.note_for(h.t, p) for p in self.parts]
         self.issues = [audio_review.concerns(p, note) for p,note in zip(self.parts,self.notes)]
-        self.priority = {n for n,s in enumerate(self.parts,1) if n in visible and c.interval(s) not in existing
-                         and (not self.issues[n-1] if self.notes[n-1] else s.get('verdict')=='优先试听')}
+        self.priority = recommended(h,self.flags)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(15,12,15,12)
         layout.setSpacing(9)
         count = len(self.priority)
-        self.recommended = button('勾选推荐',lambda:self.mark(True),'chipAction')
         title = '复听推荐' if self.flags.get('clean_only') else '待核对' if self.flags.get('attention_only') else '候选歌曲'
+        self.selection_count=caption('')
         layout.addLayout(row(caption(f'{title}   {len(visible)}','cardTitle'),
-                             caption(f'优先试听 {count} 首' if count else '请试听确认'),1,
-                             self.recommended,button('清空',lambda:self.mark(False),'chipAction')))
-        self.songs = tree = QTreeWidget()
+                             caption(f'{count} 首优先试听' if count else '按录播原编号排列'),1,self.selection_count))
+        self.songs = tree = SongTree()
         tree.setObjectName('songs')
         tree.setRootIsDecorated(False)
         tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -212,32 +254,13 @@ class SongPicker(QFrame):
         self.reason = caption('')
         self.reason.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         layout.addWidget(self.reason)
-        self.analyze = button('AI 复听',lambda:chat.submit('AI 复听'),'chipAction')
-        self.analyze.setToolTip('复听勾选项，未勾选时处理可见候选。跳过已建、已复听的片段。发送音频前确认。')
-        configured = audio_review.available(h.cfg)
-        self.analyze.setEnabled(bool(visible) and configured)
-        if not configured:
-            self.analyze.setToolTip('未配置千问，已跳过联网复听。仍可用本地 CED 精修分段。')
-        self.issue_view = button('查看疑点',lambda:chat.submit('查看疑点'),'chipAction')
-        layout.addLayout(row(self.analyze,self.issue_view,
-                             button('合并勾选片段',lambda:chat.submit('合并勾选片段'),'chipAction'),
-                             button('复听推荐',lambda:chat.submit('复听推荐'),'chipAction'),
-                             button('全部候选',lambda:chat.submit('候选歌曲'),'chipAction'),1))
-        self.listen = button('试听 10 秒',self.preview,'audition',icon='play')
-        self.create = button('建立项目',lambda:chat.submit('选'+ '、'.join(map(str,self.selected()))+'建项目'),'primary')
-        hint = '按原编号选择，发送“候选歌曲”查看全部' if flags else '可多选，也可以回复“选 1、3”'
-        self.recheck = button('重查这首',lambda:chat.submit(f'第{tree.indexOfTopLevelItem(tree.currentItem())+1}首重新识别歌名'),'chipAction')
-        self.recheck.setEnabled(bool(visible))
-        self.recheck.setToolTip('仅重查高亮行的歌名，不受勾选和之前的识别结果影响')
-        layout.addLayout(row(self.listen,self.recheck,caption(hint),1,self.create))
+        layout.addWidget(caption('双击调整歌名和切点  ·  勾选后输入“AI 复听”“合并勾选片段”或“建立项目”'))
         tree.currentItemChanged.connect(self.focus_song)
         tree.itemChanged.connect(self.update_count)
-        tree.itemClicked.connect(self.toggle)
-        h.player.playbackStateChanged.connect(self.play_state)
+        tree.itemDoubleClicked.connect(self.adjust)
         if visible:
             tree.setCurrentItem(self.items[min(visible)-1])
         else:
-            self.listen.setEnabled(False)
             self.reason.setText('没有符合筛选条件的片段。')
         self.update_count()
 
@@ -249,42 +272,35 @@ class SongPicker(QFrame):
             if n in numbers and item.data(0,Qt.CheckStateRole) is not None:
                 item.setCheckState(0,Qt.Checked)
 
-    def toggle(self,item,column):
-        if column and item.data(0,Qt.CheckStateRole) is not None:
-            item.setCheckState(0,Qt.Unchecked if item.checkState(0)==Qt.Checked else Qt.Checked)
-
-    def mark(self, recommended):
-        self.songs.blockSignals(True)
-        for n,item in enumerate(self.items,1):
-            if item.data(0,Qt.CheckStateRole) is not None:
-                check = recommended and n in self.priority
-                item.setCheckState(0,Qt.Checked if check else Qt.Unchecked)
-        self.songs.blockSignals(False)
-        self.update_count()
+    def adjust(self,item,column):
+        n=self.songs.indexOfTopLevelItem(item)+1
+        if (self.host.busy or self.host.action or n not in self.visible_numbers
+                or self.chat.picker is not self or self.host.t['candidates'] is not self.parts):
+            return
+        self.host.request('',approved=('adjust_candidate',n))
 
     def update_count(self):
-        count = len(self.selected())
-        self.create.setText(f'建立项目 · {count} 首')
-        self.create.setEnabled(count>0)
-        self.recommended.setEnabled(bool(self.priority))
+        numbers=self.selected()
+        self.selection_count.setText(f'已选 {len(numbers)} 首' if numbers else '可多选')
+        if numbers:
+            self.chat.input.setPlaceholderText(f'已勾选 {len(numbers)} 首，输入“建立项目”或“AI 复听”…')
+        else:
+            self.chat.input.setPlaceholderText('试试“试听第2首”“第二首重新识别歌名”或“查看疑点”…')
 
     def focus_song(self, item, previous):
         if not item:
             return
-        if previous:
+        if previous and not getattr(self.host,"restoring_picks",False):
             self.host.pause_preview()
         index = self.songs.indexOfTopLevelItem(item)
         part = self.parts[index]
         reason = part.get('reason') or '尚未判断是否实唱，请先试听。'
         if part.get('recognition'):
             reason = '歌名 '+part['recognition']+'    ·    '+reason
-        self.review_cue = None
         note = self.notes[index]
         if note:
             cue = note['cue_sec']
-            if cue is not None:
-                self.review_cue = part['start'] + cue*1000
-            reason = '复听 · '+audio_review.describe(note) + ('    定位 '+c.clock(self.review_cue) if cue is not None else '')
+            reason = '复听 · '+audio_review.describe(note) + ('    定位 '+c.clock(part["start"]+round(cue*1000)) if cue is not None else '')
         if self.issues[index]:
             reason = '、'.join(self.issues[index])+'    '+reason
         if part.get('refinement'):
@@ -293,29 +309,8 @@ class SongPicker(QFrame):
             reason = f"已换位置复核 · 共 {part['probe_count']} 处    "+reason
         if part.get('ced'):
             reason = selection.ced_detail(part)+'    '+reason
-            if self.review_cue is None and part.get('cue') is None:
-                self.review_cue = part['ced']['cue']
         self.reason.setText(item.text(0)+'    '+reason)
         self.reason.setToolTip(reason)
-        self.play_state()
-
-    def play_state(self):
-        playing = self.host.player.isPlaying() or self.host.opening
-        self.listen.setText('停止试听' if playing else '试听定位处' if getattr(self,'review_cue',None) is not None else '试听 10 秒')
-        self.listen.setIcon(symbol('pause' if playing else 'play','#0b776a'))
-
-    def preview(self):
-        h = self.host
-        if h.opening or h.player.isPlaying():
-            h.pause_preview()
-        else:
-            part = self.parts[self.songs.indexOfTopLevelItem(self.songs.currentItem())]
-            cue = self.review_cue if self.review_cue is not None else part.get('cue') or part['start']+4000
-            start = max(part['start'],min(cue-4000,part['end']-10000))
-            h.seek(start)
-            h.limit = min(start+10000,part['end'])
-            h.play_preview()
-        self.play_state()
 
 
 class Chat(ProjectsMixin, QFrame):
@@ -366,23 +361,14 @@ class Chat(ProjectsMixin, QFrame):
         header = QHBoxLayout(top)
         header.setContentsMargins(28, 16, 26, 16)
         self.heading = ProjectHeading()
-        self.rename = button('', lambda: self.submit('重命名项目'), 'edit', icon='pen')
-        self.rename.setToolTip('重命名项目')
         self.tag = caption('', 'tag')
         self.artist = QComboBox()
         self.artist.setFixedWidth(140)
         self.artist.activated.connect(self.change_artist)
-        for w in (self.heading,self.rename,self.tag):
+        for w in (self.heading,self.tag):
             header.addWidget(w)
         header.addStretch()
         header.addWidget(self.artist)
-        header.addSpacing(6)
-        self.project_tools = button('项目工具',self.tools_menu,'switch',icon='window')
-        header.addWidget(self.project_tools)
-        self.attach = button('＋', self.menu,'attach')
-        self.attach.setFixedSize(32,32)
-        self.attach.setToolTip('添加素材或选择操作')
-        header.addWidget(self.attach)
         main.addWidget(top)
         center = QHBoxLayout()
         center.setContentsMargins(32, 0, 32, 0)
@@ -407,10 +393,9 @@ class Chat(ProjectsMixin, QFrame):
         self.intro.setWordWrap(True)
         hero.addWidget(self.hello)
         hero.addWidget(self.intro)
-        hero.addSpacing(20)
-        self.cards = QHBoxLayout()
-        self.cards.setSpacing(14)
-        hero.addLayout(self.cards)
+        self.examples=caption('','sub',True)
+        self.examples.setWordWrap(True)
+        hero.addWidget(self.examples)
         hero.addStretch(5)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -424,10 +409,6 @@ class Chat(ProjectsMixin, QFrame):
         self.scroll.setWidget(messages)
         self.scroll.verticalScrollBar().rangeChanged.connect(self.bottom)
         self.pages.addWidget(self.scroll)
-        self.tools = QWidget()
-        self.quick = QHBoxLayout(self.tools)
-        self.quick.setContentsMargins(0,0,0,0)
-        body.addWidget(self.tools)
         self.working = QWidget()
         work = QVBoxLayout(self.working)
         work.setContentsMargins(0,0,0,0)
@@ -440,6 +421,12 @@ class Chat(ProjectsMixin, QFrame):
         work.addWidget(bar)
         self.working.hide()
         body.addWidget(self.working)
+        self.hints=QListWidget()
+        self.hints.setObjectName('hints')
+        self.hints.setFocusPolicy(Qt.NoFocus)
+        self.hints.setAccessibleName('常用说法，按上下键选择，回车填入')
+        self.hints.hide()
+        body.addWidget(self.hints)
         self.composer = QFrame()
         self.composer.setObjectName('composer')
         shadow = QGraphicsDropShadowEffect(self.composer)
@@ -449,22 +436,22 @@ class Chat(ProjectsMixin, QFrame):
         self.composer.setGraphicsEffect(shadow)
         box = QVBoxLayout(self.composer)
         box.setContentsMargins(17,13,15,13)
-        self.input = Input()
+        self.input = Input(self)
+        self.hints.itemClicked.connect(self.input.fill)
         self.input.setObjectName('message')
         self.input.setFixedHeight(62)
         self.input.submitted.connect(self.send)
         box.addWidget(self.input)
         self.cloud_allowed = False
         self.goals = {}
-        self.planning_badge = button('自主规划', self.planning_info, 'chipAction')
-        self.planning_badge.setToolTip('直接说你的需求。常用操作在本机处理，复杂目标首次使用 DeepSeek 前会询问。')
+        self.planning_badge = caption('自主规划','planner')
+        self.planning_badge.setToolTip('复杂目标首次使用 DeepSeek 前会询问。输入“停止云端规划”可撤回授权。')
         send = button('↑', self.send, 'send')
         send.setToolTip('发送 (Enter)')
         send.setFixedSize(36,36)
         box.addLayout(row(self.planning_badge,1,send))
         body.addWidget(self.composer)
-        body.addWidget(caption('Enter 发送    ·    Shift + Enter 换行    ·    上传前确认，最后由你在 B 站发布','sub',True))
-        self.refresh()
+        body.addWidget(caption('输入 / 查看常用说法    ·    Enter 发送    ·    Shift + Enter 换行','sub',True))
 
     def tool(self, text, icon, command):
         obj = button(text,lambda: self.submit(command),'plain')
@@ -488,52 +475,10 @@ class Chat(ProjectsMixin, QFrame):
         if not self.cloud_allowed:
             self.cloud_allowed=ask(self.host,'使用 DeepSeek 自主规划',
                 '本次运行中，复杂请求会把当前消息、同项目最近 3 条发给规划模型的请求、项目状态和工具摘要发给 DeepSeek，每个目标最多 6 次规划请求，可能计费。请勿输入密钥。\n\n'
-                '常用操作在本机理解。联网识曲、音频复听、生图、导出和上传另行确认。可以点击“自主规划”撤回本次授权。继续？')
+                '常用操作在本机理解。联网识曲、音频复听、生图、导出和上传另行确认。发送“停止云端规划”可撤回本次授权。继续？')
         if not self.cloud_allowed:
             self.host.reply='未发送给 DeepSeek。仍可直接说“自动歌切”或“第二首重新识别歌名”。'
         return self.cloud_allowed
-
-    def planning_info(self):
-        if self.cloud_allowed:
-            if ask(self.host,'自主规划','停止本次运行的 DeepSeek 对话授权并清除临时规划上下文？再次需要时会重新询问。'):
-                self.cloud_allowed=False
-                self.goals.clear()
-        elif ask(self.host,'自主规划','直接输入需求即可。常用操作会在本机理解，复杂对话首次调用 DeepSeek 时会征求同意。\n\n打开模型与路径设置？'):
-            self.host.editor(3)
-
-    def tools_menu(self):
-        t = self.host.t
-        if not t:
-            return
-        commands = []
-        if t['source'] and not t['locked']:
-            commands.append('录播选曲' if t['kind']=='recording' else '切点与正片')
-        if t['kind']!='recording':
-            if not t['locked']:
-                commands.append('标题与封面')
-            commands.append('投稿核验')
-        self.popup(commands+['打开目录'], self.project_tools.mapToGlobal(self.project_tools.rect().bottomLeft()))
-
-    def menu(self):
-        items = ['导入录播','导入成品','做歌切并发布视频']
-        t = self.host.t
-        if t and t['kind']=='recording':
-            items += ['自动歌切','帮我挑歌','本地分段','精修分段','自动选曲']
-        if t and not t['locked'] and t['kind'] != 'recording':
-            items += ['选择成片','选择封面','生成封面','创作声明','另存投稿包']
-            if t['kind'] == 'clip':
-                items += ['自主制作歌切','查看歌切方案','查看分镜','补画分镜','核对歌词时间轴','换个封面','生成背景','一键对歌词',
-                          '自动判断精彩前置','调整精彩前置','关闭精彩前置']
-        self.popup(items + ['打开目录','帮助'],self.attach.mapToGlobal(self.attach.rect().bottomLeft()))
-
-    def popup(self, items, pos):
-        menu = QMenu(self)
-        for name in items:
-            menu.addAction(name)
-        result = menu.exec(pos)
-        if result:
-            self.submit(result.text())
-        menu.deleteLater()
 
     def change_artist(self, index):
         if index > 0 and self.artist.itemData(index) is None:
@@ -542,21 +487,6 @@ class Chat(ProjectsMixin, QFrame):
             self.submit('主播：' + self.artist.itemText(index))
         else:
             self.refresh()
-
-    def card(self, command, icon, detail):
-        item = button('',lambda: self.submit(command),'choice')
-        item.setAccessibleName(command)
-        item.setFixedHeight(122)
-        item.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
-        box = QVBoxLayout(item)
-        box.setContentsMargins(18,14,14,14)
-        pic = QLabel()
-        pic.setPixmap(symbol(icon,'#7352dc').pixmap(23,23))
-        box.addLayout(row(pic,1,caption('↗')))
-        box.addSpacing(2)
-        box.addWidget(caption(command,'cardTitle'))
-        box.addWidget(caption(detail))
-        self.cards.addWidget(item,1)
 
     def refresh(self, rebuild=True):
         h = self.host
@@ -570,8 +500,6 @@ class Chat(ProjectsMixin, QFrame):
             self.projects()
         self.heading.setText(agent.project_name(t))
         self.heading.setToolTip(self.heading.text())
-        self.rename.setVisible(bool(t))
-        self.project_tools.setVisible(bool(t))
         self.tag.setVisible(bool(t))
         self.artist.setVisible(bool(t))
         self.artist.clear()
@@ -583,14 +511,6 @@ class Chat(ProjectsMixin, QFrame):
             self.artist.setCurrentIndex(max(0,self.artist.findData(t['artist'])))
             self.artist.setEnabled(not t['locked'])
             self.tag.setText('录播' if t['kind']=='recording' else t['state'])
-        cards, quick = choices(t)
-        clear(self.cards)
-        clear(self.quick)
-        for cmd,icon,hint in cards:
-            self.card(cmd,icon,hint)
-        for cmd in quick:
-            self.quick.addWidget(button(cmd, lambda cmd=cmd:self.submit(cmd),'chipAction'))
-        self.quick.addStretch()
         if not t:
             title, intro = '今天想剪哪首歌？', '本地剪辑无需密钥。想让 Agent 自主规划，可在设置中填写自己的 DeepSeek Key。'
             placeholder = '输入“导入录播”开始，或问我能做什么…'
@@ -603,10 +523,19 @@ class Chat(ProjectsMixin, QFrame):
         else:
             title, intro = '检查投稿进度' if t['locked'] else '准备发布这首歌切', agent.summary(t).splitlines()[-1]
             placeholder = '输入“项目进度”查看当前状态…' if t['locked'] else '试试“生成标题”“投稿预检”或“发布视频”…'
-        if t and not t['locked']:
-            placeholder = ('试试“自动歌切”，或“第二首重新识别歌名”'
-                           if t['kind']=='recording' else '先看看还缺什么，准备好成片和投稿资料，先别上传')
+        if not t:
+            example='直接输入“导入录播”开始，也可以从左侧新建项目。'
+        elif t['kind']=='recording':
+            example='说“自动歌切”开始挑歌，双击候选可调整歌名和切点。'
+            if t['candidates']:
+                placeholder='说“候选歌曲”查看列表，或“调整第2首”…'
+        elif t['locked']:
+            example='输入“投稿核验”查看进度，最后由你在 B 站发布。'
+        else:
+            example='双击左侧项目调整细节，或输入“标题与封面”“投稿核验”。'
+        self.examples.setText(example)
         self.input.setPlaceholderText(placeholder)
+        self.input.hints()
         self.hello.setText(title)
         self.intro.setText(intro[:110])
         clear(self.stream)
@@ -622,7 +551,6 @@ class Chat(ProjectsMixin, QFrame):
     def show_stream(self):
         active = self.stream.count() > 0
         self.pages.setCurrentIndex(int(active))
-        self.tools.setVisible(active and bool(self.host.t) and not self.host.busy)
         if active:
             QTimer.singleShot(0,self.bottom)
 
@@ -665,10 +593,9 @@ class Chat(ProjectsMixin, QFrame):
     def running(self, busy):
         if self.picker:
             self.picker.setEnabled(not busy)
-        for w in (self.top,self.rail,self.composer):
+        for w in (self.top,self.rail,self.composer,self.hints):
             w.setEnabled(not busy)
         self.working.setVisible(busy)
-        self.tools.setVisible(not busy and bool(self.host.t) and self.stream.count()>0)
         self.stop.setVisible(not self.host.cancel_btn.isHidden())
         self.stop.setEnabled(self.host.cancel_btn.isEnabled())
         if not busy:
@@ -676,8 +603,12 @@ class Chat(ProjectsMixin, QFrame):
 
     def send(self):
         text = self.input.toPlainText().strip()
+        if text.startswith('/') and not self.hints.isHidden():
+            self.input.fill(self.hints.currentItem())
+            return
         if text and not self.host.busy:
             self.input.clear()
+            text=text.removeprefix('/').strip() or '帮助'
             self.submit(text)
 
     def submit(self, text):

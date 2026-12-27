@@ -105,7 +105,7 @@ def review(host, attention_only=False, approved_numbers=None):
             host.plan_unavailable = '当前范围没有可复听的新片段'
         return
     if len(pending) > 10:
-        host.reply = f'还有 {len(pending)} 段可复听。请先勾选最多 10 段，再点“AI 复听”。未发送音频。'
+        host.reply = f'还有 {len(pending)} 段可复听。请先勾选最多 10 段，再发送“AI 复听”。未发送音频。'
         return
     chosen = [(n, parts[n-1]) for n in pending]
     if any(p['end']-p['start'] > MAX_MS or not 0 <= p['start'] < p['end'] <= root['duration']
@@ -141,7 +141,7 @@ def review(host, attention_only=False, approved_numbers=None):
                 run_one(i+1)
                 return
             host.plan_saved = True
-            host.reply = '已复听并保存意见。点选候选可试听疑点。\n' + '\n'.join(completed)
+            host.reply = '已复听并保存意见。双击候选试听，或发送“试听第2首”。\n' + '\n'.join(completed)
 
         def failed(error):
             detail = '已提交的请求仍可能计费。' if host.listen_stopped else error
