@@ -128,7 +128,7 @@ def check():
 def models(offline=False):
     from songcut_agent.scan import install, model_dir, weights
     missing = []
-    for device, pct, title in (("ina",89,"OneClick 音乐分段"),("cpu",94,"CED 歌声分析")):
+    for device, pct, title in (("ina",89,"INA 音乐分段"),("cpu",94,"CED 歌声分析")):
         report(pct, "正在准备 "+title+" 模型…")
         if offline:
             source, _, expected = weights(device, ROOT/"offline"/"models")

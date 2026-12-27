@@ -53,8 +53,8 @@
 
 ## 本地模型和不同电脑
 
-- 入口默认安装 CPU 推理、FFmpeg 和 FFprobe。内置 OneClick 兼容分段使用 INA。精修时 CED 分析歌声和说话。没有 NVIDIA 显卡时使用 CED-Small。视频编码自动探测 NVENC，不可用时回退 CPU。命令行版的设备参数见[模型说明](usage.md#ced)。
-- 有 CUDA 版 PyTorch 时，在同一个虚拟环境安装 `.[cuda]` 并运行 `songcut-scan --setup --device gpu`，准备 CED-Base。也可用 `SONGCUT_CED_PYTHON` 指向具备 GPU 推理依赖的 Python。设置里「外部项目」和「分段 Python」仅用于兼容独立 OneClick GPU 版和旧草稿，可以留空。
+- 入口默认安装 CPU 推理、FFmpeg 和 FFprobe。内置 INA 音乐分段使用 inaSpeechSegmenter 的语音／音乐 CNN 权重，由 ONNX Runtime 在 CPU 上推理。精修时 CED 分析歌声和说话。没有 NVIDIA 显卡时使用 CED-Small。视频编码自动探测 NVENC，不可用时回退 CPU。命令行版的设备参数见[模型说明](usage.md#ced)。
+- 有 CUDA 版 PyTorch 时，在同一个虚拟环境安装 `.[cuda]` 并运行 `songcut-scan --setup --device gpu`，准备 CED-Base。也可用 `SONGCUT_CED_PYTHON` 指向具备 GPU 推理依赖的 Python。设置里「外部项目」和「分段 Python」仅用于兼容外部 INA 分段项目的 TensorFlow GPU 环境和旧草稿，可以留空。
 - 需要转写时，双击 `Whisper.cmd` 安装可选的本机 Whisper 和 base 模型。默认先尝试 CUDA，失败后用 CPU。已有模型可配置 `SONGCUT_WHISPER_MODEL` 指向自己信任的本机 Whisper 权重，`SONGCUT_WHISPER_PYTHON` 指向对应 Python。也可直接导入以录播起点为零的 UTF-8 SRT。
 - 人声分离是可选高级功能。需要本机已有的 Demucs 环境和模型，可用 `SONGCUT_DEMUCS_PYTHON` 指向对应 Python。没有安装时可以使用原声或自备伴奏。
 - 只需要轻量命令行剪片时，双击 `Scan.cmd`。它保留原来的按编号导出流程。

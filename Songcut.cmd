@@ -27,7 +27,7 @@ if /i "%~1"=="--check" goto launch
 if errorlevel 1 goto fail
 exit /b 0
 :scan
-"%PY%" -c "import songcut_agent.oneclick, onnxruntime, h5py, onnx, imageio_ffmpeg" >nul 2>nul
+"%PY%" -c "import songcut_agent.ina, onnxruntime, h5py, onnx, imageio_ffmpeg" >nul 2>nul
 if errorlevel 1 (
     "%PY%" -m pip install -e ".[scan]" || goto fail
 )

@@ -1,0 +1,31 @@
+# 声帧 Agent 技术栈
+
+[项目首页](../README.md) · [桌面操作](desktop.md) · [安装和更新](windows.md) · [MCP 工具](mcp.md)
+
+## 从录播到单曲
+
+1. **音频提取**　FFprobe 读取媒体信息，FFmpeg 将首条音轨解码为 16 kHz 单声道音频，分块送给本地模型。
+2. **INA 音乐分段**　内置实现使用 [inaSpeechSegmenter](https://github.com/ina-foss/inaSpeechSegmenter) 的语音／音乐卷积神经网络（CNN）权重。h5py 读取经校验的 HDF5 数值，程序在内存中建立 ONNX 计算图。NumPy 提取对数梅尔频谱特征，ONNX Runtime 在 CPU 上每 100 毫秒评估一次。能量检测和 Viterbi 解码把结果整理成静音、说话和音乐区间。
+3. **CED 复核**　桌面版执行「精修分段」时，结合歌声、音乐、说话、停顿和已有转写修正切点，标记可能的插话并补查漏歌。内置 CED-Small 使用 CPU，配置 PyTorch、CUDA 和相应权重后可使用 CED-Base。命令行默认组合两步，单独粗分使用 `--backend ina`。
+4. **歌名核实**　分段能回答「哪里可能在唱」，歌名需要另外核实。经用户授权，Node.js 和 WebAssembly 在本机生成音频指纹，再向网易云查询候选名。歌词可用 LRCLIB 辅助核对。伴奏、翻唱和串烧可能导致误匹配。
+5. **选歌与制作**　用户试听并确认要建的单曲。Agent 可以结合主播授权、现有素材与歌词语境选择七种视频形式，并独立判断是否加入精彩前置。导出后可以进行投稿预检。
+
+[分段实现](../src/songcut_agent/ina.py) · [切点精修](../src/songcut_agent/refinement.py) · [指纹识曲](../src/songcut_agent/fingerprint.py) · [视频形式决策](../src/songcut_agent/direction.py)
+
+## 组件与职责
+
+| 模块 | 使用的技术 | 负责什么 |
+| --- | --- | --- |
+| 桌面工作台 | Python 3.12、PySide6、Qt Multimedia | 项目列表、对话、试听、时间轴编辑 |
+| Agent | LangGraph、[PlanningLoop](../src/songcut_agent/planner.py)、[SongcutAgent](../src/songcut_agent/workflow.py) | 根据执行结果规划下一步，在选歌和操作确认处暂停和恢复 |
+| 数据 | SQLite、LangGraph SQLite 检查点 | 本机项目、聊天和工作流进度。单轮规划循环使用内存检查点 |
+| 外部工具 | MCP Python SDK、FastMCP、stdio | 查询项目、提交待用户确认的操作请求 |
+| 视频与封面 | FFmpeg、FFprobe、OpenCV、Pillow | 剪辑、字幕和画面合成、封面排版。H.264 编码可用 NVENC 或 CPU 的 libx264 |
+| 可选音频工具 | Whisper、Demucs、PyTorch | 本地转写与人声分离，需另备模型和环境。也可直接导入 SRT |
+| 可选云服务 | DeepSeek、千问 Omni、千问图像、可灵 | 自主规划、音频复听和授权生图，使用者自行配置账号和密钥 |
+| 投稿 | Playwright、Google Chrome | 连接用户登录的 B 站投稿页，用户确认上传并完成最终发布 |
+| Windows 发行 | C#、WinForms、嵌入式 CPython、GitHub Releases | 在线安装或离线安装，按 SHA-256 校验组件、模型和更新包 |
+
+**最低使用条件**　Windows x64 离线安装包包含 INA 和 CED-Small。仅用 CPU 就能分段、试听、手动剪辑和原画导出，不需要付费 API。使用自主规划须配置自己的 DeepSeek 密钥。未配置千问时可继续本地复核。
+
+[项目依赖](../pyproject.toml) · [Windows 依赖清单](../packaging/windows/wheels.lock) · [第三方组件与许可](../packaging/windows/THIRD_PARTY.md)

@@ -1,4 +1,4 @@
-"""OneClick-compatible coarse cuts, using the upstream INA speech/music CNN.
+"""Local music segmentation with the inaSpeechSegmenter speech/music CNN weights.
 
 Independent implementation for CPU. No TensorFlow, project checkout or web UI.
 See https://github.com/ina-foss/inaSpeechSegmenter for the model and features.
@@ -13,6 +13,12 @@ from .ced_inference import ffmpeg, ort_call
 NAME = "keras_speech_music_cnn.hdf5"
 URL = "https://github.com/ina-foss/inaSpeechSegmenter/releases/download/models/" + NAME
 SHA256 = "14379ba71352d8981bc24a15c069c84cf6f78ff2ffe7377d43b32465ebd06e01"
+
+
+def origin_label(origin):
+    """Render cached labels without changing saved projects."""
+    return {"OneClick 内置分段": "INA 音乐分段", "OneClick 草稿": "INA 分段草稿",
+            "GPU 音乐分段": "INA 音乐分段 · GPU"}.get(origin, origin)
 
 
 def intervals(raw, duration):
@@ -38,7 +44,7 @@ def intervals(raw, duration):
             spans[-1][1] = b
         else:
             spans.append([a, b])
-    return [dict(start=a, end=b, song="", origin="OneClick 内置分段",
+    return [dict(start=a, end=b, song="", origin="INA 音乐分段",
                  speech=[[max(a,x), min(b,y)] for x,y in speech if x < b and y > a],
                  reason="本机检测到持续音乐，请试听演唱、插话和首尾。")
             for a,b in spans if b - a > 60000]

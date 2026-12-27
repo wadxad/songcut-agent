@@ -1,4 +1,4 @@
-"""Standalone local recording scan. No OneClick installation or API key required."""
+"""Standalone local recording scan. Built-in INA and CED models, no API key required."""
 import argparse
 import hashlib
 import json
@@ -9,7 +9,7 @@ import tempfile
 import urllib.request
 
 from . import ced_inference as engine
-from . import oneclick
+from . import ina
 from .ced import music_intervals
 from .refinement import refine_intervals
 
@@ -21,7 +21,7 @@ def model_dir():
 
 def weights(device, root):
     if device == "ina":
-        return root/"ina"/oneclick.NAME,None,oneclick.SHA256
+        return root/"ina"/ina.NAME,None,ina.SHA256
     if device == "cpu":
         return root/"ced-small"/"model.onnx",engine.SMALL_REVISION,engine.SMALL_SHA256
     return root/"ced-base"/"model.safetensors",engine.REVISION,engine.SHA256
@@ -35,7 +35,7 @@ def install(device, root, progress=print):
             if hashlib.file_digest(f,"sha256").hexdigest() == expected:
                 return target
     target.parent.mkdir(parents=True,exist_ok=True)
-    url = oneclick.URL if device=="ina" else f"https://huggingface.co/mispeech/{target.parent.name}/resolve/{revision}/{target.name}"
+    url = ina.URL if device=="ina" else f"https://huggingface.co/mispeech/{target.parent.name}/resolve/{revision}/{target.name}"
     progress(f"正在下载 {target.parent.name} 模型到本机，首次运行需要联网…")
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         path = Path(tmp)/target.name
@@ -78,23 +78,29 @@ def _ced(source, mode, device, progress, root):
             progress("GPU 不可用，改用本机 CED-Small CPU。")
 
 
+def _backend(value):
+    # Accept pre-1.0.3 scripts without advertising the retired name in --help.
+    return "ina" if value == "oneclick" else value
+
+
 def scan_file(source,mode="auto",progress=print,root=None,*,backend="auto"):
+    backend = _backend(backend)
     source = Path(source).resolve(strict=True)
     root = root or model_dir()
-    if backend not in ("auto","oneclick","ced") or mode not in ("auto","cpu","gpu"):
+    if backend not in ("auto","ina","ced") or mode not in ("auto","cpu","gpu"):
         raise ValueError("不支持的分段方式。")
-    if backend=="oneclick" and mode=="gpu":
-        raise ValueError("内置 OneClick 使用 CPU，强制 GPU 请使用 CED。")
+    if backend=="ina" and mode=="gpu":
+        raise ValueError("内置 INA 分段使用 CPU，强制 GPU 请使用 CED。")
     parts = None
     if backend!="ced" and mode!="gpu":
         try:
             path = install("ina",root,progress)
-            progress("OneClick 内置分段 · INA · CPU")
-            parts = oneclick.analyze(source,path,lambda ms:progress("INA · "+clock(ms)))
-            if backend=="oneclick":
+            progress("INA 音乐分段 · CPU")
+            parts = ina.analyze(source,path,lambda ms:progress("INA · "+clock(ms)))
+            if backend=="ina":
                 return parts,"cpu"
         except (OSError,ImportError,RuntimeError,ValueError) as exc:
-            if backend=="oneclick":
+            if backend=="ina":
                 raise
             progress(f"内置分段不可用，继续 CED 分段。{exc}")
     try:
@@ -102,7 +108,7 @@ def scan_file(source,mode="auto",progress=print,root=None,*,backend="auto"):
     except (OSError,ImportError,RuntimeError,ValueError) as exc:
         if parts is None:
             raise
-        progress(f"CED 不可用，保留 OneClick 分段。{exc}")
+        progress(f"CED 不可用，保留 INA 分段。{exc}")
         return parts,"cpu"
     seeds = parts or music_intervals(frames,ms)
     return refine_intervals(seeds,[],quiet,ms,frames=frames),device
@@ -125,7 +131,7 @@ def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source",nargs="?",type=Path)
     parser.add_argument("--device",choices=("auto","cpu","gpu"),default="auto")
-    parser.add_argument("--backend",choices=("auto","oneclick","ced"),default="auto",
+    parser.add_argument("--backend",type=_backend,choices=("auto","ina","ced"),default="auto",
                         help="Default: built-in INA segmentation followed by CED review")
     parser.add_argument("--identify",action="store_true",
                         help="Send up to 3 local fingerprints per candidate to NetEase for title suggestions")
@@ -135,13 +141,13 @@ def run():
     parser.add_argument("--pick",help="Clip numbers, e.g. 1,3")
     parser.add_argument("--output",type=Path,help="New folder for confirmed clips")
     args = parser.parse_args()
-    if args.backend=="oneclick" and args.device=="gpu":
-        parser.error("内置 OneClick 使用 CPU，强制 GPU 请使用 CED。")
+    if args.backend=="ina" and args.device=="gpu":
+        parser.error("内置 INA 分段使用 CPU，强制 GPU 请使用 CED。")
     if args.setup:
         devices = []
         if args.backend!="ced" and args.device!="gpu":
             devices.append("ina")
-        if args.backend!="oneclick":
+        if args.backend!="ina":
             devices.append(choose_device(args.device))
         errors = []
         for device in devices:

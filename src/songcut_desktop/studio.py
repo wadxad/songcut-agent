@@ -679,18 +679,18 @@ class Studio(QMainWindow,Production):
                             form(('千问模型',self.img),('服务地域',self.region),('业务空间',self.ws),
                                  ('百炼 Key',keyrow('image'))),self.endpoint,1),1,0)
         self.cfgfields['ced_mode'].setAccessibleName('CED 歌声分析')
-        self.cfgfields['ced_mode'].setToolTip('仅 CPU 使用内置 OneClick 和 CED-Small。关闭 CED 仍可用 OneClick。')
+        self.cfgfields['ced_mode'].setToolTip('仅 CPU 使用内置 INA 和 CED-Small。关闭 CED 后仍可使用 INA 音乐分段。')
         grid.addWidget(card(row(section_title('本地分段','record'),1,label('CED'),self.cfgfields['ced_mode'],
                                 button('自检 GPU',self.test_gpu,'outline')),
                             divider(),form(('外部项目',pathrow('segmenter')),('分段 Python',pathrow('gpu_python','file'))),
-                            hint('已内置 OneClick 分段。上方路径仅供外部 GPU 版和旧草稿使用。'),1),0,1)
+                            hint('已内置 INA 音乐分段。上方路径仅供外部 GPU 版和旧草稿使用。'),1),0,1)
         grid.addWidget(card(section_title('视频导出与投稿','folder'),divider(),
                             form(('视频编码',self.cfgfields['video_encoder']),('作品根目录',pathrow('output')),('外部脚本（选填）',pathrow('scripts')),
                                  ('投稿 Python',pathrow('python','file')),('预期账号 UID',self.cfgfields['uid'])),
                             1),1,1)
         self.cfgfields['scripts'].setPlaceholderText('留空使用内置投稿工具')
-        self.cfgfields['segmenter'].setPlaceholderText('留空使用内置 OneClick')
-        self.cfgfields['gpu_python'].setPlaceholderText('仅外部 OneClick 需要')
+        self.cfgfields['segmenter'].setPlaceholderText('留空使用内置 INA 分段')
+        self.cfgfields['gpu_python'].setPlaceholderText('仅外部 INA 分段需要')
         view=page(grid,card(row((hint('密钥通过 Windows 当前用户加密保存。测试仅查询模型列表，不生成内容。正式调用可能收费。'),1),
                                 button('保存设置',self.save_settings,'primary',icon='check'))),1)
         for i in range(grid.count()):
@@ -1611,7 +1611,7 @@ class Studio(QMainWindow,Production):
 
     def read_draft(self):
         folder=Path(self.cfg['segmenter'])/'data/webui-drafts'
-        f=QFileDialog.getOpenFileName(self,'读取当前录播的草稿',str(folder),'OneClick 草稿 (*.json)')[0]
+        f=QFileDialog.getOpenFileName(self,'读取当前录播的草稿',str(folder),'INA 分段草稿 (*.json)')[0]
         if f:
             try:
                 selection.ensure_source(self.t)

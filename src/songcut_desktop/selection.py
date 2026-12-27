@@ -15,7 +15,7 @@ def ensure_source(t):
 
 
 def matching_draft(t,root):
-    """Match OneClick FileRegistry.fingerprint, including external imports."""
+    """Match the external draft registry fingerprint, including external imports."""
     source=Path(t['source']).resolve()
     try:
         relative=source.relative_to((root/'input').resolve()).as_posix()
@@ -33,7 +33,7 @@ def gpu_runtime(cfg):
     root=Path(cfg['segmenter'])
     exe=Path(cfg['gpu_python'])
     if not exe.is_file() or not (root/'src/gpu_probe.py').is_file():
-        raise ValueError('未找到 OneClick 项目或分段 Python。请检查设置，或改用草稿或字幕选曲。')
+        raise ValueError('未找到外部 INA 分段项目或分段 Python。请检查设置，或改用草稿或字幕选曲。')
     folder=exe.parent
     tmp=c.HOME/'temp'
     tmp.mkdir(exist_ok=True,parents=True)
@@ -54,7 +54,7 @@ def gpu_probe(cfg):
         if not info.get('ok') or not info.get('physical_accelerators'):
             raise ValueError('未识别 GPU')
     except (OSError,ValueError) as exc:
-        raise ValueError('OneClick GPU 自检失败，未运行分段。可读取草稿或使用字幕选曲。\n'+str(exc)[:320]) from None
+        raise ValueError('外部 INA 分段 GPU 自检失败，未运行分段。可读取草稿或使用字幕选曲。\n'+str(exc)[:320]) from None
     return 'TensorFlow '+str(info['tensorflow'])+'   ·   '+', '.join(info['physical_accelerators'])
 
 
@@ -66,12 +66,12 @@ def music(t,cfg,progress,force=False):
             return t['music']
         file=matching_draft(t,root)
         if file:
-            progress('复用与本次录播匹配的 OneClick 草稿')
+            progress('复用与本次录播匹配的 INA 分段草稿')
             try:
-                return [dict(row,origin='OneClick 草稿') for row in c.draft(file,t)]
+                return [dict(row,origin='INA 分段草稿') for row in c.draft(file,t)]
             except ValueError:
                 progress('草稿不可用，准备重新分段')
-    progress('正在检查 OneClick 的 TensorFlow GPU…')
+    progress('正在检查外部 INA 分段的 TensorFlow GPU 环境…')
     gpu_probe(cfg)
     progress('正在加载音乐模型…')
     root,cmd,env=gpu_runtime(cfg)
@@ -87,7 +87,7 @@ def music(t,cfg,progress,force=False):
 def local_segments(t,cfg,progress,force=False):
     """Keep old projects usable, including on a machine without the GPU app."""
     from . import ced_runtime
-    from songcut_agent import oneclick
+    from songcut_agent import ina
     mode=cfg.get('ced_mode',ced_runtime.AUTO)
     ensure_source(t)
     if not force and t.get('music'):
@@ -96,7 +96,7 @@ def local_segments(t,cfg,progress,force=False):
         try:
             draft=matching_draft(t,Path(cfg['segmenter']))
             if draft:
-                return [dict(s,origin='OneClick 草稿') for s in c.draft(draft,t)]
+                return [dict(s,origin='INA 分段草稿') for s in c.draft(draft,t)]
         except (ValueError,OSError):
             progress('草稿不可用，重新分段…')
     if mode!=ced_runtime.CPU and cfg.get('segmenter') and cfg.get('gpu_python'):
@@ -106,13 +106,13 @@ def local_segments(t,cfg,progress,force=False):
             if '已停止本次操作' in str(exc):
                 raise
             ensure_source(t)
-            progress('外部 OneClick GPU 环境不可用，改用内置分段…')
-    path=c.MODELS/'ina'/oneclick.NAME
+            progress('外部 INA 分段 GPU 环境不可用，改用内置分段…')
+    path=c.MODELS/'ina'/ina.NAME
     if path.is_file() and mode!='仅 GPU':
-        progress('OneClick 内置分段 · INA · CPU')
+        progress('INA 音乐分段 · CPU')
         try:
-            items=oneclick.analyze(t['source'],path,
-                lambda ms:progress('OneClick 内置分段 · '+c.clock(ms)),t['duration'])
+            items=ina.analyze(t['source'],path,
+                lambda ms:progress('INA 音乐分段 · '+c.clock(ms)),t['duration'])
             ensure_source(t)
             if items or mode==ced_runtime.OFF:
                 return items
@@ -256,7 +256,8 @@ def ced_detail(seg):
 
 
 def describe(seg):
-    out=[seg.get('origin','字幕选曲')]
+    from songcut_agent.ina import origin_label
+    out=[origin_label(seg.get('origin','字幕选曲'))]
     if seg.get('ced'):out.append(ced_detail(seg))
     if seg.get('refinement'):out.append(seg['refinement'])
     if seg.get('raw_span'):

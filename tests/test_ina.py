@@ -6,25 +6,25 @@ import unittest
 from unittest.mock import patch
 import urllib.parse
 
-from songcut_agent import fingerprint as fp, oneclick, scan
+from songcut_agent import fingerprint as fp, ina, scan
 
 
 class IntegratedTests(unittest.TestCase):
     def setUp(self):
         self.temp = self.enterContext(tempfile.TemporaryDirectory())
         self.cache = Path(self.temp)
-        self.seeds = oneclick.intervals([("music", 5000, 75000)], 180000)
+        self.seeds = ina.intervals([("music", 5000, 75000)], 180000)
         self.progress = lambda _: None
 
     def test_short_silence_but_not_speech_bridges_fragments(self):
         raw = [("music", 0, 30000), ("noEnergy", 30000, 32000), ("music", 32000, 64000)]
-        self.assertEqual(oneclick.intervals(raw, 65000)[0]["end"], 65000)
+        self.assertEqual(ina.intervals(raw, 65000)[0]["end"], 65000)
         for label,gap in [("speech", 2000), ("noEnergy", 4000)]:
             raw[1:] = [(label, 30000, 30000+gap), ("music", 30000+gap, 64000)]
-            self.assertEqual(oneclick.intervals(raw, 65000), [])
+            self.assertEqual(ina.intervals(raw, 65000), [])
 
     def test_padding_merge_and_clipped_cues(self):
-        spans = oneclick.intervals([("speech", 0, 3000), ("music", 3000, 48000),
+        spans = ina.intervals([("speech", 0, 3000), ("music", 3000, 48000),
             ("speech", 48000, 60000), ("music", 60000, 105000),
             ("speech", 105000, 109000)], 106000)
         self.assertEqual(len(spans), 1)
@@ -32,32 +32,32 @@ class IntegratedTests(unittest.TestCase):
         self.assertEqual(spans[0]["speech"], [[2000,3000],[48000,60000],[105000,106000]])
 
     def test_viterbi_resists_transient_and_detects_change(self):
-        self.assertEqual(list(oneclick._decode([-5,1,-5,8,8], 2)), [0,0,0,1,1])
+        self.assertEqual(list(ina._decode([-5,1,-5,8,8], 2)), [0,0,0,1,1])
 
     def test_hybrid_keeps_ina_with_ced_review_and_recovers_vocals(self):
         frames = [[.01,.8,.01]]*20 + [[.001,.01,.01]]*10 + [[.45,.72,.05]]*15
-        with patch.object(scan, "install"), patch.object(oneclick, "analyze", return_value=self.seeds), \
+        with patch.object(scan, "install"), patch.object(ina, "analyze", return_value=self.seeds), \
                 patch.object(scan.engine, "analyze", return_value=(frames,180000,[])):
             parts, device = scan.scan_file(__file__, "cpu", self.progress)
         self.assertEqual(device, "cpu")
-        self.assertEqual([s["origin"] for s in parts], ["OneClick 内置分段", "CED 补查"])
+        self.assertEqual([s["origin"] for s in parts], ["INA 音乐分段", "CED 补查"])
         self.assertIn("ced", parts[0])
         self.assertLessEqual(parts[0]["end"], parts[1]["start"])
 
     def test_backend_selection_and_independent_fallback(self):
         with patch.object(scan, "install", return_value=self.cache/"file"), \
-                patch.object(oneclick, "analyze", return_value=self.seeds) as ina, \
+                patch.object(ina, "analyze", return_value=self.seeds) as analyze_ina, \
                 patch.object(scan.engine, "analyze", side_effect=RuntimeError("offline")) as ced:
-            parts,_ = scan.scan_file(__file__, "cpu", self.progress, backend="oneclick")
+            parts,_ = scan.scan_file(__file__, "cpu", self.progress, backend="ina")
             self.assertEqual(parts, self.seeds)
             ced.assert_not_called()
             parts,_ = scan.scan_file(__file__, "cpu", self.progress)
             self.assertEqual(parts, self.seeds)
-            ina.reset_mock()
+            analyze_ina.reset_mock()
             with self.assertRaises(RuntimeError):
                 scan.scan_file(__file__, "cpu", self.progress, backend="ced")
-            ina.assert_not_called()
-            ina.side_effect = ValueError("unavailable")
+            analyze_ina.assert_not_called()
+            analyze_ina.side_effect = ValueError("unavailable")
             ced.side_effect = None
             ced.return_value = ([[.4,.6,.01]]*20,80000,[])
             parts,_ = scan.scan_file(__file__, "cpu", self.progress)
@@ -69,6 +69,16 @@ class IntegratedTests(unittest.TestCase):
                     self.assertRaisesRegex(ValueError,"校验"):
                 setup()
         self.assertFalse(any(p.is_file() for p in self.cache.rglob("*")))
+
+    def test_legacy_labels_and_scan_option(self):
+        self.assertEqual(ina.origin_label("OneClick 内置分段"), "INA 音乐分段")
+        self.assertEqual(ina.origin_label("OneClick 草稿"), "INA 分段草稿")
+        self.assertEqual(ina.origin_label("手动切点"), "手动切点")
+        with patch("sys.argv", ["songcut-scan", "--backend", "oneclick", "--setup"]), \
+                patch.object(scan, "install", return_value="ina") as install, \
+                patch("builtins.print"):
+            scan.run()
+            install.assert_called_once_with("ina", scan.model_dir())
 
     def test_query_contains_no_media_or_paths(self):
         response = {"data":{"result":[{"song":{"name":"候选","ar":[{"name":"歌手"}]}}]}}

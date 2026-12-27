@@ -1,4 +1,4 @@
-"""Isolated Windows GPU worker, launched from the configured OneClick project."""
+"""Isolated Windows GPU worker, launched from the configured external INA project."""
 import json
 import logging
 from pathlib import Path
@@ -20,7 +20,7 @@ def main():
 
     def heartbeat():
         while not stop.wait(3):
-            print('PROGRESS OneClick 正在分析音乐边界，已用 %d 秒' % (time.monotonic()-start), flush=True)
+            print('PROGRESS INA 正在分析音乐边界，已用 %d 秒' % (time.monotonic()-start), flush=True)
 
     thread = threading.Thread(target=heartbeat, daemon=True)
     thread.start()
@@ -40,7 +40,7 @@ def main():
         for segment in segments:
             a,b = (round(segment[k]*1000) for k in ('start','end'))
             cues = [[max(a,x),min(b,y)] for x,y in speech if y>a and x<b]
-            items.append(dict(start=a,end=b,song='',speech=cues,origin='GPU 音乐分段',
+            items.append(dict(start=a,end=b,song='',speech=cues,origin='INA 音乐分段 · GPU',
                               reason='本地检测到音乐，需试听实唱、插话和首尾。'))
     finally:
         stop.set()

@@ -15,7 +15,7 @@ def _talk(frame):
 
 
 def music_intervals(frames,duration):
-    """Coarse first pass for machines without OneClick. No transcript required."""
+    """Coarse first pass for machines without the INA model. No transcript required."""
     clusters = []
     for i,frame in enumerate(frames):
         singing,music,speech = frame

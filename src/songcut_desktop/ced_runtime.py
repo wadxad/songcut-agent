@@ -81,6 +81,6 @@ def analyze(t,mode,report):
 def segment(t,mode,report):
     frames,info=analyze(t,mode,report)
     if not frames:
-        raise ValueError(info+'可运行 Songcut.cmd 准备 CED-Small，或检查 OneClick 环境。')
+        raise ValueError(info+'可运行 Songcut.cmd 准备 CED-Small，或检查外部 INA 分段环境。')
     report(info)
     return music_intervals(frames,t['duration'])

@@ -12,7 +12,7 @@
 2. 预留至少 3 GB，双击 EXE，点击「安装并启动」。以后从桌面快捷方式打开，左下角可「检查更新」。详见[安装、校验和修复](docs/windows.md)。
 3. 点「导入录播」，发送「主播：你的主播名」并确认。发送「本地分段」，试听后勾选，或回复「第 1 首」。新建的单曲会出现在左侧。发送「原画导出」并核对区间。
 
-**本地分段、手动剪辑和导出不需要 API Key、NVIDIA 显卡或独立 OneClick。** 想让 Agent 自主规划，在左下角「模型与路径设置」保存自己的 DeepSeek Key，再切换到「自主规划 · DeepSeek」。计费由服务商直接向使用者收取。可选千问复听、千问或可灵生图。投稿使用自己的 B 站账号，上传前单独确认，最终发布由本人操作。
+**本地分段、手动剪辑和导出不需要 API Key、NVIDIA 显卡或额外的分段软件。** 想让 Agent 自主规划，在左下角「模型与路径设置」保存自己的 DeepSeek Key，再切换到「自主规划 · DeepSeek」。计费由服务商直接向使用者收取。可选千问复听、千问或可灵生图。投稿使用自己的 B 站账号，上传前单独确认，最终发布由本人操作。
 
 - [桌面使用指南](docs/desktop.md)介绍可选账号、主播形象授权、七种制作形式、歌词时间轴和投稿。
 - 希望修改源码，可安装 64 位 [Python 3.12](https://www.python.org/downloads/)，解压[项目 ZIP](https://github.com/wadxad/songcut-agent/archive/refs/heads/main.zip)，双击 `Songcut.cmd`。源码包另提供 `Scan.cmd` 和 `Whisper.cmd`，分别用于按编号剪片和安装可选转写。命令行和其他平台见[分段与导出](docs/usage.md#ced)。
@@ -20,6 +20,7 @@
 | 我想做什么 | 从这里开始 |
 | --- | --- |
 | 第一次用对话工作台 | [桌面使用指南](docs/desktop.md) |
+| 了解分段模型、Agent 框架和安装包组件 | [技术栈与录播处理流程](docs/tech-stack.md) |
 | 零基础学 Agent，弄懂程序怎么等我选歌、记住进度 | [入门教程 · 关掉程序后继续选歌](docs/beginner.md) |
 | 让 Agent 根据实际结果决定下一步 | [自主规划练习](docs/beginner.md#planner) · [接入自己的模型](docs/usage.md#planner) |
 | 通过音频检查演唱、插话和缺段 | [复听接口与离线练习](docs/usage.md#listening) |
@@ -29,7 +30,7 @@
 | 安装、剪一段真实视频，或查命令报错 | [使用手册 · 从安装到导出 MKV](docs/usage.md) |
 | 把选歌、制作和投稿前确认接进自己的应用 | [开发接入示例](#在应用中接入) |
 
-本仓库提供本机 OneClick 兼容分段、CED 复核、可选指纹识曲、自主规划循环 `PlanningLoop`、可恢复工作流 `SongcutAgent`、中英文选歌指令解析、FFmpeg 剪辑工具和测试。模型权重单独缓存，安装完成后可离线分段和剪辑。
+本仓库提供基于 [inaSpeechSegmenter](https://github.com/ina-foss/inaSpeechSegmenter) 语音／音乐 CNN 权重的本地分段（INA）、CED 复核、可选指纹识曲、自主规划循环 `PlanningLoop`、可恢复工作流 `SongcutAgent`、中英文选歌指令解析、FFmpeg 剪辑工具和测试。模型权重单独缓存，安装完成后可离线分段和剪辑。
 
 ## 命令行和开发接入
 
