@@ -329,7 +329,7 @@ def analyze(t,length,report,need_words):
     separate=sound.SEPARATOR.is_file() and sound.WEIGHT.is_file()
     transcribe=need_words and c.WHISPER.is_file() and weights.is_file()
     if not (separate or transcribe):return [],[]
-    folder=c.HOME/'lyrics-timing'
+    folder=c.CACHE/'lyrics-timing'
     folder.mkdir(exist_ok=True,parents=True)
     key=hashlib.sha256(c.encode([t['identity'],t['start'],t['end'],2]).encode()).hexdigest()[:24]
     def cached(name,run):
@@ -360,7 +360,7 @@ def analyze(t,length,report,need_words):
             extract(wave,44100,2)
             chunks=[[i,min(length,i+40000)] for i in range(0,length,40000)]
             c.run([sound.SEPARATOR,'-B','-X','utf8',Path(__file__).with_name('stem_worker.py'),
-                   wave,voice,c.encode(chunks),'--timing'],progress=report)
+                   wave,voice,c.encode(chunks),sound.WEIGHT.parent,'--timing'],progress=report)
             return phrases(mono(voice,0,length))
         def words():
             wave=base/'mono.wav'

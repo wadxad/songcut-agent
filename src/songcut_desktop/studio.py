@@ -691,7 +691,10 @@ class Studio(QMainWindow,Production):
         self.cfgfields['scripts'].setPlaceholderText('留空使用内置投稿工具')
         self.cfgfields['segmenter'].setPlaceholderText('留空使用内置 INA 分段')
         self.cfgfields['gpu_python'].setPlaceholderText('仅外部 INA 分段需要')
-        view=page(grid,card(row((hint('密钥通过 Windows 当前用户加密保存。测试仅查询模型列表，不生成内容。正式调用可能收费。'),1),
+        from .disk import show_storage
+        storage = button('存储与缓存',lambda:show_storage(self),'outline',icon='folder')
+        storage.setVisible(c.ROOT is not None)
+        view=page(grid,card(row((hint('密钥通过 Windows 当前用户加密保存。测试仅查询模型列表，不生成内容。正式调用可能收费。'),1),storage,
                                 button('保存设置',self.save_settings,'primary',icon='check'))),1)
         for i in range(grid.count()):
             panel=grid.itemAt(i).widget()
@@ -766,7 +769,7 @@ class Studio(QMainWindow,Production):
 
     def key_hints(self):
         for name,w in self.keys.items():
-            w.setPlaceholderText('已保存，留空不变' if (c.HOME/(name+'.bin')).exists() else
+            w.setPlaceholderText('已保存，留空不变' if (c.CONFIG/(name+'.bin')).exists() else
                 '已从环境变量读取' if os.getenv(ai.ENV[name]) else '输入密钥或使用 '+ai.ENV[name])
 
     def clear_key(self,name):
@@ -813,7 +816,7 @@ class Studio(QMainWindow,Production):
         if i!=3 and not self.t:
             i=4
             def state(k):
-                return '已配置' if (c.HOME/(k+'.bin')).exists() or os.getenv(ai.ENV[k]) else '未配置'
+                return '已配置' if (c.CONFIG/(k+'.bin')).exists() or os.getenv(ai.ENV[k]) else '未配置'
             self.access.setText(f"DeepSeek   {state('deep')}          千问图像和复听   {state('image')}          FFmpeg   "+
                                 ('可用' if c.shutil.which('ffmpeg') and c.shutil.which('ffprobe') else '未找到'))
         self.stack.setCurrentIndex(i)
@@ -1680,7 +1683,7 @@ class Studio(QMainWindow,Production):
 
     def identify_music(self,root,items,children,rows,summary):
         groups=selection.evidence(items,rows)
-        deep=bool(groups and ((c.HOME/'deep.bin').is_file() or os.getenv('DEEPSEEK_API_KEY')))
+        deep=bool(groups and ((c.CONFIG/'deep.bin').is_file() or os.getenv('DEEPSEEK_API_KEY')))
         tools=recognition.fingerprint_tools(self.cfg)
         notes=[f'共 {len(items)} 段。{summary}综合选曲会补齐能确认的歌名和原唱，同步到已建单曲，保留手动修改与切点。']
         if not rows:notes.append('未能取得有效转写，本次仅使用已有资料和可用的识曲服务。')
@@ -2014,7 +2017,7 @@ class Studio(QMainWindow,Production):
         text=request['prompt'].strip()
         if text and background and c.mentions_artist(request,text):
             return self.warn('请从背景描述里删去主播名，或清空描述让软件自动拟词。')
-        deep=not text and bool((c.HOME/'deep.bin').is_file() or os.getenv(ai.ENV['deep']))
+        deep=not text and bool((c.CONFIG/'deep.bin').is_file() or os.getenv(ai.ENV['deep']))
         purpose='正片背景' if scene else '封面背景' if background else '整张封面'
         size=('9∶16' if request.get('portrait') else '16∶9') if scene else '4∶3'
         notes=[f"《{request['song']}》  ·  {purpose}  ·  {size}"]
@@ -2601,6 +2604,10 @@ def main(window_class=Studio):
     sys.excepthook=on_error
     window=window_class(c.Store())
     window.show()
+    if c.ROOT:
+        from threading import Thread
+        from .updates import remove_installed_downloads
+        Thread(target=remove_installed_downloads,args=(c.ROOT,),daemon=True).start()
     app.exec()
     lock.unlock()
 

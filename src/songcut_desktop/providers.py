@@ -17,7 +17,7 @@ from . import core as c
 from . import cover_scene
 from . import shot_design
 from . import kling
-from .core import HOME, encode, excerpt, safe_name, subtitles, cover_copy
+from .core import CONFIG as HOME, encode, excerpt, safe_name, subtitles, cover_copy
 
 
 class Blob(ctypes.Structure):

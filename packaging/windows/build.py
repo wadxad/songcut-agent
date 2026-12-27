@@ -69,6 +69,11 @@ def build():
     icon=OUT/"Songcut.ico"
     if not logo().save(str(icon),"ICO"):
         raise RuntimeError("Icon export failed")
+    compiler=Path(os.environ["WINDIR"])/"Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    stub=OUT/"SongcutAgent.exe"
+    subprocess.run([str(compiler),"/nologo","/target:winexe","/platform:x64","/optimize+","/codepage:65001",
+                    "/reference:System.Windows.Forms.dll","/win32icon:"+str(icon),
+                    "/out:"+str(stub),str(HERE/"Start.cs")],check=True)
     bundle=OUT/"payload.zip"
     with ZipFile(bundle,"w",ZIP_DEFLATED,compresslevel=6) as out:
         with archive("embed.zip",PYTHON) as source:
@@ -85,7 +90,7 @@ def build():
         for path in files:
             if path.endswith(".py") or path=="src/songcut_desktop/assets/down.svg":
                 out.write(ROOT/path,"app/"+path.removeprefix("src/"))
-        for name in ("setup_runtime.py","wheels.lock","THIRD_PARTY.md","INA-LICENSE.txt"):
+        for name in ("setup_runtime.py","maintenance.py","wheels.lock","THIRD_PARTY.md","INA-LICENSE.txt"):
             out.write(HERE/name,name)
         out.write(ROOT/"LICENSE","Songcut-LICENSE.txt")
         out.write(icon,"Songcut.ico")
@@ -99,7 +104,7 @@ def build():
 
 
 def compile_exe(edition, bundle, icon, offline):
-    tag=VERSION+"-"+edition+"-"+digest(bundle)[:10]
+    tag=VERSION+"-"+digest(bundle)[:10]
     config=OUT/"Version.cs"
     config.write_text(f'[assembly:System.Reflection.AssemblyVersion("{VERSION}.0")]\n'
                       f'static class Build {{ public const string Tag="{tag}", Version="{VERSION}"; }}\n',"ascii")
@@ -110,6 +115,7 @@ def compile_exe(edition, bundle, icon, offline):
                     "/reference:System.Windows.Forms.dll","/reference:System.Drawing.dll",
                     "/reference:System.IO.Compression.dll","/reference:System.IO.Compression.FileSystem.dll",
                     "/win32icon:"+str(icon),"/resource:"+str(icon)+",Songcut.ico","/resource:"+str(bundle)+",payload.zip",
+                    "/resource:"+str(OUT/"SongcutAgent.exe")+",starter.exe",
                     *extra,"/out:"+str(target),str(config),str(HERE/"Launcher.cs")],check=True)
     return target
 

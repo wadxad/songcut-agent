@@ -104,7 +104,37 @@ def download(asset, directory, progress):
         if path.stat().st_size != size or digest.hexdigest() != expected:
             raise ValueError("安装包大小或 SHA-256 不匹配，已丢弃本次下载。")
         path.replace(target)
+        # Only the updater creates receipts. A manually saved EXE has none.
+        receipt = target.with_suffix(".sha256")
+        if not receipt.exists():
+            try:
+                with receipt.open("x", encoding="ascii") as stream:
+                    stream.write(expected)
+            except OSError:
+                pass
     return target
+
+
+def remove_installed_downloads(root):
+    from .disk import safe
+    folder = root/"updates"
+    try:
+        if not safe(root) or not safe(folder) or (root/".songcut-root").read_text("ascii").strip() != "songcut-v2":
+            return
+        for receipt in folder.glob("*.sha256"):
+            match = re.fullmatch(r"Songcut-Agent-(\d{1,6}\.\d{1,6}\.\d{1,6})-win-x64-(Online|Offline)\.sha256",receipt.name)
+            if not match or tuple(map(int,match[1].split("."))) > tuple(map(int,__version__.split("."))):
+                continue
+            path = receipt.with_suffix(".exe")
+            if not safe(receipt) or receipt.stat().st_size != 64 or not path.is_file() or not safe(path):
+                continue
+            with path.open("rb") as stream:
+                if hashlib.file_digest(stream,"sha256").hexdigest() != receipt.read_text("ascii"):
+                    continue
+            path.unlink()
+            receipt.unlink()
+    except (OSError, UnicodeError):
+        pass  # The installer can still be running. Retry on the next launch.
 
 
 def run_dialog(host, title, task, *, determinate=False):
@@ -159,7 +189,7 @@ def run_dialog(host, title, task, *, determinate=False):
 
 def request(host):
     from PySide6.QtWidgets import QInputDialog, QMessageBox
-    from .core import HOME
+    from .core import ROOT, UPDATES
     if host.busy or host.action or getattr(host, "polling", False):
         QMessageBox.information(host, "检查更新", "请等待当前任务结束后再检查更新。")
         return
@@ -175,7 +205,7 @@ def request(host):
     if not ok:
         return
     path = run_dialog(host, "正在下载并校验安装包",
-                      lambda report: download(choices[choice], HOME/"updates", report), determinate=True)
+                      lambda report: download(choices[choice], UPDATES, report), determinate=True)
     if path is None:
         return
     if QMessageBox.question(host, "更新已就绪",
@@ -184,6 +214,6 @@ def request(host):
         return
     if host.close():
         try:
-            subprocess.Popen([str(path)], cwd=path.parent)
+            subprocess.Popen([str(path), *(["--dir",str(ROOT)] if ROOT else [])], cwd=path.parent)
         except OSError as exc:
             QMessageBox.warning(None, "启动失败", f"{exc}\n请手动运行 {path}")

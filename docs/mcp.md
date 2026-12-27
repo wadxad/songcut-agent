@@ -33,12 +33,12 @@ python -c "import sys; print(sys.executable)"
 | 启动参数 | 数据来源 | 工具数量 |
 | --- | --- | --- |
 | `--demo` | 临时演示项目 | 3 个查询工具 |
-| `--agent` | 开源桌面工作区 `%LOCALAPPDATA%/SongcutAgent` | 3 个查询工具 |
+| `--agent` | 安装目录内的 `projects`，未安装时使用 `%LOCALAPPDATA%/SongcutAgent` | 3 个查询工具 |
 | `--studio` | 旧版桌面工作区 `%LOCALAPPDATA%/SongcutStudio` | 3 个查询工具 |
 | `--workspace 绝对目录` | 指定包含 `studio.db` 的声帧工作区，传目录而非数据库文件名 | 3 个查询工具 |
 | `--agent --requests`、`--studio --requests` 或 `--workspace 绝对目录 --requests` | 同上，另外允许提交、查询和撤回请求 | 6 个工具 |
 
-双击 `Songcut.cmd` 启动过开源桌面版后，客户端可使用项目中 `.venv/Scripts/songcut-mcp.exe` 和参数 `["--agent","--requests"]`。只选择一种数据来源。使用真实工作区需要已初始化的声帧桌面版，开源命令行示例生成的工作流检查点和 `studio.db` 用途不同。若客户端没有传入 `LOCALAPPDATA`，使用 `--workspace`。请求模式还需要带有 MCP 确认入口的声帧 Agent 桌面端来执行操作。
+双击 `Songcut.cmd` 启动过开源桌面版后，客户端可使用项目中 `.venv/Scripts/songcut-mcp.exe` 和参数 `["--agent","--requests"]`。同时使用源码版与安装版时，`--agent` 优先连接安装版。用 `--workspace` 可以明确指定包含 `studio.db` 的目录。只选择一种数据来源。使用真实工作区需要已初始化的声帧桌面版，开源命令行示例生成的工作流检查点和 `studio.db` 用途不同。若客户端没有传入 `LOCALAPPDATA`，使用 `--workspace`。请求模式还需要带有 MCP 确认入口的声帧 Agent 桌面端来执行操作。
 
 **数据范围**　只将真实工作区连接给可信客户端。查询结果会返回项目名（未命名的录播用文件名去扩展名）、歌曲、原唱、状态、时间和复听标签等，客户端可能把这些结果发送给自己的模型。项目库以只读方式打开，工具不返回源文件路径字段、字幕正文、聊天记录、账号设置或音视频文件。工具参数不接受文件路径、脚本、模型指令或批准标志。
 

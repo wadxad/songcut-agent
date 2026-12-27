@@ -31,6 +31,8 @@ def main():
         # Import the UI after redirecting all desktop state to an empty workspace.
         with TemporaryDirectory() as tmp:
             os.environ["LOCALAPPDATA"] = tmp
+            from songcut_agent import storage
+            storage.ROOT = Path(tmp)
             from PySide6.QtWidgets import QApplication
             from . import core, agent_studio
             app = QApplication([])

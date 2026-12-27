@@ -15,6 +15,9 @@ from .refinement import refine_intervals
 
 
 def model_dir():
+    from .storage import ROOT
+    if ROOT:
+        return ROOT/"models"
     cache = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME") or Path.home()/".cache")
     return cache/"SongcutStudio"/"models"
 

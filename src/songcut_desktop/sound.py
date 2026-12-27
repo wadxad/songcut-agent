@@ -11,8 +11,8 @@ from pathlib import Path
 import numpy as np
 from . import core as c
 
-SEPARATOR=Path(os.getenv('SONGCUT_DEMUCS_PYTHON') or c.HOME/'demucs'/'Scripts'/'python.exe')
-WEIGHT=Path.home()/'.cache/torch/hub/checkpoints/955717e8-8726e21a.th'
+SEPARATOR=Path(os.getenv('SONGCUT_DEMUCS_PYTHON') or (c.ROOT or c.HOME)/'demucs'/'Scripts'/'python.exe')
+WEIGHT=(c.MODELS/'demucs' if c.ROOT else Path.home()/'.cache/torch/hub/checkpoints')/'955717e8-8726e21a.th'
 RAW='原声'
 AUTO='自动精修'
 BALLAD='抒情 · 保留动态'
@@ -116,7 +116,7 @@ def prepare(t,work,report):
             stereo=work/'分离输入.wav'
             inst=work/'同场伴奏片段.wav'
             ff(['-i',original,'-ac','2','-ar','44100','-c:a','pcm_s24le',stereo])
-            c.run([SEPARATOR,'-B','-X','utf8',Path(__file__).with_name('stem_worker.py'),stereo,inst,c.encode(clips)],progress=report)
+            c.run([SEPARATOR,'-B','-X','utf8',Path(__file__).with_name('stem_worker.py'),stereo,inst,c.encode(clips),WEIGHT.parent],progress=report)
             stereo.unlink()
         duration=float(c.run(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',inst]))
         if abs(duration-length)>.15:raise ValueError('伴奏长度与单曲不符，请先校准起止点。')

@@ -20,6 +20,10 @@ class DesktopTests(unittest.TestCase):
         env=patch.dict(os.environ,LOCALAPPDATA=tmp.name,DEEPSEEK_API_KEY="",DASHSCOPE_API_KEY="")
         env.start()
         cls.addClassCleanup(env.stop)
+        from songcut_agent import storage
+        source_mode = patch.object(storage, "ROOT", None)
+        source_mode.start()
+        cls.addClassCleanup(source_mode.stop)
         from songcut_desktop.__main__ import configure_media
         configure_media()
         from PySide6.QtWidgets import QApplication

@@ -16,7 +16,7 @@ MODEL='kling-image-v4_0'
 QWEN='千问 · 百炼'
 ASK='可灵 MCP · 逐次确认扣费'
 LOCK='请在模型与路径设置中重新选择生图服务并保存。'
-TOKEN=c.HOME/'kling-oauth.bin'
+TOKEN=c.CONFIG/'kling-oauth.bin'
 # Runtime-only permission. A saved config can never authorize spending.
 APPROVED=object()
 

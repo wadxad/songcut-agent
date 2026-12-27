@@ -34,7 +34,7 @@ def _run(t,device,report):
     path,revision,_=weights(device,c.MODELS)
     label='CED-Base GPU' if base else 'CED-Small CPU'
     exe=Path(os.getenv('SONGCUT_CED_PYTHON') or sys.executable) if base else Path(sys.executable)
-    cache=c.HOME/'ced-cache'
+    cache=c.CACHE/'ced-cache'
     key=hashlib.sha256(c.encode(['ced-2',revision,t['identity']]).encode()).hexdigest()
     target=cache/(key+'.json')
     if target.is_file():

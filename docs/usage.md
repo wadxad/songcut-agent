@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [零基础学习教程](beginner.md) · [安装](#install) · [模拟选歌](#demo) · [剪出视频](#cut) · [参数速查](#options) · [排错](#errors)
 
-本手册适用于 **GitHub 开源版 1.1.0**。Windows 用户可以直接使用[内置 Python 的安装器](windows.md)。安装依赖和模型时通常需要联网，完成后可离线剪辑，无需填写 API 密钥或登录 B 站。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
+本手册适用于 **GitHub 开源版 1.2.0**。Windows 用户可以直接使用[内置 Python 的安装器](windows.md)。安装依赖和模型时通常需要联网，完成后可离线剪辑，无需填写 API 密钥或登录 B 站。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
 
 | 你想做什么 | 从哪里开始 |
 | --- | --- |
@@ -47,7 +47,7 @@ songcut-scan "录播.mp4" --interactive
 | `--device cpu` | 只需 `.[scan]`，使用 ONNX Runtime 和 [CED-Small](https://huggingface.co/mispeech/ced-small) 约 23 MB 权重 |
 | `--device gpu` | 在同一环境装好支持显卡的 CUDA 版 PyTorch，然后安装 `python -m pip install -e ".[scan,cuda]"`，使用 [CED-Base](https://huggingface.co/mispeech/ced-base) 约 343 MB 权重。强制 GPU 时不可用会给出错误 |
 
-CED 权重由小米团队发布，模型卡标注 Apache-2.0。程序校验 SHA-256，只读取指定的 HDF5 数值、ONNX 或 safetensors。默认缓存在 Windows 的 `%LOCALAPPDATA%\SongcutStudio\models`，其他平台通常在 `~/.cache/SongcutStudio/models`。离线使用前请用 `--setup` 预装目标设备对应的权重。下载失败时请检查能否访问 GitHub Releases（INA）和 Hugging Face（CED）。只有一种模型时，可显式选择该后端避免重复下载。
+CED 权重由小米团队发布，模型卡标注 Apache-2.0。程序校验 SHA-256，只读取指定的 HDF5 数值、ONNX 或 safetensors。安装版保存在安装目录下的 `models`。源码版默认缓存在 Windows 的 `%LOCALAPPDATA%\SongcutStudio\models`，其他平台通常在 `~/.cache/SongcutStudio/models`。离线使用前请用 `--setup` 预装目标设备对应的权重。下载失败时请检查能否访问 GitHub Releases（INA）和 Hugging Face（CED）。只有一种模型时，可显式选择该后端避免重复下载。
 
 本地处理不上传音视频，**无需 DeepSeek 或千问**。CED 以 8 秒窗口、4 秒步长分析歌声、音乐和说话，再结合停顿调首尾。列表中的百分比是符合条件的窗口占比。伴奏中带人声、长时间 BGM 或无明显停顿的串烧仍可能误判。建议先试听再投稿。
 

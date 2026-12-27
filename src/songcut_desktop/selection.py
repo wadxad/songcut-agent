@@ -35,7 +35,7 @@ def gpu_runtime(cfg):
     if not exe.is_file() or not (root/'src/gpu_probe.py').is_file():
         raise ValueError('未找到外部 INA 分段项目或分段 Python。请检查设置，或改用草稿或字幕选曲。')
     folder=exe.parent
-    tmp=c.HOME/'temp'
+    tmp=c.CACHE/'temp'
     tmp.mkdir(exist_ok=True,parents=True)
     env=os.environ.copy()
     env.update(PATH=os.pathsep.join(map(str,[folder,folder/'Library/bin',folder/'Scripts',env['PATH']])),

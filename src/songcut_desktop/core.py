@@ -14,7 +14,11 @@ from PIL import Image, ImageOps
 from . import video_encoder
 
 from songcut_agent.scan import model_dir
-HOME = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'SongcutAgent'
+from songcut_agent.storage import ROOT
+HOME = ROOT/"projects" if ROOT else Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'SongcutAgent'
+CONFIG = ROOT/"config" if ROOT else HOME
+CACHE = ROOT/"cache" if ROOT else HOME
+UPDATES = ROOT/"updates" if ROOT else HOME/"updates"
 MODELS = model_dir()
 WHISPER = Path(os.environ.get('SONGCUT_WHISPER_PYTHON') or sys.executable)
 WHISPER_MODEL = Path(os.environ.get('SONGCUT_WHISPER_MODEL') or MODELS/'whisper'/'base.pt')
@@ -174,7 +178,7 @@ STATEMENTS = ['请选择创作声明', '含AI生成内容', '内容无需标注'
 ACTIVE = ('上传中', '核验中')
 DEFAULTS = dict(video_encoder=video_encoder.AUTO,image_service='千问 · 百炼',deep='deepseek-flash', image='qwen-image-3.0', image_workers=3, kling_workers=1, workspace='', region='cn-beijing',
                 segmenter='', gpu_python='', ced_mode='自动（优先 GPU）',
-                uid='', output=str(Path.home()/'Videos'/'Songcut'), python=str(PYTHON), scripts='')
+                uid='', output=str(ROOT/'output' if ROOT else Path.home()/'Videos'/'Songcut'), python=str(PYTHON), scripts='')
 
 
 def encode(x):
@@ -188,6 +192,14 @@ class Store:
         self.conn = sqlite3.connect(directory / 'studio.db')
         self.conn.execute('create table if not exists records (id text primary key, data text)')
         self.conn.execute('create table if not exists removed (id text primary key, data text)')
+        self.separate_config = bool(ROOT and directory==HOME)
+        if self.separate_config:
+            CONFIG.mkdir(exist_ok=True,parents=True)
+            self.conn.execute("attach database ? as config",(str(CONFIG/"settings.db"),))
+            self.conn.execute("create table if not exists config.prefs (id text primary key, data text)")
+            with self.conn:
+                self.conn.execute("insert or ignore into config.prefs select id,data from records where id='settings'")
+                self.conn.execute("delete from records where id='settings'")
         self.conn.commit()
 
     def archive(self,t):
@@ -210,11 +222,19 @@ class Store:
 
     def save_many(self, rows):
         with self.conn:
-            self.conn.executemany('insert or replace into records values (?,?)', ((k, encode(v)) for k,v in rows))
+            for k,v in rows:
+                table = "config.prefs" if self.separate_config and k=='settings' else "records"
+                self.conn.execute(f'insert or replace into {table} values (?,?)',(k,encode(v)))
 
     def load(self):
         items = dict((k, json.loads(v)) for k,v in self.conn.execute('select id,data from records order by rowid desc'))
         cfg = {**DEFAULTS, **items.pop('settings', {})}
+        if self.separate_config:
+            row = self.conn.execute("select data from config.prefs where id='settings'").fetchone()
+            if row:
+                cfg.update(json.loads(row[0]))
+            if not cfg.get('scripts'):
+                cfg['python'] = str(PYTHON)
         tasks = list(items.values())
         organize(tasks)
         for t in tasks:

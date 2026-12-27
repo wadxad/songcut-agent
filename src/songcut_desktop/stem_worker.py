@@ -10,7 +10,7 @@ from fractions import Fraction
 from demucs.repo import LocalRepo
 from demucs.htdemucs import HTDemucs
 torch.serialization.add_safe_globals([HTDemucs,Fraction,np.dtype,type(np.dtype('float64')),type(np.dtype('float32')),(np.core.multiarray.scalar,'numpy.core.multiarray.scalar')])
-model=LocalRepo(Path.home()/'.cache/torch/hub/checkpoints').get_model('955717e8')
+model=LocalRepo(Path(sys.argv[4])).get_model('955717e8')
 device='cuda' if torch.cuda.is_available() else 'cpu'
 model.eval().to(device)
 rate=model.samplerate

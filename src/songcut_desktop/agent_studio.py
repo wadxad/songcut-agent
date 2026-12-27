@@ -305,7 +305,7 @@ class AgentStudio(PlannerMixin, Studio):
         except (OSError,ValueError):
             rows = []
         groups = selection.evidence(targets,rows,context_ms=0)
-        deep = bool(groups and ((c.HOME/'deep.bin').is_file() or os.getenv(providers.ENV['deep'])))
+        deep = bool(groups and ((c.CONFIG/'deep.bin').is_file() or os.getenv(providers.ENV['deep'])))
         lines = {b['id']:b['lines'] for group in groups for b in group}
         fingerprint_count = sum(len(recognition.sample_starts(s,lines.get(i,()),retry=True))
                                 for i,s in enumerate(targets)) if tools else 0

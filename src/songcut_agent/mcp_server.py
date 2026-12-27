@@ -117,7 +117,8 @@ def main():
         if args.studio or args.agent:
             if not os.environ.get("LOCALAPPDATA"):
                 parser.error("Set --workspace explicitly on this platform")
-            folder = Path(os.environ["LOCALAPPDATA"]) / ("SongcutAgent" if args.agent else "SongcutStudio")
+            from .storage import agent_workspace
+            folder = agent_workspace() if args.agent else Path(os.environ["LOCALAPPDATA"])/"SongcutStudio"
         if not (folder / "studio.db").is_file():
             parser.error("Open Songcut Agent first to initialize studio.db")
         create_server(folder, requests=args.requests).run(transport="stdio")

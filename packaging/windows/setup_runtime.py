@@ -10,8 +10,11 @@ import sys
 import tempfile
 import threading
 from urllib.request import urlopen
+import maintenance
 
 ROOT = Path(__file__).resolve().parent
+HOME = ROOT.parents[1]
+PREVIOUS = Path(os.getenv("SONGCUT_PREVIOUS", HOME))
 HOSTS = ("https://files.pythonhosted.org/packages/", "https://pypi.tuna.tsinghua.edu.cn/packages/")
 LOCK = threading.Lock()
 
@@ -67,7 +70,7 @@ def entries_from_lock():
     return entries
 
 
-def prepare(cache, offline=False):
+def install_packages(cache, offline=False):
     cache.mkdir(parents=True, exist_ok=True)
     entries = entries_from_lock()
     total = sum(row[1] for row in entries)
@@ -97,6 +100,16 @@ def prepare(cache, offline=False):
                     "--require-hashes","--target",str(ROOT/"Lib"/"site-packages"),"-r",str(requirements)],
                    cwd=cache, env=env, check=True)
     requirements.unlink()
+    return paths
+
+
+def prepare(cache, offline=False):
+    paths = []
+    report(5, "正在检查可复用的运行组件…")
+    if maintenance.reuse(ROOT, PREVIOUS):
+        report(67, "已复用校验通过的运行组件。")
+    else:
+        paths = install_packages(cache, offline)
     # The CED worker loads ONNX Runtime before Qt. Supply the wheel's VC++ runtime
     # next to python.exe so this also works without a system-wide redistributable.
     qt = ROOT/"Lib"/"site-packages"/"PySide6"
@@ -130,18 +143,26 @@ def models(offline=False):
     missing = []
     for device, pct, title in (("ina",89,"INA 音乐分段"),("cpu",94,"CED 歌声分析")):
         report(pct, "正在准备 "+title+" 模型…")
-        if offline:
-            source, _, expected = weights(device, ROOT/"offline"/"models")
-            target, _, _ = weights(device, model_dir())
-            size = source.stat().st_size
-            if not verify(target, expected, size):
+        target, _, expected = weights(device, model_dir())
+        if target.is_file() and maintenance.digest(target) == expected:
+            continue
+        locations = [ROOT/"offline"/"models"] if offline else [
+            PREVIOUS/"models", Path(os.environ["LOCALAPPDATA"])/"SongcutStudio"/"models"]
+        for folder in locations:
+            source = weights(device, folder)[0]
+            if source.is_file() and maintenance.digest(source) == expected:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
                     candidate = Path(tmp)/target.name
                     shutil.copyfile(source, candidate)
-                    if not verify(candidate, expected, size):
+                    if maintenance.digest(candidate) != expected:
                         raise ValueError(title+" 模型校验失败。")
                     candidate.replace(target)
+                break
+        else:
+            if offline:
+                raise ValueError(title+" 离线模型校验失败。")
+        if offline:
             continue
         try:
             install(device,model_dir())
@@ -162,5 +183,16 @@ if __name__ == "__main__":
         check()
     elif action in ("models", "models-offline"):
         models(action == "models-offline")
+    elif action == "migrate":
+        if not (ROOT/"ready").exists():
+            if (ROOT/"offline").is_dir():
+                shutil.rmtree(ROOT/"offline")
+            report(96, "正在记录运行组件校验信息…")
+            maintenance.record(ROOT)
+        report(98, "正在准备项目与设置目录…")
+        maintenance.migrate(HOME, PREVIOUS, os.getenv("SONGCUT_IMPORT") == "1")
+    elif action == "cleanup":
+        report(99, "正在检查旧版组件…")
+        maintenance.cleanup(ROOT)
     else:
         raise SystemExit(2)

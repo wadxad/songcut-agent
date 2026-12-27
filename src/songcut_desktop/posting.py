@@ -59,7 +59,7 @@ def check(t,cfg):
 
 
 def connect(pw,open_window):
-    profile=c.HOME/"upload-browser"
+    profile=c.CONFIG/"upload-browser"
     def attach():
         try:
             port,route,*_=(profile/"DevToolsActivePort").read_text().splitlines()
