@@ -8,7 +8,7 @@
 
 ## Windows 快速开始
 
-1. 在 [GitHub Releases](https://github.com/wadxad/songcut-agent/releases/latest) 任选一个 Windows 10 / 11 x64 安装包。**Offline.exe** 约 448 MB，内置运行组件和分段模型，适合新手和网络受限的电脑。**Online.exe** 约 13 MB，安装时另下载约 435 MB。两版均无需另装 Python。
+1. 在 [GitHub Releases](https://github.com/wadxad/songcut-agent/releases/latest) 任选一个 Windows 10 / 11 x64 安装包。**Offline.exe** 约 440 MB，内置运行组件和分段模型，适合新手和网络受限的电脑。**Online.exe** 约 34 MB，首次安装另下载约 406 MB 组件。官方源不可用时自动切换国内镜像。两版都内置 Python、INA 和 CED-Small。
 2. 双击 EXE，点「浏览」选择个人专用目录（例如 `D:\SongcutAgent`），目标盘预留至少 3 GB。点击「安装并启动」。以后用桌面快捷方式或目录内的 `SongcutAgent.exe` 打开。设置中的「存储与缓存」可以查看占用和清理缓存。详见[安装、校验和修复](docs/windows.md)。
 3. 点「导入录播」，发送「主播：你的主播名」并确认。发送「本地分段」，试听后勾选，或回复「第 1 首」。新建的单曲会出现在左侧。发送「原画导出」并核对区间。
 

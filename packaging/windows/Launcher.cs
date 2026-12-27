@@ -18,12 +18,12 @@ class Launcher : Form {
     const string Edition = "离线版";
     const string HelpText = "已内置 Python、音视频工具和分段模型，安装无需联网。\n请预留 3 GB 空间。安装完成后自动打开工作台。";
     const string Failure = "离线安装或自检失败。请检查剩余空间并核对安装包的 SHA-256。";
-    const string ModelArgs = "setup_runtime.py models-offline";
+    const bool Offline = true;
 #else
     const string Edition = "在线版";
-    const string HelpText = "内置 Python，无需管理员权限。首次运行将联网下载约 435 MB，\n请预留 3 GB 空间。安装完成后自动打开工作台。";
+    const string HelpText = "已内置 Python 和分段模型，首次安装约需下载 406 MB 组件。\n官方源不可用时自动切换国内镜像。请预留 3 GB 空间。";
     const string Failure = "组件准备或自检失败。请检查网络连接和剩余空间，重新运行可复用已校验的下载。";
-    const string ModelArgs = "setup_runtime.py models";
+    const bool Offline = false;
 #endif
     static readonly string Legacy = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "SongcutAgent");
     static readonly string Locator = Path.Combine(Legacy,"install.path");
@@ -36,7 +36,6 @@ class Launcher : Form {
     static string Log {get{return Path.Combine(Home,"logs","setup.log");}}
     static readonly string Python = "python.exe";
     static readonly object LogLock = new object();
-    static string missing = "";
     static bool busy, logging;
     readonly Label detail = new Label();
     readonly ProgressBar bar = new ProgressBar();
@@ -108,6 +107,8 @@ class Launcher : Form {
     }
 
     static void Run(string folder, string args, Action<int,string> update) {
+        int progress=5;
+        string failed="";
         var p = new ProcessStartInfo(Path.Combine(folder, Python), "-I -B -X utf8 " + args) {
             UseShellExecute=false, WorkingDirectory=folder, CreateNoWindow=true,
             RedirectStandardError=true, RedirectStandardOutput=true,
@@ -124,11 +125,11 @@ class Launcher : Form {
                 string line = ev.Data;
                 if (line==null) return;
                 WriteLog(line);
-                if (line.StartsWith("MISSING ")) missing=line.Substring(8);
+                if (line.StartsWith("SOURCE ")) update(progress,line.Substring(7));
+                if (line.StartsWith("FAILED ")) failed=line.Substring(7);
                 if (line.StartsWith("PROGRESS ")) {
                     string[] parts=line.Split(new []{' '},3);
-                    int pct;
-                    if (parts.Length==3 && Int32.TryParse(parts[1],out pct)) update(pct,parts[2]);
+                    if (parts.Length==3 && Int32.TryParse(parts[1],out progress)) update(progress,parts[2]);
                 }
             };
             child.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs ev) {
@@ -138,8 +139,24 @@ class Launcher : Form {
             child.BeginOutputReadLine();
             child.BeginErrorReadLine();
             child.WaitForExit();
+            if (child.ExitCode!=0 && failed!="")
+                throw new Exception("官方源和国内镜像均未能下载或校验以下组件。\n"+failed+
+                                    "\n请检查网络后重试，或使用离线版安装到同一目录。");
             if (child.ExitCode!=0)
                 throw new Exception(Failure);
+        }
+    }
+
+    static void InstallModels(string folder, Action<int,string> update) {
+        string temp=Path.Combine(Home,"cache","temp",Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try {
+            update(87,"正在解压内置分段模型…");
+            using (var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("models.zip"))
+            using (var zip=new ZipArchive(data,ZipArchiveMode.Read)) zip.ExtractToDirectory(temp);
+            Run(folder,"setup_runtime.py models \""+temp+"\"",update);
+        } finally {
+            try {Directory.Delete(temp,true);} catch(IOException) {} catch(UnauthorizedAccessException) {}
         }
     }
 
@@ -158,7 +175,8 @@ class Launcher : Form {
             (Import && (File.Exists(Path.Combine(Previous,"projects","studio.lock")) ||
               File.Exists(Path.Combine(Previous,"studio.lock")))))
             throw new Exception("请先关闭正在运行的工作台，再安装或迁移。");
-        if ((!Ready() || repair || ModelArgs.EndsWith("offline")) && new DriveInfo(Path.GetPathRoot(Home)).AvailableFreeSpace<3L*1024*1024*1024)
+        bool rebuild=!Ready() || repair || Offline;
+        if (rebuild && new DriveInfo(Path.GetPathRoot(Home)).AvailableFreeSpace<3L*1024*1024*1024)
             throw new Exception("目标磁盘剩余空间不足 3 GB。");
         Directory.CreateDirectory(Home);
         Save(Path.Combine(Home,".songcut-root"),"songcut-v2");
@@ -166,8 +184,7 @@ class Launcher : Form {
             Directory.CreateDirectory(Path.Combine(Home,part));
         File.WriteAllText(Log, "Songcut Agent "+Build.Tag+Environment.NewLine, Encoding.UTF8);
         logging=true;
-        missing="";
-        if (!Ready() || repair || ModelArgs.EndsWith("offline")) {
+        if (rebuild) {
             string id=Guid.NewGuid().ToString("N").Substring(0,12);
             string stage=Path.Combine(Versions,Build.Version+"-"+id);
             bool activated=false;
@@ -177,14 +194,14 @@ class Launcher : Form {
                 using (var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
                 using (var zip=new ZipArchive(data,ZipArchiveMode.Read)) zip.ExtractToDirectory(stage);
 #if OFFLINE
-                update(4,"正在解压离线组件和模型…");
+                update(4,"正在解压离线组件…");
                 using (var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("offline.zip"))
                 using (var zip=new ZipArchive(data,ZipArchiveMode.Read)) zip.ExtractToDirectory(Path.Combine(stage,"offline"));
                 Run(stage, "setup_runtime.py install-offline", update);
 #else
                 Run(stage, "setup_runtime.py install \""+Path.Combine(Home,"cache","downloads")+"\"", update);
 #endif
-                Run(stage,ModelArgs,update);
+                InstallModels(stage,update);
                 Run(stage,"setup_runtime.py migrate",update);
                 File.WriteAllText(Path.Combine(stage,"ready"), Build.Tag);
                 // Some antivirus scanners keep new DLLs open. Activate with a tiny
@@ -201,7 +218,7 @@ class Launcher : Form {
             }
         } else {
             Run(Target,"setup_runtime.py verify",update);
-            Run(Target,ModelArgs,update);
+            InstallModels(Target,update);
             Run(Target,"setup_runtime.py migrate",update);
             InstallStarter();
         }
@@ -254,7 +271,6 @@ class Launcher : Form {
                 try { Shortcut(); }
                 catch(Exception) { MessageBox.Show("未能创建桌面快捷方式。可再次双击本程序打开工作台。"); }
             }
-            if (missing!="") MessageBox.Show("暂时无法准备"+missing+"。可先手动剪辑。联网后运行安装器并加上 --models 可重试。","模型下载未完成");
             await Task.Run((Action)Launch);
             busy=false;
             Close();
@@ -367,7 +383,7 @@ class Launcher : Form {
                 try {
                     if (test) {
                         Prepare((n,s)=>{},repair);
-                        return missing==""?0:2;
+                        return 0;
                     }
                     Application.Run(new Launcher(repair));
                 } finally { mutex.ReleaseMutex(); }

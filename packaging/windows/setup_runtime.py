@@ -1,5 +1,6 @@
 """First launch installer. Runs with the isolated CPython bundled in the EXE."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import errno
 import hashlib
 from http.client import HTTPException
 import os
@@ -15,8 +16,32 @@ import maintenance
 ROOT = Path(__file__).resolve().parent
 HOME = ROOT.parents[1]
 PREVIOUS = Path(os.getenv("SONGCUT_PREVIOUS", HOME))
-HOSTS = ("https://files.pythonhosted.org/packages/", "https://pypi.tuna.tsinghua.edu.cn/packages/")
+HOSTS = {
+    "PyPI 官方源": "https://files.pythonhosted.org/packages/",
+    "清华镜像": "https://pypi.tuna.tsinghua.edu.cn/packages/",
+    "阿里云镜像": "https://mirrors.aliyun.com/pypi/packages/",
+    "华为云镜像": "https://mirrors.huaweicloud.com/repository/pypi/packages/",
+}
 LOCK = threading.Lock()
+
+
+class Sources:
+    """Share failover across workers for this installation only."""
+
+    def __init__(self):
+        self.order = list(HOSTS)
+        self.lock = threading.Lock()
+
+    def next_source(self, attempted=()):
+        with self.lock:
+            return next(name for name in self.order if name not in attempted)
+
+    def failed(self, name, filename, reason):
+        with self.lock:
+            print(name, filename, reason, flush=True)
+            if self.order[0] == name:
+                self.order.append(self.order.pop(0))
+                print(f"SOURCE {name}下载或校验失败，切换到{self.order[0]}…", flush=True)
 
 
 def report(percent, text):
@@ -31,19 +56,26 @@ def verify(path, expected, size):
         return hashlib.file_digest(stream, "sha256").hexdigest() == expected
 
 
-def fetch(entry, cache, offline=False):
+def fetch(entry, cache, offline=False, sources=None):
     digest, size, relative = entry
     target = cache / relative.rsplit("/", 1)[-1]
     if verify(target, digest, size):
         return target
     if offline:
         raise ValueError("离线组件缺失或校验失败 "+target.name)
-    for host in HOSTS * 2:
+    sources = sources or Sources()
+    attempted = set()
+    while len(attempted) < len(HOSTS):
+        name = sources.next_source(attempted)
+        attempted.add(name)
         tmp = None
         try:
-            with urlopen(host+relative, timeout=45) as response:
+            with urlopen(HOSTS[name]+relative, timeout=10) as response:
                 if not response.geturl().startswith("https://"):
                     raise ValueError("需要 HTTPS 下载地址。")
+                length = response.getheader("Content-Length")
+                if length is not None and int(length) != size:
+                    raise ValueError("下载文件大小不匹配。")
                 with tempfile.NamedTemporaryFile(dir=cache, delete=False) as stream:
                     tmp = Path(stream.name)
                     while data := response.read(512 * 1024):
@@ -55,11 +87,15 @@ def fetch(entry, cache, offline=False):
             tmp.replace(target)
             return target
         except (OSError, ValueError, EOFError, HTTPException) as exc:
-            print(target.name, type(exc).__name__, flush=True)
+            # A disk error will persist regardless of which server is chosen.
+            if isinstance(exc, (PermissionError, FileNotFoundError)) or getattr(exc, "errno", None) == errno.ENOSPC:
+                raise
+            sources.failed(name, target.name, type(exc).__name__)
         finally:
             if tmp:
                 tmp.unlink(missing_ok=True)
-    raise RuntimeError("无法下载或校验 "+target.name+"，请检查网络后重试。")
+    print("FAILED "+target.name,flush=True)
+    raise RuntimeError("官方源及国内镜像均未取得有效的 "+target.name+"，请重试或改用离线版。")
 
 
 def entries_from_lock():
@@ -76,9 +112,10 @@ def install_packages(cache, offline=False):
     total = sum(row[1] for row in entries)
     done = 0
     paths = []
+    sources = Sources()
     report(5, "正在校验内置组件…" if offline else f"正在下载并校验运行组件，共 {total/1e6:.0f} MB")
     with ThreadPoolExecutor(max_workers=6) as pool:
-        futures = {pool.submit(fetch, entry, cache, offline):entry for entry in entries}
+        futures = {pool.submit(fetch, entry, cache, offline, sources):entry for entry in entries}
         for result in as_completed(futures):
             try:
                 paths.append(result.result())
@@ -87,7 +124,8 @@ def install_packages(cache, offline=False):
                     job.cancel()
                 raise
             done += futures[result][1]
-            report(5+int(60*done/total), f"已校验 {done/1e6:.1f} / {total/1e6:.0f} MB    ·    {len(paths)} / {len(entries)}")
+            source = "内置组件" if offline else "首选 "+sources.next_source()
+            report(5+int(60*done/total), f"{source}    ·    已校验 {done/1e6:.1f} / {total/1e6:.0f} MB    ·    {len(paths)} / {len(entries)}")
     report(67, "正在安装界面、推理组件和音视频工具…")
     # Install only the selected, hashed wheels. Never resolve or build packages here.
     requirements = ROOT/"packages.txt"
@@ -138,39 +176,18 @@ def check():
     subprocess.run([sys.executable,"-I","-B","-X","utf8","-m","songcut_desktop","--check"],check=True,timeout=150)
 
 
-def models(offline=False):
-    from songcut_agent.scan import install, model_dir, weights
-    missing = []
+def models(bundled):
+    from songcut_agent.scan import model_dir, weights
     for device, pct, title in (("ina",89,"INA 音乐分段"),("cpu",94,"CED 歌声分析")):
         report(pct, "正在准备 "+title+" 模型…")
         target, _, expected = weights(device, model_dir())
         if target.is_file() and maintenance.digest(target) == expected:
             continue
-        locations = [ROOT/"offline"/"models"] if offline else [
-            PREVIOUS/"models", Path(os.environ["LOCALAPPDATA"])/"SongcutStudio"/"models"]
-        for folder in locations:
-            source = weights(device, folder)[0]
-            if source.is_file() and maintenance.digest(source) == expected:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
-                    candidate = Path(tmp)/target.name
-                    shutil.copyfile(source, candidate)
-                    if maintenance.digest(candidate) != expected:
-                        raise ValueError(title+" 模型校验失败。")
-                    candidate.replace(target)
-                break
-        else:
-            if offline:
-                raise ValueError(title+" 离线模型校验失败。")
-        if offline:
-            continue
-        try:
-            install(device,model_dir())
-        except (OSError,ValueError,RuntimeError,HTTPException) as exc:
-            print(type(exc).__name__,flush=True)
-            missing.append(title)
-    if missing:
-        print("MISSING "+"、".join(missing),flush=True)
+        source = weights(device, bundled)[0]
+        if maintenance.digest(source) != expected:
+            raise ValueError(title+" 内置模型校验失败，请重新下载安装包。")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        source.replace(target)
 
 
 if __name__ == "__main__":
@@ -181,8 +198,8 @@ if __name__ == "__main__":
         prepare(ROOT/"offline"/"wheels", offline=True)
     elif action == "verify":
         check()
-    elif action in ("models", "models-offline"):
-        models(action == "models-offline")
+    elif action == "models":
+        models(Path(sys.argv[2]))
     elif action == "migrate":
         if not (ROOT/"ready").exists():
             if (ROOT/"offline").is_dir():

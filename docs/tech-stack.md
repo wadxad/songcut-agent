@@ -32,6 +32,6 @@ LangGraph 可在录播项目调用 `polish`，在单曲调用 `repair_speech`。
 | 投稿 | Playwright、Google Chrome | 连接用户登录的 B 站投稿页，用户确认上传并完成最终发布 |
 | Windows 发行 | C#、WinForms、嵌入式 CPython、GitHub Releases | 在线和离线安装均可自选目录。固定启动器读取 `runtime/active.txt`，按 SHA-256 校验依赖、模型和更新包 |
 
-**最低使用条件**　Windows x64 离线安装包包含 INA 和 CED-Small。仅用 CPU 就能分段、试听、手动剪辑和原画导出，不需要付费 API。使用自主规划须配置自己的 DeepSeek 密钥。未配置千问时可继续本地复核。
+**最低使用条件**　Windows x64 在线和离线安装包都包含 INA 和 CED-Small。在线版下载组件时支持国内镜像自动切换。仅用 CPU 就能分段、试听、手动剪辑和原画导出，不需要付费 API。使用自主规划须配置自己的 DeepSeek 密钥。未配置千问时可继续本地复核。
 
 [项目依赖](../pyproject.toml) · [Windows 依赖清单](../packaging/windows/wheels.lock) · [第三方组件与许可](../packaging/windows/THIRD_PARTY.md)

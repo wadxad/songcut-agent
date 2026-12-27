@@ -36,18 +36,25 @@ def archive(name, source):
     return ZipFile(path)
 
 
-def offline_archive(cache, models):
-    from setup_runtime import entries_from_lock, fetch
-    from songcut_agent.scan import install
+def offline_archive(cache):
+    from setup_runtime import Sources, entries_from_lock, fetch
+    sources = Sources()
     cache.mkdir(parents=True, exist_ok=True)
     archive_path = OUT/"offline.zip"
     with ZipFile(archive_path,"w") as out:
         with ThreadPoolExecutor(max_workers=6) as pool:
-            for wheel in pool.map(lambda entry: fetch(entry, cache), entries_from_lock()):
+            for wheel in pool.map(lambda entry: fetch(entry, cache, sources=sources), entries_from_lock()):
                 out.write(wheel, "wheels/"+wheel.name)
+    return archive_path
+
+
+def model_archive(models):
+    from songcut_agent.scan import install
+    archive_path = OUT/"models.zip"
+    with ZipFile(archive_path,"w",ZIP_DEFLATED,compresslevel=6) as out:
         for device in ("ina","cpu"):
             path = install(device, models)
-            out.write(path, "models/"+path.relative_to(models).as_posix())
+            out.write(path, path.relative_to(models).as_posix())
     return archive_path
 
 
@@ -94,16 +101,17 @@ def build():
             out.write(HERE/name,name)
         out.write(ROOT/"LICENSE","Songcut-LICENSE.txt")
         out.write(icon,"Songcut.ico")
-    offline = offline_archive(args.wheels, args.models)
+    offline = offline_archive(args.wheels)
+    models = model_archive(args.models)
     sums = []
     for edition in ("Online","Offline"):
-        target=compile_exe(edition, bundle, icon, offline)
+        target=compile_exe(edition, bundle, icon, offline, models)
         sums.append(f"{digest(target)}  {target.name}\n")
         print(target, target.stat().st_size)
     (OUT/"SHA256SUMS.txt").write_text("".join(sums),"ascii")
 
 
-def compile_exe(edition, bundle, icon, offline):
+def compile_exe(edition, bundle, icon, offline, models):
     tag=VERSION+"-"+digest(bundle)[:10]
     config=OUT/"Version.cs"
     config.write_text(f'[assembly:System.Reflection.AssemblyVersion("{VERSION}.0")]\n'
@@ -116,6 +124,7 @@ def compile_exe(edition, bundle, icon, offline):
                     "/reference:System.IO.Compression.dll","/reference:System.IO.Compression.FileSystem.dll",
                     "/win32icon:"+str(icon),"/resource:"+str(icon)+",Songcut.ico","/resource:"+str(bundle)+",payload.zip",
                     "/resource:"+str(OUT/"SongcutAgent.exe")+",starter.exe",
+                    "/resource:"+str(models)+",models.zip",
                     *extra,"/out:"+str(target),str(config),str(HERE/"Launcher.cs")],check=True)
     return target
 
