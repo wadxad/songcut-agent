@@ -30,7 +30,8 @@ ACTIONS = {
     '帮助': 'help', '你能做什么': 'help', '工作台': 'editor', '打开工作台': 'editor',
     '设置': 'settings', '主播管理': 'people', '项目进度': 'status', '进度': 'status',
     '下一步': 'status', '打开目录': 'folder', '重命名项目': 'rename',
-    '自动选曲': 'scan', '综合选曲': 'scan', '自动切歌': 'scan', '识别歌曲': 'scan',
+    '自动选曲': 'scan', '综合选曲': 'scan', '识别歌曲': 'scan',
+    '自动歌切':'autocut', '自动切歌':'autocut', '一键歌切':'autocut',
     '精修分段':'refine', '本地精修分段':'refine', '精修切点':'refine',
     '智能精修':'polish', '一键智能精修':'polish', '自主精修':'polish', '复听并精修':'polish',
     '撤销智能精修':'undo_polish', '撤销合并':'undo_polish', '合并勾选片段':'join_parts',
@@ -178,6 +179,7 @@ def candidates(t):
 
 
 HELP = """导入录播后可以说
+自动歌切　·　分段、识曲补查、复核，选歌后建项目并准备小样
 智能精修　·　合并第1、2段　·　撤销智能精修
 帮我挑歌，让我选　·　选第 1、3 首建项目
 重新识别未核实歌名片段

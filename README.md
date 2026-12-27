@@ -10,9 +10,9 @@
 
 1. 在 [GitHub Releases](https://github.com/wadxad/songcut-agent/releases/latest) 任选一个 Windows 10 / 11 x64 安装包。**Offline.exe** 约 440 MB，内置运行组件和分段模型，适合新手和网络受限的电脑。**Online.exe** 约 34 MB，首次安装另下载约 406 MB 组件。官方源不可用时自动切换国内镜像。两版都内置 Python、INA 和 CED-Small。
 2. 双击 EXE，点「浏览」选择个人专用目录（例如 `D:\SongcutAgent`），目标盘预留至少 3 GB。点击「安装并启动」。以后用桌面快捷方式或目录内的 `SongcutAgent.exe` 打开。设置中的「存储与缓存」可以查看占用和清理缓存。详见[安装、校验和修复](docs/windows.md)。
-3. 点「导入录播」，发送「主播：你的主播名」并确认。发送「本地分段」，试听后勾选，或回复「第 1 首」。新建的单曲会出现在左侧。发送「原画导出」并核对区间。
+3. 点「导入录播」，发送「主播：你的主播名」并确认。发送 **「自动歌切」**。确认联网识曲后，Agent 分段、查漏、补查待定歌名，列出候选让你试听。勾选并建项目，或回复「第 1 首」。确认后依次制作小样和封面。查看[自动歌切流程与确认点](docs/desktop.md#自动歌切)。
 
-**本地分段、手动剪辑和导出不需要 API Key、NVIDIA 显卡或额外的分段软件。** 想让 Agent 自主规划，在左下角「模型与路径设置」保存自己的 DeepSeek Key，再切换到「自主规划 · DeepSeek」。计费由服务商直接向使用者收取。可选千问复听、千问或可灵生图。投稿使用自己的 B 站账号，上传前单独确认，最终发布由本人操作。
+**本地分段、手动剪辑和导出不需要 API Key、NVIDIA 显卡或额外的分段软件。** 自动歌切可在本机规划基础画面并从录播制作封面。想让 DeepSeek 根据歌曲内容和主播授权选择更多视频形式，在左下角「模型与路径设置」保存自己的 DeepSeek Key，再切换到「自主规划 · DeepSeek」。计费由服务商直接向使用者收取。可选千问复听、千问或可灵生图。投稿使用自己的 B 站账号，上传前单独确认，最终发布由本人操作。
 
 - [桌面使用指南](docs/desktop.md)介绍可选账号、主播形象授权、七种制作形式、歌词时间轴和投稿。
 - 希望修改源码，可安装 64 位 [Python 3.12](https://www.python.org/downloads/)，解压[项目 ZIP](https://github.com/wadxad/songcut-agent/archive/refs/heads/main.zip)，双击 `Songcut.cmd`。源码包另提供 `Scan.cmd` 和 `Whisper.cmd`，分别用于按编号剪片和安装可选转写。命令行和其他平台见[分段与导出](docs/usage.md#ced)。

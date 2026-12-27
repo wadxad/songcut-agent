@@ -60,6 +60,46 @@ def validate_cutout(path):
         if lo==255 or hi==0:raise ValueError('这张图没有可用的透明人物，请换一张 PNG。')
 
 
+def recording_cover(t, frame, output):
+    """Use a local source frame and credit the performer. QImage is worker safe."""
+    from PySide6.QtGui import QImage
+    h,w = frame.shape[:2]
+    source = QImage(frame.data,w,h,frame.strides[0],QImage.Format_BGR888)
+    canvas = QImage(1600,1200,QImage.Format_RGB32)
+    canvas.fill(QColor('#151627'))
+    painter = QPainter(canvas)
+    try:
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.setRenderHint(QPainter.TextAntialiasing)
+        painter.drawImage(QRect(0,0,1600,900),source)
+        fade = QLinearGradient(0,570,0,920)
+        fade.setColorAt(0,QColor(21,22,39,0))
+        fade.setColorAt(1,QColor('#151627'))
+        painter.fillRect(QRect(0,570,1600,350),fade)
+        painter.fillRect(88,798,96,10,QColor('#bda8ff'))
+        for text,box,size,color in (
+                (t['song'],QRect(80,818,1440,196),148,'#ffffff'),
+                (c.byline(t),QRect(86,1022,1428,104),67,'#d1c3ff')):
+            font = QFont("Microsoft YaHei UI")
+            font.setBold(size>100)
+            font.setPixelSize(size)
+            while QFontMetrics(font).horizontalAdvance(text)>box.width() and size>42:
+                size-=4
+                font.setPixelSize(size)
+            painter.setFont(font)
+            painter.setPen(QColor(color))
+            painter.drawText(box,Qt.AlignLeft|Qt.AlignVCenter,
+                             QFontMetrics(font).elidedText(text,Qt.ElideRight,box.width()))
+    finally:
+        painter.end()
+    dest=Path(output)/c.safe_name(t['artist'])/c.safe_name(t['song'])/'封面候选'
+    dest.mkdir(parents=True,exist_ok=True)
+    path=dest/datetime.now().strftime('录播封面-%Y%m%d-%H%M%S-%f.jpg')
+    if not canvas.save(str(path),'JPEG',94):
+        raise ValueError('保存录播封面失败，请检查输出目录。')
+    return str(path)
+
+
 def compose(t,background,output):
     bg=QPixmap(str(background))
     fg=QPixmap(t['ref'])

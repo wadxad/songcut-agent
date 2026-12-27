@@ -62,11 +62,15 @@ def signature(root):
     return c.encode([root["identity"],root["candidates"],root.get("song_edits",{}),root.get("transcript")])
 
 
-def commit(host, data, msg, undo=False):
+def commit(host, data, msg, undo=False, *, automatic=False):
     t = host.t
     selection.ensure_source(t)
     update = dict(t, candidates=data["candidates"], music=data.get("music",[]),
-                  audio_notes=data.get("audio_notes",{}), message=msg)
+                  audio_notes=data.get("audio_notes",{}), message=msg, auto_pick=None)
+    if automatic:
+        from .autocut import pick_token
+        update["transcript"] = data.get("transcript","")
+        update["auto_pick"] = pick_token(update)
     update["quality_undo"] = None if undo else dict(candidates=copy.deepcopy(t["candidates"]), music=copy.deepcopy(t.get("music",[])),
         after=signature(update), children=sorted(host.existing()))
     host.store.save(t["id"],update)
@@ -297,8 +301,7 @@ class QualityRun:
         self.round += 1
         self.verify()
 
-    def finish(self):
-        self.guard()
+    def summary(self):
         t = self.data
         parts = t["candidates"]
         notes = [q.note(t,s) for s in parts]
@@ -312,7 +315,13 @@ class QualityRun:
         if self.budget.calls and any(not n and concerns(s) and not q.intersects(q.span(s),self.fixed)
                                      for s,n in zip(parts,notes)):
             summary += "部分疑点尚未复听，请核对本次额度、单段长度或分批复听。"
-        summary += "\n"+"\n".join(self.logs)
+        return summary + "\n"+"\n".join(self.logs)
+
+    def finish(self):
+        self.guard()
+        t = self.data
+        parts = t["candidates"]
+        summary = self.summary()
         if not ask(self.host,"保存精修结果",summary+"\n\n替换当前候选列表？保留原片和已建项目，可发送「撤销智能精修」。"):
             self.host.reply = "未应用候选修改。已发送的请求可能产生费用。"
             return

@@ -106,7 +106,7 @@ def plan_text(t):
     return '\n'.join(lines)
 
 
-def plan_video(host, goal):
+def plan_video(host, goal, *, local_only=False):
     t = host.t
     if t['video'] or t.get('check'):
         host.reply = '这个版本已有成片或预检结果，已保留。请在新版本里规划视频。'
@@ -149,7 +149,10 @@ def plan_video(host, goal):
         host.reply = plan_text(t)
 
     art = permitted(t,host.cfg)
-    local = not art and not host.plan_loop
+    automatic = getattr(host,'automatic_plan',False)
+    if automatic:
+        art = art and host.remote_art
+    local = local_only or (not art and not host.plan_loop)
     if not local and not ask(host,'规划歌切形式和分镜',
                '向 DeepSeek 发送这次目标、歌名、演唱者、原唱、备注、时长、形式偏好、素材和前置状态、相对强度与节奏摘要及最多 80 条本曲字幕或片段转写。'
                '调用 1 次，可能计费。只生成文字方案和切换形式，不发送音视频或参考图。继续？'):
@@ -172,7 +175,7 @@ def plan_video(host, goal):
                 mode, why = 'concert','已有单曲字幕，保留现场演唱。'
             else:
                 mode, why = 'live','保留原画和现场声音。'
-            return (dict(mode=mode,reason='未授权形象生图，本机判断。'+why,story=[],shots=[],cover=''),
+            return (dict(mode=mode,reason='本机判断。'+why,story=[],shots=[],cover=''),
                     intro.decision(request,facts,goal=goal))
         if len(rows)>80:
             rows = [rows[round(i*(len(rows)-1)/79)] for i in range(80)]
@@ -182,6 +185,8 @@ def plan_video(host, goal):
         explicit = any(word in goal for word in ('剧情：','剧情是','故事：','故事是','讲述','改编成'))
         narrative = bool(len(lines)>=3 or user_notes or explicit)
         allowed = [code for code in MODES if (art or code not in COUNTS) and (code!='mv' or narrative)]
+        if automatic and not art and not background:
+            allowed.remove('stage')
         payload = dict(目标=goal, 歌名=request['song'], 演唱者=c.byline(request), 原唱=request['original'],
                        形象生图授权=art, 主播偏好=preferred, 已有单曲字幕=is_clip, 已有正片背景=background,
                        有授权参考图=bool(reference(request,cfg)), 手动前置=intro.manual(request), 音频分析=facts,

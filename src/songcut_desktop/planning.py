@@ -93,21 +93,30 @@ def snapshot(t, tasks, existing, picks, cfg=None):
 
 class PlannerMixin:
     plan_loop = None
+    automatic_plan = False
 
-    def start_plan(self, goal, *, clip_creation=False):
+    def start_plan(self, goal, *, clip_creation=False, automatic=False):
         if not self.t or self.t['locked']:
             self.reply = ('当前版本已锁定，不能发起规划。\n' if self.t else '') + agent.summary(self.t)
             return
         self.plan_project = self.t['id']
         self.plan_goal = goal
         self.clip_creation = clip_creation
+        self.automatic_plan = automatic
         self.plan_picks = self.chat.picker.selected() if self.chat.picker else []
         self.plan_used = set()
         self.plan_step = None
         self.plan_cancelled = False
         cfg = self.cfg.copy()
-        self.plan_loop = song_planner(lambda guide, request: providers.chat(cfg, guide, request),
-                                      max_turns=LIMIT)
+        if automatic:
+            from songcut_agent.autocut import clip_loop
+            from . import autocut
+            self.remote_direction = autocut.deep_enabled(self)
+            self.remote_art = self.remote_direction and autocut.can_draw(self)
+            self.plan_loop = clip_loop()
+        else:
+            self.plan_loop = song_planner(lambda guide, request: providers.chat(cfg, guide, request),
+                                          max_turns=LIMIT)
         self.next_plan()
 
     def plan_state(self):
@@ -117,6 +126,13 @@ class PlannerMixin:
         if self.clip_creation:
             allowed = {'plan_video','draw_board','cover','review_lyrics','sample','background','auto_intro'}
             tools = [name for name in tools if name in allowed]
+            if self.automatic_plan:
+                if not self.t['cover'] and 'cover' not in tools:
+                    tools.append('cover')
+                if not self.remote_art:
+                    tools = [name for name in tools if name not in ('draw_board','background')]
+                if self.t.get('sample'):
+                    tools = [name for name in tools if name=='cover']
             if 'plan_video' in tools and 'plan_video' not in self.plan_used:
                 tools = ['plan_video']
             elif 'auto_intro' in tools and 'auto_intro' not in self.plan_used:
@@ -136,8 +152,9 @@ class PlannerMixin:
         self.reply = ''
         self.show_candidates = False
         self.step = None
-        turn = 1 if not step else min(LIMIT, step.turn + 1)
-        msg = f'自主规划 {turn}/{LIMIT} · 正在判断下一步…'
+        limit = 9 if self.automatic_plan else LIMIT
+        turn = 1 if not step else min(limit, step.turn + 1)
+        msg = f'自主规划 {turn}/{limit} · 正在判断下一步…'
 
         def work(report):
             report(msg)
@@ -159,6 +176,10 @@ class PlannerMixin:
         if step.done:
             self.plan_loop = None
             self.reply = {'ask':'需要你确认 · ', 'finish':'规划助手 · ', 'limit':''}[name] + step.message
+            if self.automatic_plan and name=='finish' and self.auto_queue:
+                from . import autocut
+                self.chat.append('assistant',self.reply)
+                autocut.next_clip(self)
             return
         self.plan_step = step
         self.previous_cover = self.t.get('cover')

@@ -191,7 +191,20 @@ def child_updates(root,results,tasks,*,recheck=False):
     return updates
 
 
-def complete(root,items,groups,cfg,progress,deep,tools,children):
+class LookupSession:
+    """Share evidence only within one approved pass and its targeted retry."""
+    def __init__(self):
+        self.samples = {}
+        self.lyrics = {}
+        self.failures = 0
+
+    def remaining(self, seg, starts, retry):
+        used = self.samples.setdefault(c.interval(seg), {})
+        limit = 5 if retry else 3
+        return [p for p in starts if all(abs(p-prev)>=12000 for prev in used)][:max(0,limit-len(used))]
+
+
+def complete(root,items,groups,cfg,progress,deep,tools,children,*,session=None):
     selection.ensure_source(root)
     issues=[]
     old={c.interval(s):s for s in root['candidates']}
@@ -222,20 +235,20 @@ def complete(root,items,groups,cfg,progress,deep,tools,children):
             seg['song']=item['song']
             c.clear_credit(seg)
             seg.update(c.inherit_credit(item['song'],item))
-    return resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,issues)
+    return resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,issues,session=session)
 
 
-def retry_titles(root,indices,groups,cfg,progress,deep,tools):
+def retry_titles(root,indices,groups,cfg,progress,deep,tools,*,session=None):
     """Verify only the supplied candidates, retaining all selection and timing fields."""
     selection.ensure_source(root)
     items=[root['candidates'][i] for i in indices]
     results=copy.deepcopy(items)
     for seg in results:
         seg.pop('matches',None)
-    return resolve_titles(root,items,results,groups,cfg,progress,deep,tools,{},[],recheck=True)
+    return resolve_titles(root,items,results,groups,cfg,progress,deep,tools,{},[],recheck=True,session=session)
 
 
-def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,issues,*,recheck=False):
+def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,issues,*,recheck=False,session=None):
     blocks={b['id']:b for group in groups for b in group}
     def can_verify(i):
         item=items[i]
@@ -249,18 +262,23 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
              and (not s['song'] or not s.get('original') or can_verify(i)))]
     targets.sort(key=lambda i:results[i].get('verdict')!='优先试听')
     if not tools and any(not results[i]['song'] for i in targets):issues.append('未找到 Node，请运行Songcut.cmd')
-    failures=0
+    failures=session.failures if session else 0
     for n,i in enumerate(targets,1):
         seg=results[i]
         if (not recheck and not can_verify(i)) or not tools or failures>=2:continue
-        hits=[]
+        used=session.samples.setdefault(c.interval(seg),{}) if session else {}
+        hits=[v for v in used.values() if v]
         lines=blocks.get(i,{}).get('lines',[])
         starts=sample_starts(seg,lines,retry=recheck)
-        seg['probe_count']=0
+        if session:
+            starts=session.remaining(seg,starts,recheck)
+        seg['probe_count']=len(used)
         for j,start in enumerate(starts,1):
-            label='换位置复核' if j>3 else '指纹识曲'
+            label='换位置复核' if recheck or j>3 else '指纹识曲'
             progress(f'网易云{label} {n}/{len(targets)} · 第 {j} 个采样点')
-            seg['probe_count']=j
+            seg['probe_count']+=1
+            if session:
+                used[start]=None
             try:
                 hit=fingerprint(root['source'],start,tools)
                 failures=0
@@ -268,12 +286,17 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
                 failures+=1
                 if '指纹识曲部分失败' not in issues:issues.append('指纹识曲部分失败')
                 break
-            if hit:hits.append(hit)
+            if hit:
+                hits.append(hit)
+                if session:
+                    used[start]=hit
             if len(hits)>=2 and len({normalized(v['song']) for v in hits})==1:
                 if recheck or not seg['song'] or normalized(seg['song'])==normalized(hits[0]['song']):
                     break
         if hits:seg['matches']=hits
         elif starts:seg.pop('matches',None)
+    if session:
+        session.failures=failures
     # Use the same consented transcript windows. Never pass downloaded lyrics to a model.
     proposals={}
     wanted=set(targets)
@@ -295,7 +318,7 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
             except ValueError as exc:
                 issues.append('补查未完成，'+str(exc)[:80])
                 break
-    cache={}
+    cache=session.lyrics if session else {}
     lyric_errors=0
     checks=targets+[i for i,s in enumerate(results) if i not in wanted and s['song'] and not items[i]['song']
                     and can_verify(i) and s['verdict']!='不选' and len(blocks.get(i,{}).get('lines',[]))>=3]

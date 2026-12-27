@@ -110,9 +110,9 @@ def choices(t):
         return [('导入录播','record','从直播录像里选歌'), ('导入成品','folder','继续准备 B 站投稿'),
                 ('帮助','window','查看常用说法')], ['主播管理','设置']
     if t['kind'] == 'recording':
-        items = [('帮我挑歌','song','试听并勾选单曲项目'), ('指定切点','cut','按时间截取一首歌'),
+        items = [('自动歌切','song','分段、补查歌名，等你选歌'), ('指定切点','cut','按时间截取一首歌'),
                  ('制作并投稿','export','从选歌到上传填稿')]
-        quick = ['本地分段','智能精修','候选歌曲','继续制作']
+        quick = ['自动歌切','本地分段','智能精修','候选歌曲']
         if t['candidates']:
             quick.insert(2,'复核待定歌名')
         return items, quick
@@ -123,9 +123,13 @@ def choices(t):
         return [('核验原页','check','检查稿件填写情况'), ('原页续填','pen','继续处理原稿件'),
                 ('登记BV','window','手动发布后登记')], ['核验原页','原页续填','登记BV']
     if t['kind'] == 'clip' and not t['video']:
+        if t.get('sample'):
+            return [('播放小样','play','核对声音与精彩前置'), ('导出正片','export','确认后制作成片'),
+                    ('继续制作','record','导出并准备投稿资料')], [
+                        '播放小样','查看封面' if t['cover'] else '自动歌切','导出正片','继续制作','换个封面']
         steps = ['查看分镜','补画分镜'] if t.get('boards',{}).get(t['video_mode']) else ['规划歌切形式']
         return [('制作小样','play','先试听一小段'), ('导出正片','export','使用当前制作设置'),
-                ('原画导出','cut','保留录播画面')], ['自主制作歌切','处理插话',*steps,'核对歌词时间轴','换个封面']
+                ('原画导出','cut','保留录播画面')], ['自动歌切','处理插话',*steps,'核对歌词时间轴','换个封面']
     return [('投稿资料','pen','核对标题与封面'), ('投稿预检','check','检查文件和音轨'),
             ('发布视频','export','确认后上传并填稿')], ['播放成片','生成标题','换个封面','投稿预检','发布视频']
 
@@ -501,7 +505,7 @@ class Chat(QFrame):
         items = ['导入录播','导入成品','做歌切并发布视频']
         t = self.host.t
         if t and t['kind']=='recording':
-            items += ['本地分段','精修分段','自动选曲']
+            items += ['自动歌切','帮我挑歌','本地分段','精修分段','自动选曲']
         if t and not t['locked'] and t['kind'] != 'recording':
             items += ['选择成片','选择封面','生成封面','创作声明','另存投稿包']
             if t['kind'] == 'clip':
@@ -632,7 +636,7 @@ class Chat(QFrame):
             placeholder = '输入“导入录播”开始，或问我能做什么…'
         elif t['kind']=='recording':
             title, intro = '从这场录播里选一首歌', agent.summary(t).splitlines()[0]
-            placeholder = '试试“帮我挑歌，让我选”或“剪 01:20 到 04:30《歌名》并导出”'
+            placeholder = '试试“自动歌切”，分段、补查歌名，再由你选歌…'
         elif t['kind']=='clip' and not t['video']:
             title, intro = '一起完成这首歌切', agent.span(t)+'    ·    '+t['video_mode']
             placeholder = '试试“自主制作歌切”，也可以单独说“核对歌词时间轴”或“换个封面”…'
@@ -640,7 +644,7 @@ class Chat(QFrame):
             title, intro = '检查投稿进度' if t['locked'] else '准备发布这首歌切', agent.summary(t).splitlines()[-1]
             placeholder = '输入“项目进度”查看当前状态…' if t['locked'] else '试试“生成标题”“投稿预检”或“发布视频”…'
         if self.mode.currentIndex()==2 and t and not t['locked']:
-            placeholder = ('复核待定歌名，跳过已建项目，只把疑似完整的列给我选'
+            placeholder = ('试试“自动歌切”，或“复核待定歌名，跳过已建项目”'
                            if t['kind']=='recording' else '先看看还缺什么，准备好成片和投稿资料，先别上传')
         self.input.setPlaceholderText(placeholder)
         self.hello.setText(title)

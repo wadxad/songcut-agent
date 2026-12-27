@@ -2141,7 +2141,8 @@ class Studio(QMainWindow,Production):
             self.persist()
             self.summary()
             self.say(t['message'])
-            self.open_file('sample')
+            if not getattr(self,'auto_batch',False):
+                self.open_file('sample')
         self.run('正在制作带声小样…',lambda p:stage.render(t,self.cfg,p,pos),done,cancellable=True)
 
     def export(self):

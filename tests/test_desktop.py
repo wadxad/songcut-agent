@@ -1,4 +1,5 @@
 """Windows studio regressions. No account, API traffic, user media or uploads."""
+from functools import partial
 from importlib.util import find_spec
 import os
 from pathlib import Path
@@ -28,7 +29,14 @@ class DesktopTests(unittest.TestCase):
         configure_media()
         from PySide6.QtWidgets import QApplication
         cls.app=QApplication.instance() or QApplication([])
-        from songcut_desktop import core, agent_studio
+        from songcut_desktop import core, agent_studio, providers
+        # Other suites can import the desktop modules before setUpClass.
+        # Isolate both runtime constants and functions with bound path defaults.
+        home = cls.root/"SongcutAgent"
+        cls.enterClassContext(patch.multiple(core, ROOT=None, HOME=home, CONFIG=home, CACHE=home,
+                                             UPDATES=home/"updates", MODELS=cls.root/"models"))
+        cls.enterClassContext(patch.multiple(providers, HOME=home,
+            key=partial(providers.key,directory=home), save_key=partial(providers.save_key,directory=home)))
         cls.core=core
         cls.module=agent_studio
         assert cls.core.HOME==cls.root/"SongcutAgent"
@@ -137,6 +145,79 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(w.t["parent_id"])
         w.close()
         self.assertEqual(len(self.window().tasks),2)
+
+    def test_automatic_recording_waits_for_pick_and_renders_local_preview(self):
+        from songcut_desktop import selection, autocut, recognition, ced_runtime, providers, core
+        w=self.window()
+        w.cfg["output"]=str(self.folder)
+        source=self.video()
+        t=core.task(kind="recording",artist="测试主播",source=str(source),identity=core.stamp(source),
+                    duration=4000,end=4000)
+        w.new(t)
+        w.conversation()
+        def send(text):
+            w.chat.submit(text)
+            limit=time.monotonic()+30
+            while w.busy and time.monotonic()<limit:
+                time.sleep(.02)
+                self.app.processEvents()
+            self.assertFalse(w.busy)
+            self.assertFalse(w.action)
+        candidate=dict(start=0,end=3900,song="示例曲目",recognition="高把握",reason="测试")
+        with patch.object(selection,"local_segments",return_value=[candidate]), \
+                patch.object(ced_runtime,"analyze",return_value=([],"")), \
+                patch.object(recognition,"fingerprint",side_effect=AssertionError("verified title")), \
+                patch.object(providers,"chat",side_effect=AssertionError("no cloud")), \
+                patch.object(autocut,"ask",return_value=True),patch.object(w,"open_file"), \
+                patch.object(w,"export") as export, patch.object(w,"send") as upload:
+            send("自动歌切")
+            self.assertEqual(len(w.tasks),1)
+            self.assertIsNotNone(w.chat.picker,w.chat.history.recent(t["id"]))
+            self.assertTrue(autocut.awaiting_pick(t))
+            send("选1建项目")
+            self.assertEqual(len(w.tasks),2)
+            self.assertEqual(w.t["parent_id"],t["id"])
+            history=w.chat.history.recent(w.t["id"])
+            self.assertTrue(w.t.get("agent_direction"), history)
+            self.assertTrue(w.t.get("intro_key"), history)
+            self.assertTrue(Path(w.t.get("sample","")).is_file(), history)
+            self.assertTrue(Path(w.t["cover"]).is_file(),history)
+            with core.Image.open(w.t["cover"]) as image:
+                self.assertEqual(image.size,(1600,1200))
+            self.assertFalse(w.t["video"])
+            export.assert_not_called()
+            upload.assert_not_called()
+
+    def test_automatic_batch_keeps_unknown_and_ignores_existing_children(self):
+        from songcut_desktop import autocut, core, stage
+        w=self.window()
+        w.cfg["output"]=str(self.folder)
+        source=self.video()
+        candidates=[dict(start=i*1000,end=(i+1)*1000,song=song,reason="测试",recognition="高把握" if song else "待核")
+                    for i,song in enumerate(("之前已建","剪辑一","","剪辑二"))]
+        t=core.task(kind="recording",artist="测试主播",source=str(source),identity=core.stamp(source),
+                    duration=4000,end=4000,candidates=candidates)
+        t["auto_pick"]=autocut.pick_token(t)
+        w.new(t)
+        w.conversation()
+        w.batch(indices=[0],mode=core.LIVE)
+        w.chat.submit("候选歌曲")
+        with patch.object(autocut,"ask",return_value=True) as confirm, \
+                patch.object(stage,"render",return_value=str(source)) as render, \
+                patch.object(w,"open_file") as playback, patch.object(w,"send") as send:
+            w.chat.submit("选1、2、3、4建项目")
+            limit=time.monotonic()+30
+            while w.busy and time.monotonic()<limit:
+                time.sleep(.02)
+                self.app.processEvents()
+            self.assertFalse(w.busy)
+            self.assertFalse(w.action)
+            confirm.assert_called_once()
+            self.assertEqual(len(w.tasks),5)
+            self.assertEqual(render.call_count,2,w.chat.history.recent(w.t["id"]))
+            self.assertEqual({item["song"] for item in w.tasks if item["cover"]},{"剪辑一","剪辑二"})
+            playback.assert_not_called()
+            send.assert_not_called()
 
     def test_preflight_needs_uid_and_no_network(self):
         c=self.core

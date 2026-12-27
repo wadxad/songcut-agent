@@ -1,0 +1,261 @@
+"""Desktop handoffs for automatic recording review and single-clip production."""
+import copy
+import hashlib
+import os
+from pathlib import Path
+
+from songcut_agent import quality as q
+from songcut_agent.autocut import recording_loop
+from songcut_agent.listening import concerns
+from . import agent_direction, audio_review, core as c, kling, polish, providers, recognition, selection
+from .design import ask
+
+
+def pick_token(root):
+    return hashlib.sha256(polish.signature(root).encode()).hexdigest()
+
+
+def awaiting_pick(root):
+    return bool(root.get("auto_pick") and root["auto_pick"] == pick_token(root))
+
+
+def deep_enabled(host):
+    return host.chat.mode.currentIndex() == 2 and bool(
+        (c.CONFIG/"deep.bin").is_file() or os.getenv(providers.ENV["deep"], "").strip())
+
+
+def can_draw(host):
+    if not kling.valid_service(host.cfg) or not agent_direction.reference(host.t,host.cfg):
+        return False
+    if kling.selected(host.cfg):
+        return kling.TOKEN.is_file()
+    return bool((c.CONFIG/"image.bin").is_file() or os.getenv(providers.ENV["image"], "").strip())
+
+
+def local_cover(host):
+    from . import cover_design, stage
+    t = host.t
+    request = copy.deepcopy(t)
+    output = host.cfg["output"]
+    def work(report):
+        report("正在从录播选取封面画面…")
+        frames = []
+        for fraction in (.45,.65,.28):
+            pos = request["start"] + int((request["end"]-request["start"])*fraction)
+            image,_,_ = stage.framing_preview(request,pos)
+            frames.append(image)
+            report("正在比较录播帧的亮度与对比度…")
+        best = max(frames,key=lambda frame:frame.std()-abs(frame.mean()-115)*.18)
+        return cover_design.recording_cover(request,best,output)
+    def done(path):
+        if (t is not host.t or t["locked"] or t.get("cover") or
+                agent_direction.scope(t)!=agent_direction.scope(request)):
+            raise ValueError("项目已变化，未替换封面。")
+        selection.ensure_source(t)
+        host.assign_cover(path)
+    host.run("正在本地制作录播封面…",work,done,cancellable=True)
+
+
+def recommendations(data, rows, existing):
+    """Use original numbers. Name confidence alone does not establish singing."""
+    priority, audition, unresolved, speech = [], [], [], []
+    for i, s in enumerate(data["candidates"], 1):
+        if q.span(s) in existing:
+            continue
+        note = q.note(data, s)
+        verified = recognition.title_verified(s)
+        if not verified:
+            unresolved.append(i)
+        if q.speech_windows(s, rows) or (note or s).get("talk") in ("短句","频繁"):
+            speech.append(i)
+        if (s.get("verdict") == "不选" or (note and note.get("voice") != "有演唱")
+                or i in speech):
+            continue
+        if verified and not concerns(s, note) and (note or s.get("verdict") == "优先试听"):
+            priority.append(i)
+        elif verified and (s.get("ced",{}).get("vocals") or s.get("verdict") == "优先试听"):
+            audition.append(i)
+    lines = []
+    for title, numbers in (("优先试听",priority),("歌名有依据，完整度请试听",audition),
+                           ("待核歌名",unresolved),("疑似插话，建曲后可说“处理插话”",speech)):
+        if numbers:
+            lines.append(title+" · 第 "+"、".join(map(str,numbers[:12]))+" 段"+
+                         (f" 等 {len(numbers)} 段" if len(numbers)>12 else ""))
+    return "\n".join(lines)
+
+
+class AutoRun(polish.QualityRun):
+    def __init__(self, host):
+        available = audio_review.available(host.cfg)
+        super().__init__(host,(3,True,q.Budget(4 if available else 0,900),True))
+        self.loop = recording_loop()
+        self.session = recognition.LookupSession()
+        self.deep = deep_enabled(host)
+        self.online = False
+        self.tools = None
+        self.fresh = not any(s.get("verdict") or s.get("probe_count") for s in self.data["candidates"])
+
+    def start(self):
+        self.guard()
+        self.step = self.loop.start("自动歌切", {})
+        self.host.chat.append("assistant","正在本地分段，检查首尾、连唱和漏歌。识曲和音频复听会先征求确认，选歌后才建项目。")
+        super().start()
+
+    def inspect(self, report):
+        if (not self.data.get("transcript") and c.WHISPER.is_file() and c.WHISPER_MODEL.is_file()):
+            try:
+                report("正在本地转写录播…")
+                self.data["transcript"] = c.transcribe(self.data,report)
+            except (OSError, ValueError, RuntimeError) as exc:
+                if "已停止" in str(exc):
+                    raise
+                self.logs.append("转写不可用，继续检查音轨。")
+        super().inspect(report)
+
+    def pending(self):
+        return [i for i in recognition.retry_indices(self.data,[],())
+                if not q.intersects(q.span(self.data["candidates"][i]),self.fixed)]
+
+    def after_scan(self, _):
+        self.guard()
+        parts = self.data["candidates"]
+        q.apply(parts,[],self.data["duration"])
+        self.fixed |= q.protected(self.data,self.children)
+        targets = self.pending()
+        if targets:
+            self.tools = recognition.fingerprint_tools(self.cfg)
+            groups = selection.evidence([parts[i] for i in targets],self.rows,context_ms=0)
+            self.deep = bool(self.deep and groups)
+            notes = [f"共 {len(parts)} 段候选，其中 {len(targets)} 段可识曲。只补查仍待核的片段。"]
+            if self.tools:
+                notes.append("向网易云发送本地音频指纹，每段初查和补查合计最多 5 个采样点。首次使用会下载指纹工具。")
+            if groups:
+                notes.append("按歌名向 LRCLIB 查询歌词，在本机与字幕比对。")
+            if self.deep:
+                notes.append(f"向 DeepSeek 发送候选区间、段内字幕、说话提示、歌名及匹配线索，最多 {2*len(groups)} 次请求，可能计费。")
+            if self.tools or self.deep or (groups and any(parts[i].get("song") for i in targets)):
+                notes.append("本步不发送原声和视频。取消则仅做本地复核，不再请求联网复听。")
+                self.online = ask(self.host,"自动歌切 · 确认联网识曲","\n\n".join(notes))
+                if not self.online:
+                    self.budget.calls = 0
+                    self.logs.append("已跳过联网识曲和复听。")
+            else:
+                self.logs.append("没有可用识曲工具或歌名线索，保留待核。")
+        self.advance()
+
+    def advance(self, _=None):
+        self.guard()
+        parts = self.data["candidates"]
+        targets = self.pending()
+        state = dict(count=len(parts),pending=len(targets),fresh=self.fresh,online=self.online,
+                     retry=bool((self.tools and self.session.failures<2) or
+                                (not self.fresh and (self.deep or self.rows))))
+        self.step = self.loop.resume(self.step,{"pending":len(targets)},state)
+        action = self.step.action
+        if action == "finish":
+            if not parts:
+                self.host.reply = self.step.message+"".join(self.logs)
+                return
+            return self.save_picks()
+        if action == "review":
+            self.host.chat.append("assistant", f"正在复核 {len(parts)} 段，检查同曲碎片、缺失首尾和插话。")
+            return self.verify()
+        if action not in ("identify","retry_titles"):
+            raise ValueError("自动歌切已停止，原候选未修改。")
+        retry = action == "retry_titles"
+        if retry and self.fresh:
+            targets = [i for i in targets if self.session.remaining(
+                parts[i],recognition.sample_starts(parts[i], retry=True),True)]
+            if not targets:
+                self.logs.append("没有新的独立采样区间，保留待核。")
+                return self.advance()
+        title = "换位置补查待核歌名" if retry else "初筛和识曲"
+        self.host.chat.append("assistant", f"{title} · {len(targets)} 段")
+        def work(report):
+            selected = [parts[i] for i in targets]
+            groups = selection.evidence(selected,self.rows,context_ms=0)
+            if retry:
+                results, issues = recognition.retry_titles(self.data, targets, groups, self.cfg,
+                    report, self.deep and not self.fresh, self.tools, session=self.session)
+            else:
+                results, issues = recognition.complete(self.data,selected,groups,self.cfg,
+                    report,self.deep,self.tools,{},session=self.session)
+            for index, item in zip(targets,results,strict=True):
+                parts[index] = item
+            self.logs.append(f"{title} {len(targets)} 段，其中 {sum(map(recognition.title_verified,results))} 段达到高把握。")
+            self.logs.extend(issues)
+        self.host.run(title+"…",work,self.advance,cancellable=True)
+
+    def finish(self):
+        self.advance()
+
+    def save_picks(self):
+        parts = self.data["candidates"]
+        summary = self.summary()
+        if self.root["candidates"] and parts != self.root["candidates"]:
+            if not ask(self.host,"保存自动歌切结果",summary+"\n\n应用到这场录播？可撤销，不覆盖已建项目。"):
+                self.host.reply = "已保留原候选，未应用本次调整。"
+                return
+        self.guard()
+        hints = recommendations(self.data,self.rows,self.children)
+        msg = "\n".join(s for s in [summary,hints,
+            "试听后勾选并建立项目，或回复“第 1 首”。可继续制作小样，导出和投稿需另行确认。"] if s)
+        polish.commit(self.host,dict(self.data,music=copy.deepcopy(parts)),msg,automatic=True)
+
+
+def continue_after_pick(host, root, clips):
+    """Never start production for an older child, an external request or stale picks."""
+    if (not clips or host.mcp.job or not awaiting_pick(root) or
+            any(t.get("parent_id")!=root["id"] for t in clips)):
+        return
+    ready = [t for t in clips if t["song"]]
+    if not ready:
+        host.reply += "\n请打开单曲，回复“歌名：曲名”后再发“自动歌切”。"
+        return
+    names = "、".join(t["song"] for t in ready[:6])
+    text = (f"已新建 {len(clips)} 个项目。依次为 {len(ready)} 首有歌名的单曲规划形式、判断精彩前置，"
+            f"制作小样和封面？\n{names}"+("…" if len(ready)>6 else ""))
+    if len(ready)<len(clips):
+        text += f"\n另有 {len(clips)-len(ready)} 首未识曲，保留项目，补全歌名后可单独制作。"
+    if not ask(host, "自动歌切 · 继续制作",text+"\n付费调用会另行确认，不会自动导出或上传。"):
+        return
+    host.auto_queue = [(t,agent_direction.scope(t)) for t in ready]
+    host.auto_batch = len(ready)>1
+    next_clip(host)
+
+
+def next_clip(host):
+    clip,scope = host.auto_queue.pop(0)
+    if (clip["locked"] or agent_direction.scope(clip)!=scope or clip["id"] not in host.nodes
+            or clip.get("video") or clip.get("check")):
+        raise ValueError("待制作单曲已变化，已停止批量制作。")
+    if host.t is not clip:
+        host.list.setCurrentItem(host.nodes[clip["id"]])
+    if host.t is not clip:
+        raise ValueError("单曲已变化，未开始制作。")
+    host.enter_clip()
+    host.show_candidates = False
+    host.reply = ""
+    if host.auto_batch:
+        host.chat.append("assistant",f"正在制作《{clip['song']}》，后面还有 {len(host.auto_queue)} 首。")
+    start_clip(host)
+
+
+def start_clip(host):
+    t = host.t
+    if t.get("video") or t.get("check") or t["locked"]:
+        host.reply = "已保留成片和投稿资料。可播放成片或发送“投稿预检”。"
+        return
+    if not host.choose_artist():
+        host.reply = "请先指定主播。"
+        return
+    if not t["song"]:
+        host.reply = "单曲已保留。请先回复“歌名：曲名”，再发送“自动歌切”。"
+        return
+    for key, label in (("sample","小样"),("cover","封面")):
+        if t.get(key) and not Path(t[key]).is_file():
+            host.reply = f"原{label}文件找不到了，请先在工作台检查路径或重新制作。"
+            return
+    selection.ensure_source(t)
+    host.start_plan("自动歌切，按主播授权与已有素材选择形式，判断精彩前置，制作小样和封面。",
+                    clip_creation=True, automatic=True)

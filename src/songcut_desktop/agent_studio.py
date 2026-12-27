@@ -10,6 +10,7 @@ from . import agent
 from . import agent_direction as direction
 from . import agent_intro
 from . import audio_review
+from . import autocut
 from . import core as c
 from . import performers
 from . import providers
@@ -154,6 +155,9 @@ class AgentStudio(PlannerMixin, Studio):
         if self.busy or self.action:
             return
         self.action = 'request'
+        self.automatic_plan = False
+        self.auto_queue = []
+        self.auto_batch = False
         self.step = None
         self.reply = ''
         self.previous_video = self.t and self.t['video']
@@ -228,6 +232,15 @@ class AgentStudio(PlannerMixin, Studio):
             if self.busy or not self.action:
                 return
         action, self.action = self.action, None
+        if getattr(self,'auto_queue',None):
+            remaining = len(self.auto_queue)
+            self.auto_queue = []
+            message = f'后续 {remaining} 个项目已保留。打开单曲后可发送“自动歌切”继续。'
+            if error:
+                error += '\n'+message
+            else:
+                self.reply += '\n'+message
+        self.auto_batch = self.automatic_plan = False
         if not self.chatting():
             self.chat.running(False)
             return
@@ -386,6 +399,7 @@ class AgentStudio(PlannerMixin, Studio):
         if len(created)<len(numbers):
             self.reply += '\n已跳过重复片段。'
         self.reply += '\n点左侧歌名就能继续制作。其他候选仍可在“候选歌曲”里选择。'
+        autocut.continue_after_pick(self,t,created)
 
     def choose_artist(self):
         if self.t['artist']:
@@ -458,6 +472,7 @@ class AgentStudio(PlannerMixin, Studio):
             seg = dict(start=start,end=end,song=song,origin='手动切点',reason='请试听确认')
         if not 0 <= start < end <= t['duration'] or end-start < 500:
             raise ValueError(f"请核对起止时间。录播时长为 {c.clock(t['duration'])}，片段至少需要半秒。")
+        created = None
         if t['kind'] == 'recording':
             if not self.choose_artist():
                 return
@@ -472,6 +487,7 @@ class AgentStudio(PlannerMixin, Studio):
                 # Quick cuts start with the source picture. The editor still offers all seven modes.
                 clip['video_mode'] = c.LIVE
                 self.new(clip)
+                created = clip
         else:
             self.a.setText(c.clock(start))
             self.b.setText(c.clock(end))
@@ -489,6 +505,8 @@ class AgentStudio(PlannerMixin, Studio):
             self.export()
         else:
             self.reply = agent.summary(self.t)+'\n可以制作小样，或核对切点后导出正片。'
+            if created and action=='candidate' and self.action=='candidate':
+                autocut.continue_after_pick(self,t,[created])
         return True
 
     def enter_clip(self):
@@ -661,6 +679,16 @@ class AgentStudio(PlannerMixin, Studio):
         if action=='artist':
             self.reply = '在右上角选择主播，或回复“主播：名字”。'
             return
+        if action=='autocut':
+            if t['kind']=='recording':
+                if not self.choose_artist():
+                    self.reply = '请先指定主播，未开始自动歌切。'
+                    return
+                return autocut.AutoRun(self).start()
+            if t['kind']=='clip':
+                return autocut.start_clip(self)
+            self.reply = '请选择录播或单曲项目。已有成品可发送“投稿预检”。'
+            return
         if action=='retry_titles':
             return self.retry_titles()
         if action in ('polish','undo_polish','join_parts','repair_speech'):
@@ -731,7 +759,8 @@ class AgentStudio(PlannerMixin, Studio):
             if action in ('auto_intro','intro_on','intro_off','edit_intro','show_intro'):
                 return agent_intro.adjust(self,action)
             if action=='plan_video':
-                return direction.plan_video(self, self.plan_goal if self.plan_loop else self.request_goal)
+                return direction.plan_video(self, self.plan_goal if self.plan_loop else self.request_goal,
+                                            local_only=self.automatic_plan and not self.remote_direction)
             if action=='direction':
                 self.reply = direction.plan_text(t)
                 return
@@ -770,6 +799,8 @@ class AgentStudio(PlannerMixin, Studio):
         if action=='redraw_cover':
             return direction.generate_cover(self)
         if action=='cover':
+            if self.automatic_plan and not self.remote_art:
+                return autocut.local_cover(self)
             if c.art_policy(t)==c.PORTRAIT or (direction.permitted(t,self.cfg) and
                     (self.plan_loop or direction.current(t))):
                 return direction.generate_cover(self)
