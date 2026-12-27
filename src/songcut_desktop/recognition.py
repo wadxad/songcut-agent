@@ -1,4 +1,4 @@
-"""综合选曲中的补查。联网前由工作台一次性说明服务和数据范围。"""
+"""综合选曲中的补查。联网前由 Agent 一次性说明服务和数据范围。"""
 import copy
 import ctypes
 import json

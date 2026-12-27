@@ -1,9 +1,9 @@
-"""声帧 Agent 入口。对话和工作台共用同一任务、编辑控件与后台队列。"""
+"""Independent Agent application with a single project navigator."""
 import os
 import json
 from pathlib import Path
 
-from PySide6.QtWidgets import QInputDialog, QStackedWidget, QComboBox
+from PySide6.QtWidgets import QInputDialog, QComboBox
 from songcut_agent import SongcutAgent
 
 from . import agent
@@ -17,13 +17,13 @@ from . import providers
 from . import recognition
 from . import selection
 from .agent_ui import Chat
-from .design import ask, button
-from .studio import Studio, main
+from .design import ask
+from .studio import ToolHost, main
 from .planning import PlannerMixin
 from .desktop_requests import DesktopRequests
 
 
-class AgentStudio(PlannerMixin, Studio):
+class AgentStudio(PlannerMixin, ToolHost):
     chat = None
     action = None
 
@@ -32,14 +32,10 @@ class AgentStudio(PlannerMixin, Studio):
         self.workflow = SongcutAgent(store.directory/'agent-workflows.sqlite')
         self.step = None
         self.setWindowTitle('声帧 Agent  ·  B 站歌切')
-        self.modes = QStackedWidget()
-        self.classic = self.takeCentralWidget()
-        self.modes.addWidget(self.classic)
-        self.setCentralWidget(self.modes)
         self.chat = Chat(self)
+        self.setCentralWidget(self.chat)
         self.mcp = DesktopRequests(self)
-        self.modes.addWidget(self.chat)
-        self.status_row.insertWidget(0, button('←  返回 Agent', self.conversation, 'primary'))
+        self.tools_window.finished.connect(self.conversation)
         self.conversation()
 
     def closeEvent(self, event):
@@ -74,24 +70,28 @@ class AgentStudio(PlannerMixin, Studio):
         return self.step.action=='upload_draft'
 
     def chatting(self):
-        return self.chat is not None and self.modes.currentWidget() is self.chat
+        return self.chat is not None and not self.tools_window.isVisible()
 
     def conversation(self):
         if self.busy:
             return
         self.pause_preview()
         self.persist()
-        self.modes.setCurrentWidget(self.chat)
+        self.tools_window.hide()
+        self.stack.setCurrentIndex(0)
         self.chat.refresh()
         self.chat.input.setFocus()
 
     def editor(self, page=None):
         if self.busy:
             return
-        self.modes.setCurrentWidget(self.classic)
+        if not self.t and page!=3:
+            self.reply = '请先导入录播或成品。'
+            return
         if page is None:
             page = 2 if self.t and self.t['locked'] else 1 if self.t and not self.t['source'] else 0
         self.tab(page)
+        self.tools_window.show()
 
     def say(self, text):
         super().say(text)
@@ -338,7 +338,7 @@ class AgentStudio(PlannerMixin, Studio):
         if not (deep or fingerprint_count or can_check_lyrics):
             if self.plan_loop:
                 self.plan_unavailable = '无可用识曲线索，保留原歌名'
-            self.reply = f'找到 {len(indices)} 段待核歌名，暂时没有可用的识曲线索。请运行Songcut.cmd 准备 Node，或在工作台转写、导入原片字幕并配置 DeepSeek。未联网识曲。'
+            self.reply = f'找到 {len(indices)} 段待核歌名，暂时没有可用的识曲线索。请运行Songcut.cmd 准备 Node，或打开「项目工具」转写、导入原片字幕并配置 DeepSeek。未联网识曲。'
             return
         if not ask(self,'重新识别未核实歌名','\n\n'.join(notes)+'\n\n确认联网复核？'):
             self.reply = '已取消，未联网识曲，原有歌名和切点已保留。'
@@ -611,7 +611,7 @@ class AgentStudio(PlannerMixin, Studio):
         if needed:
             self.reply = ('投稿还缺'+'、'.join(needed)+'。\n'
                           '可输入“歌名：曲名”“原唱：歌手名”“生成标题”“选择封面”或“创作声明”。'
-                          '也可以打开工作台补齐资料。')
+                          '也可以打开「投稿资料」补齐资料。')
             return
         if not publish:
             return self.check()

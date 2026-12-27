@@ -79,7 +79,7 @@ class DesktopRequests:
                 h.say('MCP 请求已过期或已被撤回。')
                 return
             try:
-                h.list.setCurrentItem(h.nodes[t['id']])
+                h.select_project(t['id'])
                 h.chat.refresh()
                 if h.t is not t or h.busy or h.action:
                     raise ValueError('无法切换到目标项目。')

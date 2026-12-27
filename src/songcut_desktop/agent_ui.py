@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 
 import json
 from . import agent
+from .projects import ProjectsMixin
 from . import updates, __version__
 from . import audio_review
 from . import cut_review
@@ -16,7 +17,7 @@ from . import selection
 from . import planning
 from . import core as c
 from . import performers
-from .design import ProjectHeading, ProjectTree, button, symbol, logo, row, divider, ask
+from .design import ProjectHeading, button, symbol, logo, row, divider, ask
 
 
 STYLE = """
@@ -50,7 +51,16 @@ QPushButton#attach:hover,QPushButton#edit:hover {background:#ebe7ff;}
 QPushButton#send {background:#6946df;border:0;border-radius:18px;color:white;font-weight:600;font-size:21px;padding:0;}
 QComboBox {background:#f6f6fb;border:0;font-size:13px;padding:7px 23px 7px 11px;color:#535a76;}
 QComboBox:hover {background:#efecff;}
-QTreeWidget#tasks::item {padding:9px 2px;}
+QTreeWidget#tasks::item {padding:10px 2px;}
+QPushButton#more, QPushButton#railAction {border:none;background:transparent;color:#b7badd;padding:4px 7px;border-radius:6px;font-size:13px;}
+QPushButton#more {padding:0;font-size:12px;}
+QPushButton#railAction:hover,QPushButton#more:hover {background:#3a405f;color:white;}
+QPushButton#trashAction {background:#533346;color:#ffbdc8;padding:6px 12px;border:0;border-radius:7px;}
+QPushButton#trashAction:disabled {background:#272c44;color:#888da4;}
+QPushButton#trashAction:hover {background:#753d51;}
+QTreeWidget#tasks::indicator {width:15px;height:15px;border:1px solid #848cab;border-radius:4px;}
+QTreeWidget#tasks::indicator:checked {background:#ae96ff;border-color:#ae96ff;image:none;}
+QTreeWidget#tasks::indicator:disabled {border-color:#40455c;}
 QTreeWidget#tasks::item:selected {background:#393660;}
 QFrame#songPicker {background:white;border:1px solid #dadcec;border-radius:14px;}
 QTreeWidget#songs {background:white;border:0;outline:none;font-size:13px;}
@@ -305,7 +315,7 @@ class SongPicker(QFrame):
         self.play_state()
 
 
-class Chat(QFrame):
+class Chat(ProjectsMixin, QFrame):
     def __init__(self, host):
         super().__init__()
         self.host = host
@@ -321,40 +331,23 @@ class Chat(QFrame):
         layout.setSpacing(0)
         self.rail = QFrame()
         self.rail.setObjectName('rail')
-        self.rail.setFixedWidth(264)
+        self.rail.setFixedWidth(282)
         layout.addWidget(self.rail)
         side = QVBoxLayout(self.rail)
         side.setContentsMargins(16, 22, 16, 16)
-        side.setSpacing(10)
+        side.setSpacing(7)
         side.addLayout(row(brand(36), caption('声帧','railTitle'), caption('Agent','agent'), 1))
         side.addSpacing(14)
-        new = button('＋   新建项目', lambda: self.submit('导入录播'), 'new')
+        self.new_btn = new = button('＋   新建项目', lambda: self.submit('导入录播'), 'new')
         new.setToolTip('选择录播文件，新建一个项目')
         side.addWidget(new)
         self.requests = button('MCP 待确认',lambda:host.mcp.review(),'new')
         self.requests.hide()
         self.requests.setToolTip('按收到的顺序核对外部 Agent 提出的操作')
         side.addWidget(self.requests)
-        side.addWidget(self.tool('导入已有成品','folder','导入成品'))
-        self.search = QLineEdit()
-        self.search.setObjectName('search')
-        self.search.setPlaceholderText('搜索项目或主播')
-        self.search.setClearButtonEnabled(True)
-        self.search.textChanged.connect(self.filter)
-        side.addWidget(self.search)
-        side.addSpacing(8)
-        self.count = caption('项目','section')
-        side.addWidget(self.count)
-        self.tree = ProjectTree()
-        self.tree.setObjectName('tasks')
-        self.tree.setHeaderHidden(True)
-        self.tree.setIndentation(16)
-        self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.tree.setIconSize(QSize(17,17))
-        self.tree.currentItemChanged.connect(self.select)
-        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.tree.customContextMenuRequested.connect(self.context_menu)
-        side.addWidget(self.tree, 1)
+        self.import_btn = self.tool('导入已有成品','folder','导入成品')
+        side.addWidget(self.import_btn)
+        self.build_projects(side)
         side.addWidget(divider(True))
         side.addWidget(self.tool('主播管理','mic','主播管理'))
         side.addWidget(self.tool('模型与路径设置','settings','设置'))
@@ -381,12 +374,13 @@ class Chat(QFrame):
         header.addStretch()
         header.addWidget(self.artist)
         header.addSpacing(6)
-        header.addWidget(button('打开工作台',lambda: host.editor(),'switch',icon='window'))
+        self.project_tools = button('项目工具',self.tools_menu,'switch',icon='window')
+        header.addWidget(self.project_tools)
         main.addWidget(top)
         center = QHBoxLayout()
         center.setContentsMargins(32, 0, 32, 0)
         main.addLayout(center, 1)
-        column = QWidget()
+        self.column = column = QWidget()
         column.setMaximumWidth(850)
         center.addWidget(column)
         body = QVBoxLayout(column)
@@ -495,11 +489,18 @@ class Chat(QFrame):
         if self.picker and picks:
             self.picker.restore_selection(picks)
 
-    def context_menu(self, pos):
-        item = self.tree.itemAt(pos)
-        if item:
-            self.tree.setCurrentItem(item)
-            self.popup(['重命名项目','打开目录','打开工作台'], self.tree.viewport().mapToGlobal(pos))
+    def tools_menu(self):
+        t = self.host.t
+        if not t:
+            return
+        commands = []
+        if t['source'] and not t['locked']:
+            commands.append('录播选曲' if t['kind']=='recording' else '切点与正片')
+        if t['kind']!='recording':
+            if not t['locked']:
+                commands.append('标题与封面')
+            commands.append('投稿核验')
+        self.popup(commands+['打开目录'], self.project_tools.mapToGlobal(self.project_tools.rect().bottomLeft()))
 
     def menu(self):
         items = ['导入录播','导入成品','做歌切并发布视频']
@@ -530,60 +531,6 @@ class Chat(QFrame):
         else:
             self.refresh()
 
-    def select(self, item, previous):
-        if item and not self.host.busy:
-            self.host.list.setCurrentItem(self.host.nodes[item.data(0,Qt.UserRole)])
-            self.refresh(rebuild=False)
-
-    def filter(self):
-        word = self.search.text().strip().casefold()
-        for i in range(self.tree.topLevelItemCount()):
-            parent = self.tree.topLevelItem(i)
-            match = word in parent.toolTip(0).casefold()
-            visible = match
-            for j in range(parent.childCount()):
-                child = parent.child(j)
-                show = match or word in child.toolTip(0).casefold()
-                child.setHidden(not show)
-                visible |= show
-            parent.setHidden(not visible)
-            if word and visible:
-                parent.setExpanded(True)
-
-    def projects(self):
-        h = self.host
-        old = {self.tree.topLevelItem(i).data(0,Qt.UserRole):self.tree.topLevelItem(i).isExpanded()
-               for i in range(self.tree.topLevelItemCount())}
-        self.tree.blockSignals(True)
-        self.tree.clear()
-        nodes = {t['id']:QTreeWidgetItem() for t in h.tasks}
-        for i in range(h.list.topLevelItemCount()):
-            source = h.list.topLevelItem(i)
-            node = nodes[source.data(0,Qt.UserRole)]
-            self.tree.addTopLevelItem(node)
-            for j in range(source.childCount()):
-                node.addChild(nodes[source.child(j).data(0,Qt.UserRole)])
-        for t in h.tasks:
-            item = nodes[t['id']]
-            name = agent.project_name(t)
-            item.setText(0,name)
-            item.setData(0,Qt.UserRole,t['id'])
-            item.setIcon(0,symbol('record' if t['kind']=='recording' else 'song','#beb4ff'))
-            item.setToolTip(0, name+'  ·  '+c.byline(t)+'  ·  '+t['state'])
-            item.setExpanded(t['id']==self.expand_project or old.get(t['id'],False))
-        self.expand_project = None
-        self.count.setText(f'项目    {len(h.tasks)}' if h.tasks else '还没有项目')
-        if h.t:
-            item = nodes[h.t['id']]
-            if item.parent():
-                item.parent().setExpanded(True)
-            self.tree.setCurrentItem(item)
-            self.filter()
-            if item.isHidden():
-                self.search.clear()
-            self.tree.scrollToItem(item)
-        self.tree.blockSignals(False)
-
     def card(self, command, icon, detail):
         item = button('',lambda: self.submit(command),'choice')
         item.setAccessibleName(command)
@@ -612,6 +559,7 @@ class Chat(QFrame):
         self.heading.setText(agent.project_name(t))
         self.heading.setToolTip(self.heading.text())
         self.rename.setVisible(bool(t))
+        self.project_tools.setVisible(bool(t))
         self.tag.setVisible(bool(t))
         self.artist.setVisible(bool(t))
         self.artist.clear()
@@ -729,4 +677,5 @@ class Chat(QFrame):
             if not self.input.toPlainText():
                 self.input.insertPlainText('剪 ')
             return
+        self.stop_manage()
         self.host.request(text)

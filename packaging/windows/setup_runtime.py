@@ -153,7 +153,7 @@ def prepare(cache, offline=False):
     qt = ROOT/"Lib"/"site-packages"/"PySide6"
     for dll in [*qt.glob("msvcp140*.dll"), qt/"concrt140.dll"]:
         shutil.copyfile(dll, ROOT/dll.name)
-    report(84,"正在检查桌面工作台、FFmpeg 和 CPU 推理…")
+    report(84,"正在检查桌面 Agent、FFmpeg 和 CPU 推理…")
     subprocess.run([sys.executable,"-I","-B","-X","utf8",str(ROOT/"setup_runtime.py"),"verify"],check=True)
     for path in paths:
         try:

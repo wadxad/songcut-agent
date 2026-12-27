@@ -26,7 +26,7 @@ LangGraph 可在录播项目调用 `polish`，在单曲调用 `repair_speech`。
 
 | 模块 | 使用的技术 | 负责什么 |
 | --- | --- | --- |
-| 桌面工作台 | Python 3.12、PySide6、Qt Multimedia | 项目列表、对话、试听、时间轴编辑 |
+| 桌面 Agent | Python 3.12、PySide6、Qt Multimedia | 项目列表、对话、试听、时间轴编辑 |
 | Agent | LangGraph、[PlanningLoop](../src/songcut_agent/planner.py)、[SongcutAgent](../src/songcut_agent/workflow.py) | 根据执行结果规划下一步，在选歌和操作确认处暂停和恢复 |
 | 数据 | SQLite、LangGraph SQLite 检查点 | 本机项目、聊天和工作流进度。单轮规划循环使用内存检查点 |
 | 外部工具 | MCP Python SDK、FastMCP、stdio | 查询项目、提交待用户确认的操作请求 |

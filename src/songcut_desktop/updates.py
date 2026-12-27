@@ -209,7 +209,7 @@ def request(host):
     if path is None:
         return
     if QMessageBox.question(host, "更新已就绪",
-            f"安装包已通过 SHA-256 校验，保存在\n{path}\n\n退出工作台并启动新版安装器？项目和设置会保留。",
+            f"安装包已通过 SHA-256 校验，保存在\n{path}\n\n退出 Agent 并启动新版安装器？项目和设置会保留。",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
         return
     if host.close():

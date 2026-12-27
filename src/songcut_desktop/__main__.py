@@ -42,7 +42,7 @@ def main():
             assert not window.tasks and window.chatting()
             window.close()
             store.conn.close()
-            print("工作台启动自检通过。")
+            print("Agent 启动自检通过。")
         return
     from .agent_studio import AgentStudio
     from .studio import main as launch

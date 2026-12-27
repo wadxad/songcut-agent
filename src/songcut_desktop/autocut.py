@@ -230,7 +230,7 @@ def next_clip(host):
             or clip.get("video") or clip.get("check")):
         raise ValueError("待制作单曲已变化，已停止批量制作。")
     if host.t is not clip:
-        host.list.setCurrentItem(host.nodes[clip["id"]])
+        host.select_project(clip['id'])
     if host.t is not clip:
         raise ValueError("单曲已变化，未开始制作。")
     host.enter_clip()
@@ -254,7 +254,7 @@ def start_clip(host):
         return
     for key, label in (("sample","小样"),("cover","封面")):
         if t.get(key) and not Path(t[key]).is_file():
-            host.reply = f"原{label}文件找不到了，请先在工作台检查路径或重新制作。"
+            host.reply = f"原{label}文件找不到了，请先在「项目工具」检查路径或重新制作。"
             return
     selection.ensure_source(t)
     host.start_plan("自动歌切，按主播授权与已有素材选择形式，判断精彩前置，制作小样和封面。",

@@ -27,7 +27,8 @@ class History:
 
 ACTIONS = {
     '导入录播': 'import', '新建项目': 'import', '导入成品': 'product', '导入已有成品': 'product',
-    '帮助': 'help', '你能做什么': 'help', '工作台': 'editor', '打开工作台': 'editor',
+    '帮助': 'help', '你能做什么': 'help', '项目工具': 'editor', '剪辑工具': 'editor',
+    '录播选曲': 'editor', '切点与正片': 'editor', '标题与封面': 'art',
     '设置': 'settings', '主播管理': 'people', '项目进度': 'status', '进度': 'status',
     '下一步': 'status', '打开目录': 'folder', '重命名项目': 'rename',
     '自动选曲': 'scan', '综合选曲': 'scan', '识别歌曲': 'scan',

@@ -2,11 +2,11 @@
 
 [返回首页](../README.md) · [零基础学习教程](beginner.md) · [安装](#install) · [模拟选歌](#demo) · [剪出视频](#cut) · [参数速查](#options) · [排错](#errors)
 
-本手册适用于 **GitHub 开源版 1.3.0**。Windows 用户可以直接使用[内置 Python 的安装器](windows.md)。两版均内置基础分段模型，在线版支持国内镜像自动切换，离线版可断网安装。安装完成后可离线剪辑，无需填写 API 密钥或登录 B 站。桌面版从录播到小样的步骤见[自动歌切](desktop.md#自动歌切)。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
+本手册适用于 **GitHub 开源版 1.4.0**。Windows 用户可以直接使用[内置 Python 的安装器](windows.md)。两版均内置基础分段模型，在线版支持国内镜像自动切换，离线版可断网安装。安装完成后可离线剪辑，无需填写 API 密钥或登录 B 站。桌面版从录播到小样的步骤见[自动歌切](desktop.md#自动歌切)。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
 
 | 你想做什么 | 从哪里开始 |
 | --- | --- |
-| 使用桌面工作台、设置密钥 | [桌面使用指南](desktop.md) |
+| 使用桌面 Agent、设置密钥 | [桌面使用指南](desktop.md) |
 | 自动找歌、按编号剪录播 | [INA 音乐分段与 CED 复核](#ced) |
 | 第一次运行，手头没有录播 | [安装](#install)后跑[模拟选歌](#demo) |
 | 想看 Agent 改变下一步，或接入自己的模型 | [自主规划](#planner) |
@@ -15,7 +15,7 @@
 | 想让程序记住歌单，稍后继续选 | [分两次运行的练习](beginner.md) |
 | 想接入识曲服务、自己的界面或投稿工具 | [开发接入示例](../README.md#在应用中接入) |
 
-桌面版请双击 `Songcut.cmd`，详见[对话工作台与个人账号配置](desktop.md)。以下介绍独立的命令行入口。`songcut-scan` 可以从音频找出候选区间。`python -m songcut_agent` 则使用示例或你填写的 `--range-ms` 区间。
+桌面版请双击 `Songcut.cmd`，详见[独立 Agent 与个人账号配置](desktop.md)。以下介绍独立的命令行入口。`songcut-scan` 可以从音频找出候选区间。`python -m songcut_agent` 则使用示例或你填写的 `--range-ms` 区间。
 
 <a id="ced"></a>
 ## INA 音乐分段与 CED 复核

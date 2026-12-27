@@ -64,6 +64,185 @@ class DesktopTests(unittest.TestCase):
         self.app.processEvents()
         return w
 
+    def project_group(self,w):
+        root=self.core.task(kind="recording",project_name="周末歌回",source="demo.mkv",
+                            duration=720000,end=720000)
+        w.new(root)
+        clips=[]
+        for i,name in enumerate(("晴空","沿海","月亮")):
+            t=self.core.task(kind="clip",song=name,parent_id=root["id"],source="demo.mkv",
+                             duration=720000,start=i*180000,end=(i+1)*180000)
+            w.new(t)
+            clips.append(t)
+        w.select_project(root["id"])
+        w.chat.expand_project=root["id"]
+        w.conversation()
+        return root,clips
+
+    def test_independent_agent_and_tool_windows(self):
+        from PySide6.QtWidgets import QPushButton
+        from songcut_desktop import agent,design
+        w=self.window()
+        self.assertIs(w.centralWidget(),w.chat)
+        self.assertFalse(hasattr(w,"classic") or hasattr(w,"sidebar"))
+        self.assertEqual(w.findChildren(design.ProjectTree),[w.chat.tree])
+        self.assertNotIn("打开工作台",[b.text() for b in w.findChildren(QPushButton)])
+        self.assertIsNone(agent.parse("打开工作台"))
+        root,clips=self.project_group(w)
+        w.chat.tree.setCurrentItem(w.chat.items[clips[0]["id"]])
+        w.chat.input.setPlainText("草稿")
+        for command,page in [("切点与正片",0),("标题与封面",1),("投稿核验",2),("设置",3)]:
+            w.chat.submit(command)
+            self.assertTrue(w.tools_window.isVisible(),command)
+            self.assertIs(w.centralWidget(),w.chat)
+            self.assertEqual(w.stack.currentIndex(),page)
+            w.tools_window.reject()
+            self.assertTrue(w.chatting())
+            self.assertEqual(w.chat.input.toPlainText(),"草稿")
+            self.assertIs(w.t,clips[0])
+
+    def test_project_delete_cancel_group_undo_and_persistence(self):
+        from songcut_desktop import projects
+        w=self.window()
+        root,clips=self.project_group(w)
+        original=self.folder/"sample.dat"
+        original.write_bytes(b"fixture")
+        clips[0]["video"]=str(original)
+        w.chat.history.add(root["id"],"assistant","已保存的对话")
+        with patch.object(projects,"ask",return_value=False) as prompt:
+            w.chat.delete_selected()
+            self.assertIn("3 个关联单曲",prompt.call_args.args[2])
+        self.assertEqual(len(w.tasks),4)
+        with patch.object(projects,"ask",return_value=True):
+            w.chat.delete_selected()
+        self.assertIsNone(w.t)
+        self.assertFalse(w.tasks)
+        self.assertFalse(w.store.load()[1])
+        self.assertEqual(w.store.removed_count(),4)
+        self.assertEqual(original.read_bytes(),b"fixture")
+        w.chat.undo.click()
+        self.assertEqual(len(w.tasks),4)
+        self.assertEqual(w.chat.items[root["id"]].childCount(),3)
+        self.assertEqual(w.store.removed_count(),0)
+        self.assertEqual(w.chat.history.recent(root["id"])[-1][1],"已保存的对话")
+        with patch.object(projects,"ask",return_value=True):
+            w.chat.delete_projects({root["id"]})
+        reopened=self.core.Store(self.folder)
+        self.addCleanup(reopened.conn.close)
+        self.assertEqual(reopened.removed_count(),4)
+        reopened.restore_projects([clips[0]["id"]])
+        self.assertEqual({t["id"] for t in reopened.load()[1]},{root["id"],clips[0]["id"]})
+        self.assertEqual(reopened.removed_count(),2)
+
+    def test_click_recording_row_then_keep_one_and_restore_from_bin(self):
+        from PySide6.QtCore import Qt,QTimer
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QPushButton,QTreeWidget
+        from songcut_desktop import projects
+        w=self.window()
+        root,clips=self.project_group(w)
+        chat=w.chat
+        chat.manage.click()
+        self.app.processEvents()
+        def click(t):
+            pos=chat.tree.visualItemRect(chat.items[t["id"]]).center()
+            QTest.mouseClick(chat.tree.viewport(),Qt.LeftButton,pos=pos)
+        rect=chat.tree.visualItemRect(chat.items[root["id"]])
+        pos=rect.center()
+        pos.setX(rect.left()+10)
+        QTest.mouseClick(chat.tree.viewport(),Qt.LeftButton,pos=pos)
+        self.assertEqual(len(chat.checked()),4)
+        click(root)
+        self.assertFalse(chat.checked())
+        click(root)
+        self.assertEqual(len(chat.checked()),4)
+        click(clips[0])
+        self.assertEqual(set(chat.checked()),{t["id"] for t in clips[1:]})
+        with patch.object(projects,"ask",return_value=True):
+            chat.delete_btn.click()
+        self.assertEqual(len(w.tasks),2)
+        def restore():
+            dialog=self.app.activeModalWidget()
+            if dialog:
+                tree=dialog.findChild(QTreeWidget)
+                tree.topLevelItem(0).setCheckState(0,Qt.Checked)
+                next(b for b in dialog.findChildren(QPushButton) if b.text()=="恢复选中 (1)").click()
+        QTimer.singleShot(0,restore)
+        chat.trash.click()
+        self.assertEqual(len(w.tasks),3)
+        self.assertEqual(w.store.removed_count(),1)
+
+    def test_filtered_select_all_and_restore(self):
+        from songcut_desktop import projects
+        w=self.window()
+        root,clips=self.project_group(w)
+        chat=w.chat
+        chat.manage.click()
+        chat.all_btn.click()
+        self.assertEqual(len(chat.checked()),4)
+        chat.search.setText("月亮")
+        self.assertEqual(chat.checked(),[clips[2]["id"]])
+        chat.all_btn.click()
+        chat.all_btn.click()
+        self.assertEqual(chat.checked(),[clips[2]["id"]])
+        with patch.object(projects,"ask",return_value=True):
+            chat.delete_btn.click()
+        self.assertIs(w.t,root)
+        self.assertEqual(len(w.tasks),3)
+        self.assertEqual(chat.items[root["id"]].childCount(),2)
+        with patch.object(projects,"recycle_dialog",return_value=[clips[2]["id"]]):
+            chat.trash.click()
+        self.assertEqual(w.t["song"],"月亮")
+        self.assertEqual(len(w.tasks),4)
+
+    def test_delete_shortcut_and_project_menu(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QMenu
+        from songcut_desktop import projects
+        w=self.window()
+        root,clips=self.project_group(w)
+        chat=w.chat
+        key=clips[1]["id"]
+        from PySide6.QtCore import QTimer
+        def pick():
+            menu=self.app.activePopupWidget()
+            if isinstance(menu,QMenu):
+                QTest.keyClick(menu,Qt.Key_Down)
+                QTest.keyClick(menu,Qt.Key_Return)
+                menu.close()
+        QTimer.singleShot(0,pick)
+        chat.tree.itemWidget(chat.items[key],1).click()
+        self.assertIs(w.t,clips[1])
+        self.assertTrue(w.t["pinned"])
+        self.assertIs(chat.items[root["id"]].child(0),chat.items[key])
+        chat.tree.setFocus()
+        self.app.processEvents()
+        with patch.object(self.module.QInputDialog,"getText",return_value=("新名字",True)):
+            QTest.keyClick(chat.tree,Qt.Key_F2)
+        self.assertEqual(w.t["project_name"],"新名字")
+        chat.tree.setFocus()
+        with patch.object(projects,"ask",return_value=True):
+            QTest.keyClick(chat.tree,Qt.Key_Delete)
+        self.assertIs(w.t,root)
+        self.assertNotIn(key,w.nodes)
+
+    def test_delete_blocked_and_rollback(self):
+        from songcut_desktop import projects
+        w=self.window()
+        root,clips=self.project_group(w)
+        with patch.object(w,"warn") as warn, patch.object(projects,"ask") as ask:
+            for status in ("上传中","核验中","待人工发布"):
+                clips[1].update(locked=True,state=status)
+                w.chat.delete_projects({root["id"],clips[1]["id"]})
+            self.assertEqual(warn.call_count,3)
+            ask.assert_not_called()
+        self.assertEqual(len(w.tasks),4)
+        with self.assertRaises(ValueError):
+            w.store.archive_projects([root,clips[0]])
+        self.assertEqual(w.store.removed_count(),0)
+        self.assertEqual(len(w.store.load()[1]),4)
+
     def test_blank_start_and_own_key(self):
         from songcut_desktop import providers, performers, examples, agent_direction
         w=self.window()

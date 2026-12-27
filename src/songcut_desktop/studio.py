@@ -53,7 +53,16 @@ class Worker(QThread):
             self.error=str(e) or type(e).__name__
 
 
-class Studio(QMainWindow,Production):
+class ToolWindow(QDialog):
+    """One project tool at a time. Closing it keeps the conversation open."""
+    def done(self, result):
+        if self.parent().busy:
+            self.parent().say("请先等待当前任务完成，或停止任务后关闭。")
+            return
+        super().done(result)
+
+
+class ToolHost(QMainWindow,Production):
     def __init__(self,store):
         super().__init__()
         self.store=store
@@ -65,91 +74,26 @@ class Studio(QMainWindow,Production):
         self.performers=list(dict.fromkeys([*c.ARTISTS,*self.cfg.get('performers',[]),*self.cfg.get('profiles',{}),*(v['artist'] for v in self.tasks if v['artist'])]))
         self.add_performer_label='＋ 添加其他主播'
         for task in self.tasks:performers.apply_profile(task,self.cfg)
-        self.setWindowTitle(f'声帧  ·  B 站切歌工作台 {__version__}')
-        self.setMinimumSize(1100,720)
+        self.setMinimumSize(960,640)
         size=QApplication.primaryScreen().availableGeometry()
         self.resize(min(1430,size.width()-50), min(920,size.height()-60))
-        root=QWidget()
-        self.setCentralWidget(root)
-        layout=QHBoxLayout(root)
-        layout.setContentsMargins(0,0,0,0)
-        layout.setSpacing(0)
-        self.sidebar=QWidget()
-        self.sidebar.setObjectName('sidebar')
-        self.sidebar.setFixedWidth(276)
-        side=QVBoxLayout(self.sidebar)
-        side.setContentsMargins(14,21,14,14)
-        side.setSpacing(8)
-        icon=label('')
-        icon.setPixmap(logo().scaled(36,36,Qt.KeepAspectRatio,Qt.SmoothTransformation))
-        self.hide_projects=button('收起侧栏',lambda:self.show_projects(False),'fold')
-        self.show_projects_btn=button('展开项目',lambda:self.show_projects(True),'outline')
-        self.show_projects_btn.setIcon(symbol('folder','#6746d1'))
-        side.addLayout(row(icon,label('声帧','brand'),label(__version__,'section'),1,self.hide_projects))
-        side.addSpacing(10)
-        side.addWidget(button('导入录播',self.add_source,'primary',step=1))
-        def tool(name,callback,icon,kind='side'):
-            b=button(name,callback,kind)
-            b.setIcon(symbol(icon))
-            b.setIconSize(QSize(19,19))
-            return b
-        self.people_btn=tool('主播管理',self.manage_performers,'mic','library')
-        self.people_btn.setToolTip('添加新主播，编辑名称、素材目录和默认制作方式')
-        side.addWidget(self.people_btn)
-        side.addWidget(tool('导入已有成品',self.add_product,'folder'))
-        self.count=label('歌曲任务','section')
-        side.addWidget(divider(True))
-        self.fold_btn=button('全部折叠',self.toggle_groups,'fold')
-        self.fold_btn.setToolTip('收起或展开所有录播下的单曲，不切换当前工程')
-        side.addLayout(row((self.count,1),self.fold_btn))
-        self.list=ProjectTree()
-        self.list.setHeaderHidden(True)
-        self.list.setItemDelegate(ProjectItem(self.list))
-        self.list.setMouseTracking(True)
-        self.list.setIndentation(18)
-        self.list.setIconSize(QSize(15,15))
-        self.list.setExpandsOnDoubleClick(True)
-        self.nodes={}
-        self.list.setObjectName('tasks')
-        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.list.currentItemChanged.connect(lambda item,_:self.select(item))
-        self.list.itemCollapsed.connect(self.remember_groups)
-        self.list.itemExpanded.connect(self.remember_groups)
-        side.addWidget(self.list,1)
-        side.addWidget(divider(True))
-        self.dup_btn=tool('复制为新版本',self.duplicate,'copy')
-        side.addWidget(self.dup_btn)
-        self.undo_btn=button('恢复',self.undo_remove,'side')
-        side.addLayout(row((tool('移除本地记录',self.remove,'remove'),1),self.undo_btn))
-        side.addWidget(tool('模型与路径设置',lambda:self.tab(3),'settings'))
-        layout.addWidget(self.sidebar)
-        main=QVBoxLayout()
-        main.setContentsMargins(21,17,12,10)
+        self.tools_window=ToolWindow(self)
+        self.tools_window.setWindowModality(Qt.WindowModal)
+        self.tools_window.setWindowFlag(Qt.WindowMaximizeButtonHint)
+        self.tools_window.resize(min(1240,size.width()-40),min(880,size.height()-60))
+        main=QVBoxLayout(self.tools_window)
+        main.setContentsMargins(16,14,16,14)
         main.setSpacing(10)
-        layout.addLayout(main,1)
         self.head=ProjectHeading()
         self.chip=label('','chip')
-        open_dir=button('打开目录',self.open_dir,'outline')
-        open_dir.setIcon(symbol('folder','#625e76'))
-        self.nav=[button(s,lambda i=i:self.tab(i),'nav') for i,s in enumerate(
-            ['2–3   录播选曲','8–9   标题与封面','10–11   投稿核验','模型设置'])]
-        for btn in self.nav: btn.setCheckable(True)
-        self.back=button('← 返回首页',lambda:self.tab(0))
-        main.addLayout(row(self.show_projects_btn,self.head,self.chip,1,*self.nav,self.back,open_dir))
-        self.sidebar.setVisible(not self.cfg.get('sidebar_hidden',False))
-        self.show_projects_btn.setVisible(self.sidebar.isHidden())
-        self.next_hint=hint('')
-        self.next_hint.setObjectName('guide')
-        self.locate_btn=button('定位这一步',self.locate_step,'outline')
-        self.locate_btn.setToolTip('只定位到对应控件，不执行操作')
-        self.step_target=None
-        main.addLayout(row((self.next_hint,1),self.locate_btn))
+        close=button('关闭',self.tools_window.accept,'outline')
+        close.setAutoDefault(False)
+        main.addLayout(row(self.head,self.chip,1,close))
         self.stack=QStackedWidget()
         self.stack.addWidget(self.media_page())
         self.stack.addWidget(self.art_page())
         self.stack.addWidget(self.draft_page())
         self.stack.addWidget(self.settings_page())
-        self.stack.addWidget(self.start_page())
         self.refresh_performers()
         main.addWidget(self.stack,1)
         self.progress=QProgressBar()
@@ -160,8 +104,9 @@ class Studio(QMainWindow,Production):
         self.status.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         self.cancel_btn=button('停止任务',self.cancel_work,'danger')
         self.cancel_btn.hide()
-        self.status_row=row((self.status,1),self.cancel_btn)
-        main.addLayout(self.status_row)
+        main.addLayout(row((self.status,1),self.cancel_btn))
+        for btn in self.tools_window.findChildren(QPushButton):
+            btn.setAutoDefault(False)
         self.pending=QTimer(self)
         self.pending.setSingleShot(True)
         self.pending.timeout.connect(self.persist)
@@ -170,7 +115,6 @@ class Studio(QMainWindow,Production):
         self.poller.start(5500)
         self.cursor=0
         self.refresh_list(0)
-        self.tab(2 if self.t and self.t['locked'] else 1 if self.t and not self.t['source'] else 0)
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
@@ -189,17 +133,6 @@ class Studio(QMainWindow,Production):
             for panel in (self.visuals,self.delivery):
                 panel.layout().setSpacing(5 if small else 10)
                 panel.layout().setContentsMargins(*((11,9,11,9) if small else (15,14,15,14)))
-        if hasattr(self,'sidebar'):self.sidebar.setFixedWidth(230 if event.size().width()<1190 else 276)
-
-    def start_page(self):
-        self.access=hint('')
-        return page(Intro(self),
-            card(row(heading('开始前的准备'),1,button('配置 API 密钥',lambda:self.tab(3))),
-                 self.access,
-                 hint('可先离线使用。调用云端服务前会提示发送内容，并由你确认。')),
-            row((card(heading('1–3    从录播到单曲'),hint('选择或添加主播。综合选曲后试听，勾选要剪的歌，一键建曲。')),1),
-                (card(heading('4–7    制作正片'),hint('选视频形式、准备画面和歌词。先看小样，再导出。只要视频就可以到此结束。')),1),
-                (card(heading('8–11    标题、封面与投稿'),hint('准备标题和封面，核对创作声明。预检后再决定是否上传，最后由你在网页发布。')),1)),1)
 
     def field(self,name,obj):
         self.fields[name]=obj
@@ -757,14 +690,12 @@ class Studio(QMainWindow,Production):
         self.cancel_btn.setEnabled(True)
         self.pause_preview()
         self.stack.setEnabled(False)
-        self.sidebar.setEnabled(False)
         self.worker=Worker(fn)
         self.worker.progress.connect(self.say)
         def finish():
             w=self.worker
             self.busy=False
             self.stack.setEnabled(True)
-            self.sidebar.setEnabled(True)
             self.progress.hide()
             self.cancel_btn.hide()
             try:
@@ -831,24 +762,12 @@ class Studio(QMainWindow,Production):
         if self.busy:return
         self.pause_preview()
         if self.t and self.t['kind']=='recording' and i in (1,2):i=0
-        if i!=3 and not self.t:
-            i=4
-            def state(k):
-                return '已配置' if (c.CONFIG/(k+'.bin')).exists() or os.getenv(ai.ENV[k]) else '未配置'
-            self.access.setText(f"DeepSeek   {state('deep')}          千问图像和复听   {state('image')}          FFmpeg   "+
-                                ('可用' if c.shutil.which('ffmpeg') and c.shutil.which('ffprobe') else '未找到'))
+        if i!=3 and not self.t:return
+        title=('录播选曲' if self.t and self.t['kind']=='recording' else '切点与正片',
+               '标题与封面','投稿核验','模型与路径设置')[i]
+        self.tools_window.setWindowTitle('声帧 Agent  ·  '+title)
         self.stack.setCurrentIndex(i)
         if i==1:self.prepare_art()
-        for j,b in enumerate(self.nav):
-            b.setVisible((bool(self.t) and j<3 or j==3 and i==3) and not (j==0 and self.t and not self.t['source']))
-            b.setEnabled(not (self.t and self.t['kind']=='recording' and j in (1,2)))
-            b.setToolTip('先在录播下建立或打开一首单曲' if not b.isEnabled() else '')
-            b.setChecked(j==i)
-        if not self.t:
-            self.nav[3].setVisible(False)
-            self.back.setVisible(i==3)
-        else:
-            self.back.hide()
         self.summary()
         if i==3:self.say('先保存密钥，再测试连接。未配置模型也可以剪辑和预检。')
         elif not self.t:self.say('从左侧导入录播或已有成品目录，新建第一条歌曲任务。')
@@ -1007,95 +926,23 @@ class Studio(QMainWindow,Production):
         self.t['message']=''
 
     def update_node(self,t):
-        item=self.nodes.get(t['id'])
-        if item is None:return
-        artist=c.byline(t) or '未选主播'
-        source=Path(t['source']).stem
-        if t['kind']=='recording':
-            match=c.re.search(r'(?<!\d)(20\d{2})(0[1-9]|1[0-2])([0-3]\d)[-_]([0-2]\d)([0-5]\d)([0-5]\d)(?!\d)',source)
-            stamp=match.expand(r'\2-\3 \4:\5') if match else c.clock(t['duration'])[:8]
-            name=source[match.end():].lstrip('-_') if match else source
-            name=c.re.sub(r'^\d{3}-','',name)
-            text=f"录播 · {artist}  {stamp}\n{item.childCount()} 首  {name[:12]}"
-            info=['录播 · '+artist,stamp+'  '+name[:8],f'{item.childCount()} 首']
-        else:
-            kind='成品' if t['kind']=='product' else '单曲'
-            num=t.get('number')
-            index=f'{num:02} ' if num else ''
-            where=c.clock(t['start'])[:8] if t['source'] else ''
-            suffix=' · '+t['version_label'] if t.get('version_label') else ''
-            text=f"{kind} {index}· {t['song'] or '待识曲'}{suffix}\n{artist}  {where}  {t['state']}"
-            info=[text.splitlines()[0],artist+'  '+where,t['state']]
-        item.setData(0,Qt.UserRole+1,info)
-        item.setText(0,text)
-        item.setToolTip(0,text+'\n'+t['source']+'\n'+t['folder'])
-
-    def show_projects(self,show):
-        self.sidebar.setVisible(show)
-        self.show_projects_btn.setVisible(not show)
-        self.cfg['sidebar_hidden']=not show
-        self.store.save('settings',self.cfg)
-        self.guidance()
-
-    def groups(self):
-        return [node for node in self.nodes.values() if node.childCount()]
-
-    def remember_groups(self,*_):
-        groups=self.groups()
-        folded=[node.data(0,Qt.UserRole) for node in groups if not node.isExpanded()]
-        self.fold_btn.setVisible(bool(groups))
-        self.fold_btn.setText('全部展开' if len(folded)==len(groups) else '全部折叠')
-        self.list.viewport().update()
-        if sorted(folded)!=self.cfg.get('folded_recordings',[]):
-            self.cfg['folded_recordings']=sorted(folded)
-            self.store.save('settings',self.cfg)
-
-    def toggle_groups(self):
-        groups=self.groups()
-        expand=not any(node.isExpanded() for node in groups)
-        self.list.blockSignals(True)
-        try:
-            for node in groups:node.setExpanded(expand)
-        finally:self.list.blockSignals(False)
-        self.remember_groups()
-        if expand and self.list.currentItem():self.list.scrollToItem(self.list.currentItem())
+        if self.chat:
+            self.chat.update_project(t)
 
     def refresh_list(self,index):
-        archived=self.store.last_removed()
-        self.undo_btn.setVisible(bool(archived))
-        if archived:self.undo_btn.setToolTip('恢复最近移除的记录 · '+(archived['song'] or Path(archived['source']).name))
-        self.list.blockSignals(True)
-        self.list.clear()
-        self.nodes={t['id']:QTreeWidgetItem() for t in self.tasks}
-        for t in sorted(self.tasks,key=lambda v:v.get('suggested',v)['start'] if v['parent_id'] else -1):
-            node=self.nodes[t['id']]
-            node.setData(0,Qt.UserRole,t['id'])
-            node.setIcon(0,symbol('record','#cbb8ff') if t['kind']=='recording' else symbol('song','#ada7db'))
-            parent=self.nodes.get(t['parent_id'])
-            if parent is not None:parent.addChild(node)
-            else:self.list.addTopLevelItem(node)
-        for t in self.tasks:self.update_node(t)
-        node=self.nodes[self.tasks[index]['id']] if self.tasks else None
-        self.list.setCurrentItem(node)
-        folded=set(self.cfg.get('folded_recordings',[]))
-        for group in self.groups():group.setExpanded(group.data(0,Qt.UserRole) not in folded)
-        self.list.blockSignals(False)
-        self.remember_groups()
-        self.count.setText('  '.join(f"{name} {sum(t['kind']==k for t in self.tasks)}" for k,name in
-                                       [('recording','录播'),('clip','单曲'),('product','成品')]))
-        self.select(node)
+        self.nodes={t['id']:t for t in self.tasks}
+        self.select_project(self.tasks[index]['id'] if self.tasks else None)
 
-    def select(self,node):
+    def select_project(self,key):
         if self.t and self.t in self.tasks:self.persist()
-        self.t=next((t for t in self.tasks if node and t['id']==node.data(0,Qt.UserRole)),None)
-        if node and self.list.isVisible() and (not node.parent() or node.parent().isExpanded()):
-            self.list.scrollToItem(node)
+        self.t=self.nodes[key] if key is not None else None
         for i in range(3):self.stack.widget(i).verticalScrollBar().setValue(0)
         self.load()
-        self.tab(2 if self.t and self.t['locked'] else 1 if self.t and not self.t['source'] else 0)
+        if self.tools_window.isVisible():
+            self.tab(2 if self.t and self.t['locked'] else 1 if self.t and not self.t['source'] else 0)
 
     def go_parent(self):
-        self.list.setCurrentItem(self.nodes[self.t['parent_id']])
+        self.select_project(self.t['parent_id'])
 
     def load(self):
         t=self.t or c.task(artist='')
@@ -1123,11 +970,9 @@ class Studio(QMainWindow,Production):
         self.to_art.setVisible(not root)
         self.identify_btn.setVisible(root or bool(t['source'] and not t['song']))
         self.to_parent.setVisible(t['parent_id'] in self.nodes)
-        self.dup_btn.setVisible(not root)
         self.scanbox.setVisible(root)
         self.export_btn.setVisible(root)
         self.render_box.setVisible(t['kind']=='clip')
-        self.nav[0].setText('2–3   录播选曲' if root else '4–7   切点与正片')
         self.edit_title.setText('手动切点' if root else '确认切点')
         self.configure_art()
         self.src.setText((Path(t['source']).name[:44]+'   ·   '+t.get('info','')) if t['source'] else '未关联录播，可从左侧导入')
@@ -1173,7 +1018,7 @@ class Studio(QMainWindow,Production):
         if t.get('version_label'):name+=' · '+t['version_label']
         if t['kind']=='recording':
             name=c.re.sub(r'^录制-\d+-20\d{6}-\d{6}-\d{3}-','',name)
-        self.head.setText('模型设置' if is_cfg else name if self.t else '开始制作歌切')
+        self.head.setText('模型设置' if is_cfg else t.get('project_name') or name if self.t else '开始制作歌切')
         self.head.setToolTip(self.head.text())
         self.chip.setText('本机配置' if is_cfg else '录播 · 选曲' if t['kind']=='recording' else t['state'] if self.t else '等待导入')
         self.update_node(t)
@@ -1217,10 +1062,6 @@ class Studio(QMainWindow,Production):
 
     def guidance(self):
         t=self.t
-        i=self.stack.currentIndex()
-        self.next_hint.setVisible(bool(t) and i not in (3,4))
-        self.locate_btn.hide()
-        self.step_target=None
         if not t:return
         if t['kind']=='clip':
             mode=t['video_mode']
@@ -1276,89 +1117,6 @@ class Studio(QMainWindow,Production):
             self.render_btn.setText('导出'+mode)
             self.product_btn.setText('播放已有成片' if not t.get('rendered_mode') else '播放成片 · '+t['rendered_mode'])
             self.product_btn.setVisible(bool(t['video']))
-        if i in (3,4):return
-        number,msg,target=self.next_step(t,i)
-        self.next_hint.setText((f'第 {number} 步    ' if number else '')+msg)
-        self.step_target=target
-        self.locate_btn.setVisible(target is not None and target.isEnabled() and (target.isVisibleTo(self) or self.sidebar.isAncestorOf(target)))
-
-    def locate_step(self):
-        # Locating must never trigger the action, especially a model call or upload.
-        target=self.step_target
-        if self.busy or target is None:return
-        if self.sidebar.isAncestorOf(target) and self.sidebar.isHidden():self.show_projects(True)
-        if not target.isVisibleTo(self):return
-        if target is self.list and self.t:self.nodes[self.t['id']].setExpanded(True)
-        page=self.stack.currentWidget()
-        if page.isAncestorOf(target):page.ensureWidgetVisible(target,18,42)
-        if hasattr(self,'marker'):self.marker.deleteLater()
-        self.marker=QFrame(target)
-        self.marker.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.marker.setStyleSheet('border: 3px solid #e69728; border-radius: 7px; background: transparent;')
-        self.marker.setGeometry(target.rect())
-        self.marker.show()
-        QTimer.singleShot(2000,self.marker.hide)
-
-    def next_step(self,t,i):
-        if t['state'] in c.ACTIVE:return 11,'正在'+t['state']+'，请保留投稿网页。',None
-        if t['locked']:
-            if t.get('bv') or t['state']=='已登记发布':return None,'已登记发布。如需调整，可复制为新版本。',self.dup_btn
-            return 11,'已锁定填稿版本。网页还在可核验原页，已关闭且未发布可到「投稿核验」解锁。',self.verify_btn if i==2 else self.nav[2]
-        if not t['artist']:
-            return (2 if i==0 else 8),'先选择演唱者。点左侧「主播管理」可添加或编辑主播。',self.artist if i==0 else self.artist2 if i==1 else self.nav[1]
-        if t['kind']=='recording':
-            if not t['candidates']:
-                return 2,'点「综合选曲」自动分段和识曲。已知切点也可手动建曲，直接到第 3 步。',self.scan_btn
-            count=len(self.checked_indices())
-            if count:return 3,f'已勾选 {count} 首。试听后点「一键建曲」，再从左侧打开单曲。',self.batch_btn
-            if self.existing():return 3,'已建的单曲在左侧录播下，点歌名进入第 4 步。还可以继续勾选其他歌。',self.list
-            return 3,'先点候选试听，勾选想剪的歌，再点「一键建曲」。',self.segments
-        if i==0:
-            mode=t['video_mode']
-            if t['video']:
-                if mode==c.STAGE and t.get('rendered_mode')!=mode:
-                    return 6,'已有视频未确认是换景版。请先播放小样检查换景效果。',self.open_sample if t.get('sample') else self.sample_btn
-                if t.get('check'):return 11,'已通过预检。需要投稿时进入「投稿核验」，核对后再决定是否上传。',self.nav[2]
-                return 8,'成片已保存。点「播放成片」检查效果，想投稿再进入「标题与封面」。',self.to_art
-            if mode==c.STAGE and not stage.scene(t):
-                tip='选择本地背景或点「自动画背景」。'
-                if stage.method(t)==stage.BOX:tip+='用「调整取景」框住主播，框外显示所选背景。'
-                return 4,tip,self.scene_ai
-            if mode in c.ILLUSTRATED:
-                try:scenes.validate(t)
-                except ValueError as e:return 4,str(e),self.board_btn
-            if stage.needs_lyrics(t) and not t.get('subtitle'):
-                if not t['song']:return 5,'先补歌名再找歌词。已有单曲字幕可以直接导入。',self.identify_btn
-                return 5,'点「一键对歌词」，听着合拍就保存。换版本或导入字幕在「更多」里。',self.lyric_search
-            if not t.get('sample'):
-                if t.get('intro_enabled'):return 6,'点「试听前置与衔接」检查精彩片段和正片开头。点「选段」可以换片段。',self.sample_btn
-                if not stage.needs_lyrics(t):return 6,'直播原画不加字幕，跳过第 5 步。先试听切点，再生成带声小样。',self.sample_btn
-                if stage.method(t)==stage.BOX:return 6,'可先点「调整取景」避开弹幕和旧字幕，再生成 8 秒带声小样。',self.sample_btn
-                return 6,'生成 8 秒带声小样核对效果。歌词不同步可点「一键对歌词」。',self.sample_btn
-            return 7,'先点「播放小样」核对效果，满意后点「导出'+mode+'」。',self.render_btn
-        if i==1:
-            if not t['song']:return 8,'先核对演唱者，填写歌名。',self.song2
-            if not t['title'] and t.get('titles'):return 8,'点击左侧候选标题即可采用，也可以在「首选标题」里直接输入。',self.titles
-            if not t['title']:return 8,'用本地标题、DeepSeek 或自己填写，任选一种。请核对歌名和原唱。',self.copy_btn
-            if not t['original']:return 8,'请填写原唱或点「补原唱」，核实后继续。',self.credit_btn
-            if not t['cover']:
-                policy=c.art_policy(t)
-                if policy==c.LOCAL:return 9,'点右侧按钮导入做好的封面，可用 JPG 或 PNG。',self.import_btn
-                if policy in (c.BACKGROUND,c.COMPOSE) and not t['ref']:
-                    return 9,'先选人物原图，再合成封面。已有完整封面也可直接导入。',self.ref_btn
-                if policy==c.COMPOSE and not t['background']:return 9,'选择背景图，再点「在本机合成封面」。',self.bg_btn
-                return 9,'按所选方式制作封面，或直接导入完整封面。两种方式选一种即可。',self.generate_btn
-            if not t['video']:return 7,'封面已选。回到「切点与正片」导出视频，或在「投稿核验」选择已有成片。',self.nav[0] if t['source'] else self.nav[2]
-            if t['statement']==c.STATEMENTS[0]:return 9,'核对标题和封面，按实际情况选择创作声明。',self.fields['statement']
-            if not c.can_draft(t,self.cfg):return 10,'可另存投稿包手动上传，或在主播管理中填写 B 站昵称启用填稿。',self.package_btn
-            return 10,'点「查看投稿资料」进入预检。需要独立文件夹时可另存投稿包。',self.to_draft
-        if not c.can_draft(t,self.cfg):return 10,'在「主播投稿设置」填写 B 站昵称启用填稿，或另存投稿包手动上传。',self.post_settings
-        if not t['video']:return 7,'还没有成片。先导出正片，或点「换成片」选择已有视频。',self.file_btn
-        if not all((t['song'],t['title'],t['original'])):return 8,'请到「标题与封面」补齐歌名、原唱和标题。',self.nav[1]
-        if not t['cover']:return 9,'请到「标题与封面」制作封面，或在这里点「换封面」。',self.cover_btn
-        if t['statement']==c.STATEMENTS[0]:return 10,'按实际情况选择创作声明，再离线预检。',self.statement2
-        if not t.get('check'):return 10,'核对文件、标题和创作声明，再点「离线预检」。这一步不会上传。',self.check_btn
-        return 11,'可选。核对账号和内容后再决定是否上传并填稿，最后由你在网页发布。',self.fill_btn
 
     def release(self):
         if not self.t or not c.can_release(self.t) or self.busy:return
@@ -1418,44 +1176,15 @@ class Studio(QMainWindow,Production):
         self.store.save(t['id'],t)
         self.tasks.insert(0,t)
         self.refresh_list(0)
-        parent=self.nodes[t['id']].parent()
-        if parent:
-            parent.setExpanded(True)
-            self.list.scrollToItem(self.nodes[t['id']])
 
     def duplicate(self):
         if not self.t:return
+        from .agent import project_name
         t=copy.deepcopy(self.t)
-        for k in ('snap','check','agent_run','agent_checkpoint'): t.pop(k,None)
+        t['project_name']=project_name(t)[:84]+' · 副本'
+        for k in ('snap','check','agent_run','agent_checkpoint','pinned'): t.pop(k,None)
         t.update(id=c.task()['id'],state='待编辑',locked=False,job='',log=[],message='新版本，请核对文件并另存投稿包。',bv='')
         self.new(t)
-
-    def remove(self):
-        if not self.t:return
-        if any(v['parent_id']==self.t['id'] for v in self.tasks):
-            return self.warn('录播下还有单曲，请先移除对应单曲记录。')
-        if self.busy or self.t['state'] in c.ACTIVE:
-            return self.warn('仍在上传或核验，请等任务结束后再移除。')
-        confirm=f"移除「{self.t['song'] or Path(self.t['source']).stem}」的本地记录？录播、成片、封面和站内稿件都将保留。"
-        if c.can_release(self.t):
-            confirm+='\n该版本曾进入填稿。请确认尚未发布，且网页已关闭或已放弃填稿。移除后将停止本机跟踪。'
-        if ask(self,'移除本地记录',confirm):
-            self.pending.stop()
-            if c.can_release(self.t):c.release_unpublished(self.t)
-            self.store.archive(self.t)
-            self.tasks.remove(self.t)
-            self.t=None
-            self.refresh_list(0)
-
-    def undo_remove(self):
-        if self.busy:return
-        t=self.store.last_removed()
-        if not t:return
-        if not ask(self,'恢复本地记录','恢复「'+(t['song'] or Path(t['source']).name)+'」？仅恢复本机项目，不操作网页。'):return
-        self.persist()
-        self.store.restore(t)
-        self.tasks.insert(0,t)
-        self.refresh_list(0)
 
     def update_task(self,**kw):
         if 'candidates' in kw:
@@ -1924,16 +1653,14 @@ class Studio(QMainWindow,Production):
         self.store.save_many((t['id'],t) for t in [*created,src])
         self.tasks.extend(created)
         self.refresh_list(self.tasks.index(src))
-        self.nodes[src['id']].setExpanded(True)
-        if self.sidebar.isHidden():self.show_projects(True)
+        self.chat.expand_project=src['id']
         self.say(f'已在本场录播下新建 {len(created)} 首单曲，{sum(not t["song"] for t in created)} 首待识曲。点击左侧单曲试听。')
         return created
 
     def open_segment(self,seg,number=None):
         child=self.existing().get(c.interval(seg))
         if child:
-            self.nodes[self.t['id']].setExpanded(True)
-            self.list.setCurrentItem(self.nodes[child['id']])
+            self.select_project(child['id'])
         else:self.new(self.make_clip(seg,number))
 
     def use_segment(self):
@@ -2607,7 +2334,7 @@ class Studio(QMainWindow,Production):
         event.accept()
 
 
-def main(window_class=Studio):
+def main(window_class):
     app=QApplication(sys.argv)
     app.setStyle('Fusion')
     app.setStyleSheet(STYLE)
@@ -2615,7 +2342,7 @@ def main(window_class=Studio):
     c.HOME.mkdir(exist_ok=True,parents=True)
     lock=QLockFile(str(c.HOME/'studio.lock'))
     if not lock.tryLock(100):
-        QMessageBox.information(None,'声帧','声帧已运行。切换版本时，请先关闭原窗口再启动。')
+        QMessageBox.information(None,'声帧','声帧 Agent 已运行，请切换到已打开的窗口。')
         return
     def on_error(cls,exc,tb):
         traceback.print_exception(cls,exc,tb)
@@ -2629,7 +2356,3 @@ def main(window_class=Studio):
         Thread(target=remove_installed_downloads,args=(c.ROOT,),daemon=True).start()
     app.exec()
     lock.unlock()
-
-
-if __name__=='__main__':
-    main()

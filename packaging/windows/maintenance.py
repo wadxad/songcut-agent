@@ -143,7 +143,7 @@ def migrate(home, previous, enabled):
     if old == projects or (projects/"studio.db").exists() or (config/"settings.db").exists():
         return
     if (old/"studio.lock").exists() or not regular(previous) or not regular(old):
-        raise ValueError("原目录不可用或工作台仍在运行。")
+        raise ValueError("原目录不可用或 Agent 仍在运行。")
     with tempfile.TemporaryDirectory(dir=home/"cache"/"temp") as tmp:
         temp = Path(tmp)
         new, settings = temp/"projects", temp/"config"

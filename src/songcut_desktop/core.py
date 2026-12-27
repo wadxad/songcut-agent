@@ -202,20 +202,40 @@ class Store:
                 self.conn.execute("delete from records where id='settings'")
         self.conn.commit()
 
-    def archive(self,t):
-        if t['state'] in ACTIVE:raise ValueError('正在上传或核验，请等待处理完成。')
-        with self.conn:
-            self.conn.execute('insert or replace into removed values (?,?)',(t['id'],encode(t)))
-            self.conn.execute('delete from records where id=?',(t['id'],))
+    def removed_projects(self):
+        return [json.loads(row[0]) for row in self.conn.execute(
+            'select data from removed order by rowid desc')]
 
-    def last_removed(self):
-        row=self.conn.execute('select data from removed order by rowid desc limit 1').fetchone()
-        return json.loads(row[0]) if row else None
+    def removed_count(self):
+        return self.conn.execute('select count(*) from removed').fetchone()[0]
 
-    def restore(self,t):
+    def archive_projects(self, projects):
+        # A whole recording and its clips move together or not at all.
+        ids={t['id'] for t in projects}
+        if any(t['state'] in ACTIVE or can_release(t) for t in projects):
+            raise ValueError('请等待上传或核验结束，待发布的项目请先在「投稿核验」中处理。')
         with self.conn:
-            self.conn.execute('insert into records values (?,?)',(t['id'],encode(t)))
-            self.conn.execute('delete from removed where id=?',(t['id'],))
+            for t in projects:
+                self.conn.execute('insert into removed values (?,?)',(t['id'],encode(t)))
+                if self.conn.execute('delete from records where id=?',(t['id'],)).rowcount!=1:
+                    raise ValueError('项目已变化，请刷新后重试。')
+            parents=self.conn.execute("select json_extract(data,'$.parent_id') from records")
+            if any(parent in ids for parent, in parents):
+                raise ValueError('录播下还有未选中的单曲，已取消本次删除。')
+
+    def restore_projects(self, ids):
+        removed={t['id']:t for t in self.removed_projects()}
+        keys=set(ids)
+        if not keys.issubset(removed):
+            raise ValueError('回收站已变化，请重新选择。')
+        keys.update(removed[key]['parent_id'] for key in list(keys)
+                    if removed[key]['parent_id'] in removed)
+        items=[removed[key] for key in removed if key in keys]
+        with self.conn:
+            for t in reversed(items):
+                self.conn.execute('insert into records values (?,?)',(t['id'],encode(t)))
+                self.conn.execute('delete from removed where id=?',(t['id'],))
+        return items
 
     def save(self, key, value):
         self.save_many([(key,value)])

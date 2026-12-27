@@ -24,7 +24,7 @@ static class Start {
                 if (p.WaitForExit(3500) && p.ExitCode!=0) throw new Exception("启动自检失败。");
             }
         } catch (Exception e) {
-            MessageBox.Show("工作台启动失败。请运行安装器，选择原目录修复。\n"+e.Message,"声帧 Agent");
+            MessageBox.Show("Agent 启动失败。请运行安装器，选择原目录修复。\n"+e.Message,"声帧 Agent");
         }
     }
 }

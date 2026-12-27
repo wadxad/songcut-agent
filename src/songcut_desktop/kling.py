@@ -222,7 +222,7 @@ def generate(cfg,prompt,ratio,ref,record):
     if not selected(cfg):raise ValueError('未选择可灵。')
     client=Client()
     tool='image_to_image' if ref else 'text_to_image'
-    payload=dict(model=MODEL,arguments=parameters(client.spec,tool,prompt,ratio),rationale='声帧歌切工作台制作单张歌曲配图')
+    payload=dict(model=MODEL,arguments=parameters(client.spec,tool,prompt,ratio),rationale='声帧 Agent制作单张歌曲配图')
     if ref:payload['inputs']=[dict(name='image_1',inputType='URL',url=upload(client,Path(ref)))]
     if float(client.call('query_membership_and_credits')['availableRemainCredits'])<=0:raise ValueError('可灵灵感值不足。')
     gid=None

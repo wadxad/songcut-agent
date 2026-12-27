@@ -1,0 +1,429 @@
+"""Agent project navigation and local, reversible project management."""
+import sqlite3
+
+from PySide6.QtCore import Qt, QSignalBlocker
+from PySide6.QtWidgets import (
+    QDialog, QHeaderView, QLabel, QLineEdit, QMenu, QTreeWidget, QTreeWidgetItem,
+    QVBoxLayout, QWidget,
+)
+
+from . import agent, core as c
+from .design import ProjectItem, ProjectTree, ask, button, row, symbol
+
+KEY = Qt.UserRole
+KINDS = {'recording': '录播', 'clip': '单曲', 'product': '成品'}
+
+
+def ordered(tasks):
+    return sorted(tasks, key=lambda t: (not t.get('pinned', False),
+                                        t.get('suggested', t)['start'] if t['parent_id'] else -1))
+
+
+def recycle_dialog(host, removed):
+    dialog = QDialog(host)
+    dialog.setWindowTitle('项目回收站')
+    dialog.resize(620, 460)
+    box = QVBoxLayout(dialog)
+    box.addWidget(QLabel('勾选需要恢复的项目。若所属录播也在回收站，会一并恢复。'))
+    tree = QTreeWidget()
+    tree.setHeaderLabels(['项目名称', '类型', '主播', '状态'])
+    tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+    tree.setRootIsDecorated(False)
+    tree.setAlternatingRowColors(True)
+    box.addWidget(tree)
+    items = {}
+    for t in removed:
+        item = QTreeWidgetItem([agent.project_name(t), KINDS[t['kind']], c.byline(t), t['state']])
+        item.setToolTip(0, agent.project_name(t)+'\n'+t['source'])
+        item.setCheckState(0, Qt.Unchecked)
+        items[t['id']] = item
+        tree.addTopLevelItem(item)
+
+    def selected():
+        return [key for key,item in items.items() if item.checkState(0)==Qt.Checked]
+
+    def update():
+        count = len(selected())
+        restore.setText(f'恢复选中 ({count})')
+        restore.setEnabled(count > 0)
+
+    def toggle():
+        state = Qt.Unchecked if len(selected())==len(items) else Qt.Checked
+        with QSignalBlocker(tree):
+            for item in items.values():
+                item.setCheckState(0, state)
+        update()
+
+    restore = button('',dialog.accept,'primary')
+    tree.itemChanged.connect(update)
+    box.addLayout(row(button('全选 / 取消',toggle), 1,button('关闭',dialog.reject),restore))
+    update()
+    keys = selected() if dialog.exec()==QDialog.Accepted else []
+    dialog.deleteLater()
+    return keys
+
+
+class AgentTree(ProjectTree):
+    def __init__(self,chat):
+        super().__init__()
+        self.bindings = {Qt.Key_Delete: chat.delete_selected, Qt.Key_F2: chat.rename_selected,
+                         Qt.Key_Escape: chat.stop_manage}
+        self.toggle_all = chat.toggle_all
+
+    def mousePressEvent(self,event):
+        # In bulk mode the entire label toggles the box. Keep the branch arrow independent.
+        point = event.position().toPoint()
+        item = self.itemAt(point)
+        if (item and event.button()==Qt.LeftButton and self.isColumnHidden(1)
+                and self.visualItemRect(item).contains(point)):
+            if item.flags() & Qt.ItemIsUserCheckable:
+                self.setCurrentItem(item)
+                state = Qt.Unchecked if item.checkState(0)==Qt.Checked else Qt.Checked
+                item.setCheckState(0,state)
+            return
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self,event):
+        if event.key()==Qt.Key_A and event.modifiers()==Qt.ControlModifier:
+            self.toggle_all()
+        elif event.key() in self.bindings and not event.modifiers():
+            self.bindings[event.key()]()
+        else:
+            super().keyPressEvent(event)
+
+
+class ProjectsMixin:
+    def build_projects(self, side):
+        self.managing = False
+        self.undo_keys = []
+        self.items = {}
+        self.search = QLineEdit()
+        self.search.setObjectName('search')
+        self.search.setPlaceholderText('搜索项目、主播或状态')
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.filter)
+        side.addWidget(self.search)
+        self.count = QLabel('项目')
+        self.count.setObjectName('section')
+        self.fold = button('折叠', self.toggle_fold, 'railAction')
+        self.manage = button('管理', self.toggle_manage, 'railAction')
+        self.manage.setToolTip('勾选多个项目，批量移到回收站')
+        side.addLayout(row(self.count, 1, self.fold, self.manage))
+        tree = self.tree = AgentTree(self)
+        tree.setObjectName('tasks')
+        tree.setItemDelegateForColumn(0,ProjectItem(tree))
+        tree.setMouseTracking(True)
+        tree.setHeaderHidden(True)
+        tree.setColumnCount(2)
+        tree.header().setStretchLastSection(False)
+        tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        tree.header().setSectionResizeMode(1, QHeaderView.Fixed)
+        tree.header().setMinimumSectionSize(28)
+        tree.setColumnWidth(1,32)
+        tree.setIndentation(15)
+        tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        tree.currentItemChanged.connect(self.select)
+        tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        tree.customContextMenuRequested.connect(self.context_menu)
+        tree.itemChanged.connect(self.mark_family)
+        tree.itemExpanded.connect(self.fold_label)
+        tree.itemCollapsed.connect(self.fold_label)
+        side.addWidget(tree,1)
+        self.bulk = QWidget()
+        self.all_btn = button('全选',self.toggle_all,'railAction')
+        self.delete_btn = button('删除',self.delete_selected,'trashAction')
+        line = row(self.all_btn,1,self.delete_btn)
+        line.setContentsMargins(0,0,0,0)
+        self.bulk.setLayout(line)
+        self.bulk.hide()
+        side.addWidget(self.bulk)
+        self.trash = button('回收站',self.restore_removed,'plain')
+        self.trash.setIcon(symbol('remove'))
+        self.trash.setToolTip('恢复已删除的项目和对话')
+        self.undo = button('撤销删除',lambda:self.restore_removed(self.undo_keys),'railAction')
+        self.undo.hide()
+        side.addLayout(row((self.trash,1),self.undo))
+
+    def select(self, item, previous):
+        if item and not self.managing and not self.host.busy:
+            self.host.select_project(item.data(0,KEY))
+            self.refresh(rebuild=False)
+
+    def update_project(self, t):
+        item = self.items.get(t['id'])
+        if item is None:
+            return
+        name = agent.project_name(t)
+        info = [name,KINDS[t['kind']],c.byline(t),t['state']]
+        detail = c.byline(t) or KINDS[t['kind']]
+        status = t['state']
+        if t['kind']=='recording':
+            status = f'{item.childCount()} 首单曲' if item.childCount() else '录播'
+        elif t['kind']=='clip':
+            detail = c.clock(t['start']).split('.')[0]
+            if status=='待编辑' and t.get('sample'):
+                status = '已有小样'
+        info.append(status)
+        with QSignalBlocker(self.tree):
+            item.setText(0, ('★ ' if t.get('pinned') else '')+name)
+            item.setToolTip(0,'  ·  '.join(filter(None,dict.fromkeys(info))))
+            if not self.managing:
+                item.setData(0,KEY+1,(item.text(0),detail,status))
+            item.setIcon(0,symbol('record' if t['kind']=='recording' else 'song','#beb4ff'))
+
+    def projects(self):
+        h = self.host
+        tree = self.tree
+        expanded = {k for k,v in self.items.items() if v.isExpanded()}
+        checked = set(self.checked()) if self.managing else set()
+        with QSignalBlocker(tree):
+            tree.clear()
+            self.items = {t['id']:QTreeWidgetItem() for t in h.tasks}
+            for t in ordered(h.tasks):
+                key = t['id']
+                item = self.items[key]
+                item.setData(0,KEY,key)
+                parent = self.items.get(t['parent_id'])
+                if parent:
+                    parent.addChild(item)
+                else:
+                    tree.addTopLevelItem(item)
+            for t in h.tasks:
+                key = t['id']
+                item = self.items[key]
+                self.update_project(t)
+                if self.managing:
+                    item.setCheckState(0,Qt.Checked if key in checked else Qt.Unchecked)
+                else:
+                    more = button('•••',lambda k=key:self.project_menu(k),'more')
+                    more.setToolTip('项目操作')
+                    more.setAccessibleName(agent.project_name(t)+' 的项目操作')
+                    more.setFocusPolicy(Qt.NoFocus)
+                    tree.setItemWidget(item,1,more)
+                item.setExpanded(key==self.expand_project or key in expanded)
+            self.expand_project = None
+            tree.setColumnHidden(1,self.managing)
+            self.filter()
+            if h.t:
+                item = self.items[h.t['id']]
+                if item.parent() and not self.managing:
+                    item.parent().setExpanded(True)
+                tree.setCurrentItem(item)
+                if not item.isHidden() and not self.managing:
+                    tree.scrollToItem(item)
+        self.manage.setVisible(bool(h.tasks))
+        self.fold.setVisible(any(v.childCount() for v in self.items.values()))
+        self.fold_label()
+        self.trash.setText(f'回收站    {h.store.removed_count()}')
+
+    def filter(self):
+        word = self.search.text().strip().casefold()
+        self.matches = set()
+        with QSignalBlocker(self.tree):
+            for i in range(self.tree.topLevelItemCount()):
+                parent = self.tree.topLevelItem(i)
+                match = word in parent.toolTip(0).casefold()
+                if match:
+                    self.matches.add(parent.data(0,KEY))
+                visible = match
+                for j in range(parent.childCount()):
+                    child = parent.child(j)
+                    show = match or word in child.toolTip(0).casefold()
+                    child.setHidden(not show)
+                    if show:
+                        self.matches.add(child.data(0,KEY))
+                    visible |= show
+                parent.setHidden(not visible)
+                if word and visible:
+                    parent.setExpanded(True)
+            if self.managing:
+                for k,item in self.items.items():
+                    if k not in self.matches:
+                        item.setCheckState(0,Qt.Unchecked)
+                        item.setFlags(item.flags() & ~Qt.ItemIsUserCheckable)
+                    else:
+                        item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+        self.count.setText(('匹配' if word else '项目')+f'    {len(self.matches)}')
+        self.fold_label()
+        self.update_batch()
+
+    def fold_label(self):
+        self.fold.setText('折叠' if any(i.isExpanded() and i.childCount() for i in self.items.values()) else '展开')
+
+    def toggle_fold(self):
+        if self.fold.text()=='折叠':
+            self.tree.collapseAll()
+        else:
+            self.tree.expandAll()
+
+    def set_management(self,enabled):
+        self.managing = enabled
+        self.bulk.setVisible(enabled)
+        self.manage.setText('完成' if enabled else '管理')
+        for widget in (self.top,self.column,self.new_btn,self.import_btn,self.requests):
+            widget.setEnabled(not enabled)
+
+    def toggle_manage(self):
+        self.set_management(not self.managing)
+        self.projects()
+        self.tree.setFocus()
+
+    def stop_manage(self):
+        if self.managing:
+            self.toggle_manage()
+
+    def checked(self):
+        return [k for k,item in self.items.items() if k in self.matches and item.checkState(0)==Qt.Checked]
+
+    def toggle_all(self):
+        if not self.managing:
+            self.toggle_manage()
+        state = Qt.Unchecked if len(self.checked())==len(self.matches) else Qt.Checked
+        with QSignalBlocker(self.tree):
+            for key in self.matches:
+                self.items[key].setCheckState(0,state)
+        self.update_batch()
+
+    def targets(self, keys):
+        return [t for t in self.host.tasks if t['id'] in keys or t['parent_id'] in keys]
+
+    def mark_family(self,item,column):
+        if not self.managing:
+            return
+        state = item.checkState(0)
+        with QSignalBlocker(self.tree):
+            for i in range(item.childCount()):
+                item.child(i).setCheckState(0,state)
+            if item.parent() and state==Qt.Unchecked:
+                item.parent().setCheckState(0,Qt.Unchecked)
+        self.update_batch()
+
+    def update_batch(self):
+        if not self.managing:
+            return
+        checked = set(self.checked())
+        count = len(self.targets(checked))
+        self.all_btn.setText('取消全选' if checked and checked==self.matches else '全选')
+        self.delete_btn.setText(f'删除 ({count})')
+        self.delete_btn.setEnabled(bool(count))
+
+    def rename_selected(self):
+        if not self.managing and self.host.t and self.host.t['id'] in self.matches:
+            self.submit('重命名项目')
+
+    def context_menu(self, pos):
+        item = self.tree.itemAt(pos)
+        if item:
+            self.project_menu(item.data(0,KEY),self.tree.viewport().mapToGlobal(pos))
+
+    def project_menu(self,key,pos=None):
+        h = self.host
+        if self.managing or h.busy or h.action or key not in self.items:
+            return
+        item = self.items[key]
+        self.tree.setCurrentItem(item)
+        if pos is None:
+            more = self.tree.itemWidget(item,1)
+            pos = more.mapToGlobal(more.rect().bottomLeft())
+        t = h.nodes[key]
+        menu = QMenu(self)
+        pin = menu.addAction('取消置顶' if t.get('pinned') else '置顶')
+        rename = menu.addAction('重命名项目\tF2')
+        folder = menu.addAction('打开目录')
+        duplicate = menu.addAction('复制为新版本') if t['kind']!='recording' else None
+        menu.addSeparator()
+        remove = menu.addAction(symbol('remove','#cb4256'),'删除项目\tDel')
+        result = menu.exec(pos)
+        menu.deleteLater()
+        if not result or h.t is not t or h.busy or h.action:
+            return
+        if result==pin:
+            t['pinned'] = not t.get('pinned')
+            h.persist()
+            self.projects()
+        elif result==rename:
+            self.submit('重命名项目')
+        elif result==folder:
+            h.open_dir()
+        elif result==duplicate:
+            h.duplicate()
+            self.search.clear()
+            self.refresh()
+        elif result==remove:
+            self.delete_projects({key})
+
+    def delete_selected(self):
+        if self.managing:
+            self.delete_projects(set(self.checked()))
+        elif self.host.t and self.host.t['id'] in self.matches:
+            self.delete_projects({self.host.t['id']})
+
+    def delete_projects(self, keys):
+        h = self.host
+        if not keys or h.busy or h.action:
+            return
+        if getattr(h,'polling',False):
+            return h.warn('正在核验投稿，请稍后重试。')
+        targets = self.targets(keys)
+        if not targets:
+            return
+        for t in targets:
+            if t['state'] in c.ACTIVE or c.can_release(t):
+                return h.warn(f'「{agent.project_name(t)}」正在上传、核验或等待发布。请先在「投稿核验」处理。此次没有删除任何项目。')
+        names = [agent.project_name(t) for t in targets if t['id'] in keys]
+        extra = len(targets)-len(names)
+        message = '、'.join(f'「{name}」' for name in names[:3])
+        if len(names)>3:
+            message += f' 等 {len(names)} 个选中项目'
+        if extra:
+            message += f'\n另含所选录播下的 {extra} 个关联单曲。'
+        message += f'\n共 {len(targets)} 个项目移到回收站，可恢复项目和对话。\n保留原录播、成片、封面和 B 站稿件。'
+        if not ask(h,'删除本地项目',message):
+            return
+        if h.busy or h.action or getattr(h,'polling',False):
+            return h.warn('项目状态正在更新，未删除任何项目，请稍后重试。')
+        h.persist()
+        deleted = {t['id'] for t in targets}
+        current = h.t['id'] if h.t else ''
+        parent = h.t['parent_id'] if h.t else ''
+        try:
+            h.store.archive_projects(targets)
+        except (sqlite3.Error,ValueError) as exc:
+            return h.warn(str(exc))
+        self.undo_keys = [t['id'] for t in targets]
+        self.undo.show()
+        h.tasks[:] = [t for t in h.tasks if t['id'] not in deleted]
+        if current in deleted:
+            h.t = None
+        preferred = current if current not in deleted else parent
+        index = next((i for i,t in enumerate(h.tasks) if t['id']==preferred),0)
+        h.refresh_list(index)
+        self.set_management(False)
+        self.refresh()
+        if not self.matches:
+            self.search.clear()
+        self.tree.setFocus()
+
+    def restore_removed(self,keys=None):
+        h = self.host
+        if h.busy or h.action:
+            return
+        removed = h.store.removed_projects()
+        if not removed:
+            return h.warn('回收站为空。删除的本地项目会保留在这里。')
+        if keys is None:
+            keys = recycle_dialog(h,removed)
+        if not keys or h.busy or h.action:
+            return
+        h.persist()
+        try:
+            restored = h.store.restore_projects(keys)
+        except (sqlite3.Error,ValueError) as exc:
+            return h.warn(str(exc))
+        self.undo_keys = []
+        self.undo.hide()
+        h.tasks[:0] = restored
+        h.refresh_list(next(i for i,t in enumerate(h.tasks) if t['id']==keys[0]))
+        self.search.clear()
+        self.set_management(False)
+        self.refresh()

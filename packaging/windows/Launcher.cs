@@ -11,12 +11,12 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Songcut Agent")]
 [assembly: AssemblyProduct("Songcut Agent")]
-[assembly: AssemblyDescription("声帧 · 本地歌切工作台")]
+[assembly: AssemblyDescription("声帧 Agent · 本地歌切")]
 
 class Launcher : Form {
 #if OFFLINE
     const string Edition = "离线版";
-    const string HelpText = "已内置 Python、音视频工具和分段模型，安装无需联网。\n请预留 3 GB 空间。安装完成后自动打开工作台。";
+    const string HelpText = "已内置 Python、音视频工具和分段模型，安装无需联网。\n请预留 3 GB 空间。安装完成后自动打开 Agent。";
     const string Failure = "离线安装或自检失败。请检查剩余空间并核对安装包的 SHA-256。";
     const bool Offline = true;
 #else
@@ -174,7 +174,7 @@ class Launcher : Form {
         if (File.Exists(Path.Combine(Home,"projects","studio.lock")) ||
             (Import && (File.Exists(Path.Combine(Previous,"projects","studio.lock")) ||
               File.Exists(Path.Combine(Previous,"studio.lock")))))
-            throw new Exception("请先关闭正在运行的工作台，再安装或迁移。");
+            throw new Exception("请先关闭正在运行的 Agent，再安装或迁移。");
         bool rebuild=!Ready() || repair || Offline;
         if (rebuild && new DriveInfo(Path.GetPathRoot(Home)).AvailableFreeSpace<3L*1024*1024*1024)
             throw new Exception("目标磁盘剩余空间不足 3 GB。");
@@ -190,7 +190,7 @@ class Launcher : Form {
             bool activated=false;
             Directory.CreateDirectory(stage);
             try {
-                update(2,"正在解压内置 Python 和工作台…");
+                update(2,"正在解压内置 Python 和 Agent…");
                 using (var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
                 using (var zip=new ZipArchive(data,ZipArchiveMode.Read)) zip.ExtractToDirectory(stage);
 #if OFFLINE
@@ -225,7 +225,7 @@ class Launcher : Form {
         Directory.CreateDirectory(Legacy);
         Save(Locator,Home);
         try {Run(Target,"setup_runtime.py cleanup",update);} catch (Exception e) {WriteLog(e.Message);}
-        update(100,"工作台已就绪");
+        update(100,"Agent 已就绪");
     }
 
     static void InstallStarter() {
@@ -269,7 +269,7 @@ class Launcher : Form {
             await Task.Run(()=>Prepare(UpdateStatus,repair));
             if (shortcut.Checked) {
                 try { Shortcut(); }
-                catch(Exception) { MessageBox.Show("未能创建桌面快捷方式。可再次双击本程序打开工作台。"); }
+                catch(Exception) { MessageBox.Show("未能创建桌面快捷方式。可再次双击本程序打开 Agent。"); }
             }
             await Task.Run((Action)Launch);
             busy=false;

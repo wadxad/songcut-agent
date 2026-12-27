@@ -42,7 +42,7 @@ def clip_policy(request):
     if "sample" in tools:
         return {"tool":"sample"}
     if not state.get("已有小样"):
-        return {"tool":"ask","message":"小样所需素材还不完整，请在工作台检查画面和字幕。"}
+        return {"tool":"ask","message":"小样所需素材还不完整，请在「项目工具」检查画面和字幕。"}
     if "cover" in tools:
         return {"tool":"cover"}
     return {"tool":"finish","message":"请先播放小样核对音画。可说“导出正片”，或说“继续制作”确认导出并准备投稿。"}

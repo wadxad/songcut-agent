@@ -459,26 +459,6 @@ def logo():
     return p
 
 
-class Intro(QFrame):
-    def __init__(self,studio):
-        super().__init__()
-        self.setMinimumHeight(245)
-        lay=QVBoxLayout(self)
-        lay.setContentsMargins(35,32,35,32)
-        lay.setSpacing(14)
-        title=label('从一场录播开始')
-        title.setStyleSheet('font-size:28px; font-weight:700; color:white;')
-        text=label('跟着数字做。不知道点哪里，就点「定位这一步」。')
-        text.setStyleSheet('color:#e1dcff;font-size:14px;')
-        arrange(lay,[1,title,text,1,row(button('导入录播',studio.add_source,'primary',step=1),
-                    button('已有成品，跳到第 8 步',studio.add_product),1),1])
-
-    def paintEvent(self,event):
-        q=QPainter(self)
-        backdrop(q,self.width(),self.height(),.78)
-        q.end()
-
-
 def label(text,kind='',wrap=False):
     obj=QLabel(text)
     obj.setTextFormat(Qt.PlainText)
