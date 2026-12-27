@@ -36,13 +36,13 @@ Get-FileHash -Algorithm SHA256 .\Songcut-Agent-*-win-x64-*.exe
 - **排查安装日志**　在资源管理器地址栏输入 `%LOCALAPPDATA%\SongcutAgent`，打开 `setup.log`。对外反馈前请遮盖用户名、目录等个人信息。
 
 ```powershell
-.\Songcut-Agent-1.0.1-win-x64-Online.exe --models
-.\Songcut-Agent-1.0.1-win-x64-Offline.exe --repair
+.\Songcut-Agent-1.0.2-win-x64-Online.exe --models
+.\Songcut-Agent-1.0.2-win-x64-Offline.exe --repair
 ```
 
 ## 数据、更新与卸载
 
-- **在线更新**　结束当前任务，点击左下角「检查更新」。仅在点击后查询 GitHub 最新稳定版。选择安装包并确认，下载到 `%LOCALAPPDATA%\SongcutAgent\updates`。大小和 SHA-256 与 GitHub 发布信息一致后，才会询问是否关闭工作台并打开安装器。选择「否」可留待稍后安装。
+- **在线更新**　结束当前任务，点击左下角「检查更新」。仅在点击后查询 GitHub 最新稳定版。选择安装包并确认，下载到 `%LOCALAPPDATA%\SongcutAgent\updates`。如 GitHub API 暂时不可用，程序会读取本仓库最新正式版的跳转地址与 SHA256SUMS.txt，并按下载响应提供的大小进行检查。文件大小和 SHA-256 校验通过后，才会询问是否关闭工作台并打开安装器。选择「否」可留待稍后安装。
 - **离线更新**　在联网电脑下载新版 Offline.exe 和校验文件，复制到目标电脑，核对后关闭旧版，运行新版安装器。两种更新方式都建议勾选「创建桌面快捷方式」，然后点击「安装并启动」。新旧版本分开安装，公用开源桌面版的项目和本机设置。旧安装包仍会打开旧版，请从更新后的快捷方式启动。重要项目建议先备份。
 - 运行环境位于 `%LOCALAPPDATA%\SongcutAgent\runtime`。下载缓存位于同级 `downloads` 目录。安装器不会替换系统 Python 或写入系统环境变量。
 - 只想移除软件时，关闭程序后可以移除快捷方式、安装器、`runtime`、`updates` 和 `downloads`。请保留它们的父目录，里面还有项目、聊天、密钥和登录资料。`%LOCALAPPDATA%\SongcutStudio\models` 中的模型缓存可能同时供源码版使用。
@@ -56,6 +56,6 @@ Get-FileHash -Algorithm SHA256 .\Songcut-Agent-*-win-x64-*.exe
 .\.venv\Scripts\python.exe -B -X utf8 packaging\windows\build.py
 ```
 
-构建时同步更新 pyproject.toml 和 src/songcut_desktop/__init__.py 的版本。脚本准备离线依赖与两个模型，输出两个 EXE 和 SHA256SUMS.txt。保留脚本生成的文件名，使用 `v主版本.次版本.补丁号` 标签发布正式版。更新器只接受带 SHA-256 摘要的同名 GitHub 发布资产。
+构建时同步更新 pyproject.toml 和 src/songcut_desktop/__init__.py 的版本。脚本准备离线依赖与两个模型，输出两个 EXE 和 SHA256SUMS.txt。保留脚本生成的文件名，使用 `v主版本.次版本.补丁号` 标签发布正式版。两个 EXE 均须提供 SHA-256 摘要。请在草稿中上传并核对两个 EXE 和 SHA256SUMS.txt 后再公开发布。
 
 安装器的 `--check` 参数会在当前用户目录安装或校验运行环境，准备模型并用空白临时工作区启动自检，不创建快捷方式。退出码 0 表示自检及模型准备完成，1 表示安装或自检失败，2 表示存在未准备好的模型。上面的修复命令请按实际下载的版本和文件名替换，在线版和离线版均支持这两个参数。

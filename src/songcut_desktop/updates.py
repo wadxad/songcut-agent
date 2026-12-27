@@ -1,5 +1,6 @@
 """User-initiated updates from the public stable Windows release."""
 import hashlib
+from http.client import HTTPException
 import json
 from pathlib import Path
 import re
@@ -12,6 +13,8 @@ from . import __version__
 REPO = "wadxad/songcut-agent"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 BASE = f"https://github.com/{REPO}/releases/download"
+RELEASES = f"https://github.com/{REPO}/releases"
+VERSION = r"v([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6})"
 EDITIONS = {"Online": "在线安装版", "Offline": "离线安装版"}
 
 
@@ -19,18 +22,47 @@ def read_url(url):
     return urlopen(Request(url, headers={"User-Agent": "Songcut-Agent/"+__version__}), timeout=25)
 
 
+def public_release():
+    """Resolve GitHub's stable release redirect without an API token or quota."""
+    with read_url(RELEASES+"/latest") as response:
+        match = re.fullmatch(re.escape(RELEASES+"/tag/")+VERSION, response.geturl())
+    if not match:
+        raise ValueError("无法核实 GitHub 最新稳定版地址。")
+    version = match[1]
+    return {"tag_name": "v"+version}
+
+
+def public_assets(version):
+    prefix = f"{BASE}/v{version}/"
+    with read_url(prefix+"SHA256SUMS.txt") as response:
+        if not response.geturl().startswith("https://"):
+            raise ValueError("校验文件需要 HTTPS。")
+        lines = response.read(16384).decode("ascii").splitlines()
+    assets = []
+    for edition in EDITIONS:
+        name = f"Songcut-Agent-{version}-win-x64-{edition}.exe"
+        hashes = [line[:64] for line in lines if re.fullmatch(r"[0-9a-f]{64}  "+re.escape(name), line)]
+        if len(hashes) == 1:
+            assets.append(dict(name=name, state="uploaded", digest="sha256:"+hashes[0], size=None))
+    return assets
+
+
 def latest():
-    with read_url(API) as result:
-        release = json.loads(result.read(1024*1024))
+    try:
+        with read_url(API) as result:
+            release = json.loads(result.read(1024*1024))
+    except (OSError, HTTPException, ValueError):
+        release = public_release()
     if release.get("draft") or release.get("prerelease"):
         return None
-    match = re.fullmatch(r"v([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6})", release["tag_name"])
+    match = re.fullmatch(VERSION, release["tag_name"])
     if not match:
         raise ValueError("发布版本号格式有误。")
     version = match[1]
     if tuple(map(int, version.split("."))) <= tuple(map(int, __version__.split("."))):
         return None
-    assets = {a["name"]: a for a in release["assets"] if a.get("state") == "uploaded"}
+    entries = release["assets"] if "assets" in release else public_assets(version)
+    assets = {a["name"]: a for a in entries if a.get("state") == "uploaded"}
     choices = {}
     for edition, title in EDITIONS.items():
         name = f"Songcut-Agent-{version}-win-x64-{edition}.exe"
@@ -39,10 +71,11 @@ def latest():
         asset = assets[name]
         size = asset["size"]
         digest = asset.get("digest") or ""
-        if not (0 < size < 2**31 and re.fullmatch(r"sha256:[0-9a-f]{64}", digest)):
+        if not ((size is None or 0 < size < 2**31) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest)):
             continue
         url = f"{BASE}/v{version}/{name}"
-        choices[f"{title}    {size/1e6:.1f} MB"] = (url, name, size, digest[7:])
+        label = f"{title}    {size/1e6:.1f} MB" if size else title
+        choices[label] = (url, name, size, digest[7:])
     if not choices:
         raise ValueError("新版缺少带 SHA-256 校验信息的 Windows 安装包。")
     return version, choices
@@ -58,6 +91,10 @@ def download(asset, directory, progress):
         with read_url(url) as response, path.open("wb") as out:
             if not response.geturl().startswith("https://"):
                 raise ValueError("更新下载需要 HTTPS。")
+            if size is None:
+                size = int(response.getheader("Content-Length") or 0)
+                if not 0 < size < 2**31:
+                    raise ValueError("无法核实安装包大小。")
             while chunk := response.read(512*1024):
                 if out.tell()+len(chunk) > size:
                     raise ValueError("下载文件过大。")

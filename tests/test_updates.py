@@ -15,6 +15,27 @@ class Response(io.BytesIO):
 
 
 class Updates(unittest.TestCase):
+    def test_public_release_when_rate_limited(self):
+        name = "Songcut-Agent-2.0.0-win-x64-Online.exe"
+        checksum = hashlib.sha256(b"test").hexdigest()
+        page = Response()
+        page.geturl = lambda: updates.RELEASES+"/tag/v2.0.0"
+        sums = Response(f"{checksum}  {name}\r\n".encode())
+        data = Response(b"test")
+        data.getheader = lambda key: "4"
+        with patch.object(updates, "read_url", side_effect=[OSError("403"), page, sums, data]):
+            version, choices = updates.latest()
+            self.assertEqual(version, "2.0.0")
+            asset, = choices.values()
+            with TemporaryDirectory() as tmp:
+                path = updates.download(asset, Path(tmp), lambda pct: None)
+                self.assertEqual(path.read_bytes(), b"test")
+
+    def test_unrelated_redirect_is_rejected(self):
+        with patch.object(updates, "read_url", side_effect=[OSError("403"), Response()]):
+            with self.assertRaises(ValueError):
+                updates.latest()
+
     def release(self, version="1.10.0", **extra):
         self.name = f"Songcut-Agent-{version}-win-x64-Offline.exe"
         asset = dict(name=self.name, state="uploaded", size=4,
