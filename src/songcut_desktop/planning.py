@@ -115,14 +115,21 @@ class PlannerMixin:
             self.remote_art = self.remote_direction and autocut.can_draw(self)
             self.plan_loop = clip_loop()
         else:
-            self.plan_loop = song_planner(lambda guide, request: providers.chat(cfg, guide, request),
-                                          max_turns=LIMIT)
+            previous = self.chat.previous_goals(goal)
+            def decide(guide,request):
+                return providers.chat(cfg,guide,dict(request,previous_goals=previous))
+            self.plan_loop = song_planner(decide,max_turns=LIMIT)
         self.next_plan()
 
     def plan_state(self):
         if not self.t or self.t['id'] != self.plan_project or self.t['locked']:
             raise ValueError('项目已改变或锁定，已停止规划。')
         context, tools = snapshot(self.t, self.tasks, self.existing(), self.plan_picks, self.cfg)
+        target=agent.TARGET.search(self.plan_goal)
+        if self.t['kind']=='recording' and target and (target[1] or target[2] or
+                c.re.search('识别|歌名|重查|复核|识曲',self.plan_goal)):
+            # A per-song request must never fall through to a recording-wide tool.
+            tools=[name for name in tools if name in ('show_candidates','count_candidates')]
         if self.clip_creation:
             allowed = {'plan_video','draw_board','cover','review_lyrics','sample','background','auto_intro'}
             tools = [name for name in tools if name in allowed]

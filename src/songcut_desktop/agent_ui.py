@@ -226,7 +226,10 @@ class SongPicker(QFrame):
         self.listen = button('试听 10 秒',self.preview,'audition',icon='play')
         self.create = button('建立项目',lambda:chat.submit('选'+ '、'.join(map(str,self.selected()))+'建项目'),'primary')
         hint = '按原编号选择，发送“候选歌曲”查看全部' if flags else '可多选，也可以回复“选 1、3”'
-        layout.addLayout(row(self.listen,caption(hint),1,self.create))
+        self.recheck = button('重查这首',lambda:chat.submit(f'第{tree.indexOfTopLevelItem(tree.currentItem())+1}首重新识别歌名'),'chipAction')
+        self.recheck.setEnabled(bool(visible))
+        self.recheck.setToolTip('仅重查高亮行的歌名，不受勾选和之前的识别结果影响')
+        layout.addLayout(row(self.listen,self.recheck,caption(hint),1,self.create))
         tree.currentItemChanged.connect(self.focus_song)
         tree.itemChanged.connect(self.update_count)
         tree.itemClicked.connect(self.toggle)
@@ -376,6 +379,10 @@ class Chat(ProjectsMixin, QFrame):
         header.addSpacing(6)
         self.project_tools = button('项目工具',self.tools_menu,'switch',icon='window')
         header.addWidget(self.project_tools)
+        self.attach = button('＋', self.menu,'attach')
+        self.attach.setFixedSize(32,32)
+        self.attach.setToolTip('添加素材或选择操作')
+        header.addWidget(self.attach)
         main.addWidget(top)
         center = QHBoxLayout()
         center.setContentsMargins(32, 0, 32, 0)
@@ -447,17 +454,14 @@ class Chat(ProjectsMixin, QFrame):
         self.input.setFixedHeight(62)
         self.input.submitted.connect(self.send)
         box.addWidget(self.input)
-        self.attach = button('＋', self.menu,'attach')
-        self.attach.setFixedSize(32,32)
-        self.attach.setToolTip('添加素材或选择操作')
-        self.mode = QComboBox()
-        self.mode.addItems(['本地指令','DeepSeek 辅助','自主规划 · DeepSeek'])
-        self.mode.activated.connect(self.opt_in)
-        self.mode.setToolTip('常用指令优先在本机解析。辅助模式建议一条指令，自主规划按工具结果逐步决策。')
+        self.cloud_allowed = False
+        self.goals = {}
+        self.planning_badge = button('自主规划', self.planning_info, 'chipAction')
+        self.planning_badge.setToolTip('直接说你的需求。常用操作在本机处理，复杂目标首次使用 DeepSeek 前会询问。')
         send = button('↑', self.send, 'send')
         send.setToolTip('发送 (Enter)')
         send.setFixedSize(36,36)
-        box.addLayout(row(self.attach,self.mode,1,send))
+        box.addLayout(row(self.planning_badge,1,send))
         body.addWidget(self.composer)
         body.addWidget(caption('Enter 发送    ·    Shift + Enter 换行    ·    上传前确认，最后由你在 B 站发布','sub',True))
         self.refresh()
@@ -467,27 +471,35 @@ class Chat(ProjectsMixin, QFrame):
         obj.setIcon(symbol(icon))
         return obj
 
-    def opt_in(self, i):
-        picks = self.picker.selected() if self.picker else []
-        if i:
-            from . import providers
-            try:
-                providers.key('deep')
-            except (OSError,ValueError):
-                self.mode.setCurrentIndex(0)
-                if ask(self.host,'使用自己的 DeepSeek 账号','自主规划和辅助理解需要你的 DeepSeek Key，费用由服务商向你的账号收取。打开设置？取消后可继续使用本地指令。'):
-                    self.host.editor(3)
-                return
-        if i==2 and not ask(self.host,'开启自主规划',
-                '本次运行中，常用指令仍直接执行。其他目标会连同当前项目的状态统计、待补字段和工具结果摘要发给 DeepSeek，每个目标最多 6 次规划请求，可能计费。请勿输入隐私信息。\n\n'
-                'Agent 可按需调用本地工具和筛选候选。千问复听需要发送候选音频，和联网识曲、拟标题、生图一样另行确认，可能计费。选歌、建项目和上传由你决定。继续？'):
-            self.mode.setCurrentIndex(0)
-        elif i==1 and not ask(self.host,'开启 DeepSeek 辅助',
-                '本次使用期间，无法在本机解析的消息会连同本项目最近 4 条用户消息、歌曲信息和制作状态发送给 DeepSeek，可能计费。请勿输入密钥等隐私信息。继续？'):
-            self.mode.setCurrentIndex(0)
-        self.refresh(False)
-        if self.picker and picks:
-            self.picker.restore_selection(picks)
+    def previous_goals(self,text):
+        history = self.goals.setdefault(self.project,[])
+        previous = history[-3:]
+        self.goals[self.project] = previous+[text[:400]]
+        return previous
+
+    def authorize_planning(self):
+        from . import providers
+        try:
+            providers.key('deep')
+        except (OSError,ValueError):
+            self.cloud_allowed=False
+            self.host.reply='复杂对话需要在「模型与路径设置」中配置 DeepSeek。现在可以直接说“自动歌切”“第二首重新识别歌名”或“帮助”。'
+            return False
+        if not self.cloud_allowed:
+            self.cloud_allowed=ask(self.host,'使用 DeepSeek 自主规划',
+                '本次运行中，复杂请求会把当前消息、同项目最近 3 条发给规划模型的请求、项目状态和工具摘要发给 DeepSeek，每个目标最多 6 次规划请求，可能计费。请勿输入密钥。\n\n'
+                '常用操作在本机理解。联网识曲、音频复听、生图、导出和上传另行确认。可以点击“自主规划”撤回本次授权。继续？')
+        if not self.cloud_allowed:
+            self.host.reply='未发送给 DeepSeek。仍可直接说“自动歌切”或“第二首重新识别歌名”。'
+        return self.cloud_allowed
+
+    def planning_info(self):
+        if self.cloud_allowed:
+            if ask(self.host,'自主规划','停止本次运行的 DeepSeek 对话授权并清除临时规划上下文？再次需要时会重新询问。'):
+                self.cloud_allowed=False
+                self.goals.clear()
+        elif ask(self.host,'自主规划','直接输入需求即可。常用操作会在本机理解，复杂对话首次调用 DeepSeek 时会征求同意。\n\n打开模型与路径设置？'):
+            self.host.editor(3)
 
     def tools_menu(self):
         t = self.host.t
@@ -512,7 +524,7 @@ class Chat(ProjectsMixin, QFrame):
             if t['kind'] == 'clip':
                 items += ['自主制作歌切','查看歌切方案','查看分镜','补画分镜','核对歌词时间轴','换个封面','生成背景','一键对歌词',
                           '自动判断精彩前置','调整精彩前置','关闭精彩前置']
-        self.popup(items + ['打开目录','帮助'],self.attach.mapToGlobal(self.attach.rect().topLeft()))
+        self.popup(items + ['打开目录','帮助'],self.attach.mapToGlobal(self.attach.rect().bottomLeft()))
 
     def popup(self, items, pos):
         menu = QMenu(self)
@@ -591,8 +603,8 @@ class Chat(ProjectsMixin, QFrame):
         else:
             title, intro = '检查投稿进度' if t['locked'] else '准备发布这首歌切', agent.summary(t).splitlines()[-1]
             placeholder = '输入“项目进度”查看当前状态…' if t['locked'] else '试试“生成标题”“投稿预检”或“发布视频”…'
-        if self.mode.currentIndex()==2 and t and not t['locked']:
-            placeholder = ('试试“自动歌切”，或“复核待定歌名，跳过已建项目”'
+        if t and not t['locked']:
+            placeholder = ('试试“自动歌切”，或“第二首重新识别歌名”'
                            if t['kind']=='recording' else '先看看还缺什么，准备好成片和投稿资料，先别上传')
         self.input.setPlaceholderText(placeholder)
         self.hello.setText(title)

@@ -256,9 +256,9 @@ class DesktopTests(unittest.TestCase):
             for name,_ in frames:self.assertFalse(examples.picture(name).isNull())
         with patch("requests.sessions.Session.request",side_effect=AssertionError("network")):
             with patch("songcut_desktop.agent_ui.ask",return_value=False):
-                w.chat.mode.setCurrentIndex(2)
-                w.chat.opt_in(2)
-                self.assertEqual(w.chat.mode.currentIndex(),0)
+                self.assertFalse(hasattr(w.chat,'mode'))
+                self.assertEqual(w.chat.planning_badge.text(),"自主规划")
+                self.assertFalse(w.chat.authorize_planning())
             self.assertTrue(w.save_settings())
             w.keys["deep"].setText("test-only-placeholder")
             self.assertTrue(w.save_settings())
@@ -296,6 +296,134 @@ class DesktopTests(unittest.TestCase):
             self.assertIn("https://platform.deepseek.com/api_keys",warn.call_args.args[0])
             save.assert_not_called()
             self.assertTrue(all(field.text()=="unsaved-placeholder" for field in w.keys.values()))
+
+    def dispute(self):
+        from songcut_desktop import recognition, providers
+        w=self.window()
+        source=self.folder/"fixture.bin"
+        source.write_bytes(b"synthetic metadata only")
+        parts=[dict(start=i*600000,end=i*600000+532000,song="" if i in (3,13,14,16) else "测试",
+                    recognition="待核" if i in (3,13,14,16) else "高把握",reason="fixture") for i in range(17)]
+        parts[1].update(start=950000,end=1482000,song="旧歌名",recognition="高把握 · 指纹命中 2 次",
+                        matches=[dict(song="旧歌名")]*2,probe_count=4)
+        parts[2].update(start=1500000)
+        root=self.core.task(kind="recording",source=str(source),identity=self.core.stamp(source),
+                            duration=10300000,end=10300000,candidates=parts)
+        w.new(root)
+        w.conversation()
+        self.enterContext(patch.object(recognition,"fingerprint_tools",return_value=("node",None)))
+        self.enterContext(patch.object(providers,"chat",side_effect=AssertionError("not a planner action")))
+        self.enterContext(patch.object(w,"retry_titles",side_effect=AssertionError("not a batch retry")))
+        return w,root,parts
+
+    def submit_wait(self,w,text):
+        w.chat.submit(text)
+        end=time.monotonic()+10
+        while w.busy and time.monotonic()<end:
+            time.sleep(.02)
+            self.app.processEvents()
+        self.assertFalse(w.busy)
+        self.assertFalse(w.action)
+        return w.reply
+
+    def test_single_high_confidence_recheck_and_confirm(self):
+        from songcut_desktop import recognition,title_review,autocut
+        w,t,parts=self.dispute()
+        t["auto_pick"]=autocut.pick_token(t)
+        self.submit_wait(w,"候选歌曲")
+        w.chat.picker.restore_selection([4])
+        with patch.object(title_review,"ask",return_value=True) as consent, \
+             patch.object(recognition,"fingerprint",return_value=dict(song="新歌名",artist="")) as sample:
+            result=self.submit_wait(w,"第二首重新识别歌名")
+        self.assertIn("第 2 首已确认为《新歌名》",result)
+        self.assertEqual(consent.call_count,2)
+        self.assertEqual(sample.call_count,5)
+        starts=[c.args[1] for c in sample.call_args_list]
+        self.assertTrue(all(950000<=x<=1482000-12000 for x in starts))
+        self.assertGreater(starts[-1]-starts[0],380000)
+        self.assertEqual([i for i,(a,b) in enumerate(zip(t["candidates"],parts)) if a!=b],[1])
+        self.assertEqual(w.chat.picker.songs.currentItem().text(0),"02")
+        self.assertEqual(w.chat.picker.selected(),[4])
+        self.assertTrue(autocut.awaiting_pick(t))
+        self.assertEqual(w.store.load()[1][0]["candidates"][1]["song"],"新歌名")
+
+    def test_conflicting_fingerprints_then_local_correction(self):
+        from songcut_desktop import recognition,title_review
+        w,t,parts=self.dispute()
+        with patch.object(title_review,"ask",return_value=True) as consent, \
+             patch.object(recognition,"fingerprint",side_effect=[
+                dict(song=s,artist="") for s in ["新歌名","新歌名","旧歌名","旧歌名","旧歌名"]]) as query:
+            reply=self.submit_wait(w,"第二首歌名识别错了")
+            self.assertIn("不同歌曲",reply)
+            self.assertIn("新歌名",reply)
+            self.assertEqual(parts,t["candidates"])
+            consent.assert_called_once()
+            self.submit_wait(w,"我听是新歌名")
+            self.assertEqual(query.call_count,5)
+        self.assertEqual(t["candidates"][1]["recognition"],"手动确认")
+        self.assertEqual(t["song_edits"],{"950000-1482000":"新歌名"})
+        self.assertEqual(recognition.retry_indices(t,[],()),[3,13,14,16])
+
+    def test_numbered_recheck_bounds_cancel_and_protection(self):
+        from songcut_desktop import recognition,title_review
+        w,t,parts=self.dispute()
+        with patch.object(title_review,"ask",return_value=False) as consent, \
+             patch.object(recognition,"fingerprint") as sample:
+            self.assertIn("找不到",self.submit_wait(w,"第18首重新识别歌名"))
+            self.submit_wait(w,"不要重新识别第二首")
+            consent.assert_not_called()
+            self.assertIn("已取消",self.submit_wait(w,"重新识别第2首"))
+            sample.assert_not_called()
+            self.assertEqual(t["candidates"],parts)
+        parts[1]["song_edited"]=True
+        with patch.object(title_review,"ask",return_value=True) as consent, \
+             patch.object(recognition,"fingerprint",return_value=dict(song="测试替代",artist="")):
+            self.assertIn("不会覆盖",self.submit_wait(w,"第二首重新识别歌名"))
+            consent.assert_called_once()
+        self.assertEqual(t["candidates"][1]["song"],"旧歌名")
+
+    def test_title_requests_and_compilation_filter(self):
+        from songcut_desktop import agent,recognition,selection
+        for text in ("第二首歌名识别错了","第二首重新识别歌名","请帮我重新识别第 2 段的歌名","重查编号2"):
+            self.assertEqual(agent.parse(text),("title_target",(2,"retry","")))
+        self.assertEqual(agent.parse("第十七首再识别一下歌名")[1][0],17)
+        self.assertEqual(agent.parse("第2、4首重新识别歌名")[1][1],"multiple")
+        self.assertEqual(agent.parse("第2首不是旧歌名，是新歌名")[1],(2,"correct","新歌名"))
+        self.assertEqual(agent.parse("复核待定歌名"),("retry_titles",None))
+        self.assertEqual(agent.parse("第2首")[0],"candidate")
+        name="示例歌手30分钟经典歌曲纯享合集"
+        self.assertFalse(selection.clean_title(name))
+        self.assertFalse(recognition.title_verified(dict(song=name,recognition="高把握")))
+        self.assertEqual(selection.clean_title("新歌名"),"新歌名")
+
+    def test_recheck_does_not_inherit_previous_matches(self):
+        from songcut_desktop import recognition,title_review
+        w,t,parts=self.dispute()
+        with patch.object(title_review,"ask",return_value=True), \
+             patch.object(recognition,"fingerprint",return_value=None):
+            result=self.submit_wait(w,"第二首重新识别歌名")
+            self.assertIn("证据不足",result)
+            self.assertNotIn("高把握",result)
+            self.assertEqual(parts,t["candidates"])
+        with patch.object(title_review,"ask",return_value=False):
+            self.submit_wait(w,"第2首改成《新歌名》")
+        self.assertEqual(t["candidates"][1]["song"],"旧歌名")
+
+    def test_single_mode_plans_only_after_approval(self):
+        from songcut_desktop import agent_ui,providers
+        w=self.window()
+        w.new(self.core.task(kind="recording",source="dummy.mkv",duration=100000,end=100000))
+        w.conversation()
+        with patch.object(providers,"key",return_value="placeholder"), \
+             patch.object(agent_ui,"ask",side_effect=[False,True]) as approve, \
+             patch.object(providers,"chat",return_value={"tool":"finish","args":{},"message":"你好"}) as chat:
+            self.submit_wait(w,"我想了解一下制作步骤")
+            chat.assert_not_called()
+            self.submit_wait(w,"我想了解一下制作步骤")
+            self.assertEqual(chat.call_args.args[2]["previous_goals"],[])
+            self.submit_wait(w,"那下一步呢")
+            self.assertEqual(chat.call_args.args[2]["previous_goals"],["我想了解一下制作步骤"])
+            self.assertEqual(approve.call_count,2)
 
     def test_chat_selection_and_reload(self):
         from songcut_desktop import selection

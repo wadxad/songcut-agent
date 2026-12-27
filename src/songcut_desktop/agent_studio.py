@@ -16,6 +16,7 @@ from . import performers
 from . import providers
 from . import recognition
 from . import selection
+from . import title_review
 from .agent_ui import Chat
 from .design import ask
 from .studio import ToolHost, main
@@ -156,6 +157,7 @@ class AgentStudio(PlannerMixin, ToolHost):
             return
         self.action = 'request'
         self.automatic_plan = False
+        self.focus_number = None
         self.auto_queue = []
         self.auto_batch = False
         self.step = None
@@ -176,6 +178,9 @@ class AgentStudio(PlannerMixin, ToolHost):
             if len(text) > 2000:
                 raise ValueError('请将消息缩短到 2000 字以内。')
             command = approved or agent.parse(text)
+            if not approved and self.t and self.t['kind']=='recording' and (not command or command[0]=='set' and command[1][0]=='song'):
+                command = title_review.follow_up(self,text) or command
+            self.title_focus = None
             if self.chat.picker and not command and c.re.fullmatch(r'\d+(?:\s*[,，、 ]\s*\d+)*',text):
                 command = agent.parse('选'+text)
             # Navigation and cancelled file pickers should not clutter the old project.
@@ -183,12 +188,11 @@ class AgentStudio(PlannerMixin, ToolHost):
                 self.chat.append('user', text)
             if command:
                 self.execute(*command)
-            elif self.chat.mode.currentIndex()==2:
-                self.start_plan(text)
-            elif self.chat.mode.currentIndex():
-                self.interpret(text)
-            else:
-                self.reply = '可以在输入框下方选择“自主规划”处理多步目标，或试试下面的说法。\n\n'+agent.HELP
+            elif self.chat.authorize_planning():
+                if self.t and not self.t['locked']:
+                    self.start_plan(text)
+                else:
+                    self.interpret(text)
             if not self.busy:
                 self.finish()
         except Exception as e:
@@ -196,8 +200,7 @@ class AgentStudio(PlannerMixin, ToolHost):
 
     def interpret(self, text):
         self.action = 'interpret'
-        previous = [s[:500] for role,s in self.chat.history.recent(self.chat.project)
-                    if role=='user'][:-1][-4:]
+        previous = self.chat.previous_goals(text)
 
         def ready(result):
             command, answer = result
@@ -284,6 +287,8 @@ class AgentStudio(PlannerMixin, ToolHost):
                 self.chat.append('picker' if t['candidates'] else 'assistant',agent.candidates(t))
             if self.chat.picker and self.retry_picks:
                 self.chat.picker.restore_selection(self.retry_picks)
+            if self.chat.picker and self.focus_number:
+                self.chat.picker.songs.setCurrentItem(self.chat.picker.items[self.focus_number-1])
             return
         if not msg:
             msg = self.status.toolTip() or '已取消，未继续执行。'
@@ -689,6 +694,8 @@ class AgentStudio(PlannerMixin, ToolHost):
                 return autocut.start_clip(self)
             self.reply = '请选择录播或单曲项目。已有成品可发送“投稿预检”。'
             return
+        if action=='title_target':
+            return title_review.review(self,*arg)
         if action=='retry_titles':
             return self.retry_titles()
         if action in ('polish','undo_polish','join_parts','repair_speech'):
@@ -751,9 +758,7 @@ class AgentStudio(PlannerMixin, ToolHost):
             return
         if t['kind']=='clip':
             if action=='auto_clip':
-                if self.chat.mode.currentIndex()!=2 and not ask(self,'本次启用自主制作',
-                        '将制作目标和项目状态摘要交给 DeepSeek，最多 6 轮规划，可能计费。分镜设计、生图和导出会另行确认。继续？'):
-                    self.reply = '已取消自主制作。'
+                if not self.chat.authorize_planning():
                     return
                 return self.start_plan('从原画、现场字幕、常规歌切、港风电台、PV、MV、OP 中自主选形式，判断精彩前置。按所选形式准备所需背景或分镜原画，制作封面。需要歌词且缺失时核对时间轴，准备好后制作小样，先不导出或上传。',clip_creation=True)
             if action in ('auto_intro','intro_on','intro_off','edit_intro','show_intro'):

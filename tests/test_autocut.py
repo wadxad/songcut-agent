@@ -56,7 +56,6 @@ class AutoRecordingTests(unittest.TestCase):
         self.host = SimpleNamespace(t=self.root,cfg={},checked_spans=set(),existing=lambda:{},
             store=Mock(),load=Mock(),picker_step=Mock(),chat=Mock(),
             run=lambda msg,fn,done,**kw:done(fn(lambda _:None)))
-        self.host.chat.mode.currentIndex.return_value = 0
         self.parts = [dict(start=n*200000,end=n*200000+180000,song="",reason="test") for n in range(3)]
         self.parts[2].update(song="手工歌名",song_edited=True,recognition="手动确认")
         for module, name, result in (

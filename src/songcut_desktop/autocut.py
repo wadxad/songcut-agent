@@ -20,7 +20,7 @@ def awaiting_pick(root):
 
 
 def deep_enabled(host):
-    return host.chat.mode.currentIndex() == 2 and bool(
+    return bool(
         (c.CONFIG/"deep.bin").is_file() or os.getenv(providers.ENV["deep"], "").strip())
 
 

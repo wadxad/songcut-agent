@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [零基础学习教程](beginner.md) · [安装](#install) · [模拟选歌](#demo) · [剪出视频](#cut) · [参数速查](#options) · [排错](#errors)
 
-本手册适用于 **GitHub 开源版 1.4.0**。Windows 用户可以直接使用[内置 Python 的安装器](windows.md)。两版均内置基础分段模型，在线版支持国内镜像自动切换，离线版可断网安装。安装完成后可离线剪辑，无需填写 API 密钥或登录 B 站。桌面版从录播到小样的步骤见[自动歌切](desktop.md#自动歌切)。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
+本手册适用于 **GitHub 开源版 1.4.1**。Windows 用户可以直接使用[内置 Python 的安装器](windows.md)。两版均内置基础分段模型，在线版支持国内镜像自动切换，离线版可断网安装。安装完成后可离线剪辑，无需填写 API 密钥或登录 B 站。桌面版从录播到小样的步骤见[自动歌切](desktop.md#自动歌切)。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
 
 | 你想做什么 | 从哪里开始 |
 | --- | --- |
@@ -60,7 +60,7 @@ python -m pip install -e ".[scan,identify]"
 songcut-scan "录播.mp4" --identify --json "带歌名的候选.json"
 ```
 
-首次识曲从 npm 获取 [ncm-audio-recognize 1.4.0](https://www.npmjs.com/package/ncm-audio-recognize/v/1.4.0) 的编码组件，校验后在本机运行。每个候选最多采样 3 处，每次从 12 秒窗口中提取 6 秒指纹。只提交指纹和匹配参数，无需填 Key。服务可用性取决于网易云，查询失败仍能剪辑。`matches` 保存待核实的歌名和歌手，不自动填入已确认歌名。用 `--setup --identify` 可提前下载组件和模型，不查询歌曲。
+首次识曲从 npm 获取 [ncm-audio-recognize 1.4.1](https://www.npmjs.com/package/ncm-audio-recognize/v/1.4.1) 的编码组件，校验后在本机运行。每个候选最多采样 3 处，每次从 12 秒窗口中提取 6 秒指纹。只提交指纹和匹配参数，无需填 Key。服务可用性取决于网易云，查询失败仍能剪辑。`matches` 保存待核实的歌名和歌手，不自动填入已确认歌名。用 `--setup --identify` 可提前下载组件和模型，不查询歌曲。
 
 <a id="install"></a>
 ## 1. 安装

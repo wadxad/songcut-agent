@@ -134,7 +134,7 @@ def prepare(root,items,children):
 
 
 def title_verified(seg):
-    return bool(seg.get('song') and (seg.get('original_url') or
+    return bool(seg.get('song') and (seg.get('song_edited') or not selection.collection_title(seg['song'])) and (seg.get('original_url') or
                 seg.get('recognition','').startswith(('高把握','已有资料','已核实','手动确认'))))
 
 
@@ -162,7 +162,7 @@ def retry_indices(root,tasks,selected_numbers=()):
     return targets
 
 
-def child_updates(root,results,tasks,*,recheck=False):
+def child_updates(root,results,tasks,*,recheck=False,focused=False):
     """Match on original boundaries, never the edited cut or a song title alone."""
     by_interval={c.interval(seg):seg for seg in results}
     updates=[]
@@ -174,7 +174,8 @@ def child_updates(root,results,tasks,*,recheck=False):
         fields={}
         if recheck:
             if (not title_verified(seg) or child.get('song_edited') or child.get('original_edited')
-                    or child.get('bv') or child.get('original_url') or title_verified(child['suggested'])):
+                    or child.get('bv') or child.get('original_url') or child['suggested'].get('song_edited')
+                    or (not focused and title_verified(child['suggested']))):
                 continue
             if any(child.get(k) for k in ('video','title','cover','subtitle','sample')):continue
             if child['song'] and child['song']!=seg['song']:
@@ -187,6 +188,10 @@ def child_updates(root,results,tasks,*,recheck=False):
             fields.update(c.inherit_credit(fields.get('song',child['song']),seg))
         if fields or recheck:
             fields['suggested']=dict(child['suggested'],**fields,recognition=seg.get('recognition',''))
+            if focused:
+                fields['suggested'].pop('matches',None)
+                if seg.get('song_edited'):
+                    fields['song_edited']=fields['suggested']['song_edited']=True
             updates.append((child,fields))
     return updates
 
@@ -238,17 +243,47 @@ def complete(root,items,groups,cfg,progress,deep,tools,children,*,session=None):
     return resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,issues,session=session)
 
 
-def retry_titles(root,indices,groups,cfg,progress,deep,tools,*,session=None):
+def spread_starts(seg,lines=()):
+    # Search across the entire disputed span, including both ends of possible medleys.
+    a,b=c.interval(seg)
+    n=min(5,(b-a)//12000)
+    if n<1:return []
+    events=seg.get('ced',{})
+    starts=[]
+    # Older project versions stored the hit list without offsets. Reconstruct
+    # likely locations as an avoidance hint, never as proof of the old title.
+    previous=set(sample_starts(seg,lines)+sample_starts(seg,lines,retry=True))
+    previous.update(h['at'] for h in seg.get('matches',()) if isinstance(h.get('at'),int))
+    for j in range(n):
+        lo,hi=a+(b-a)*j//n,a+(b-a)*(j+1)//n
+        def clipped(windows):
+            return [(max(lo,x),min(hi,y)) for x,y in windows if x<hi and y>lo]
+        vocals=clipped(events.get('vocals',()))
+        options=sample_windows(lo,hi,limit=5,lines=lines,speech=seg.get('speech',[]),
+                               vocals=vocals,talking=clipped(events.get('speech',())))
+        def fresh(p):
+            return (all(abs(p-prev)>=12000 for prev in previous)
+                    and (not vocals or any(x<p+12000 and y>p for x,y in vocals)))
+        starts.append(next((p for p in options if fresh(p)),options[0]))
+    return starts
+
+
+def retry_titles(root,indices,groups,cfg,progress,deep,tools,*,session=None,focused=False):
     """Verify only the supplied candidates, retaining all selection and timing fields."""
     selection.ensure_source(root)
     items=[root['candidates'][i] for i in indices]
     results=copy.deepcopy(items)
     for seg in results:
         seg.pop('matches',None)
-    return resolve_titles(root,items,results,groups,cfg,progress,deep,tools,{},[],recheck=True,session=session)
+        if focused:
+            for key in ('recognition','song_edited','original_edited','probe_count'):
+                seg.pop(key,None)
+            c.clear_credit(seg)
+    return resolve_titles(root,items,results,groups,cfg,progress,deep,tools,{},[],
+                          recheck=True,session=session,focused=focused)
 
 
-def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,issues,*,recheck=False,session=None):
+def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,issues,*,recheck=False,session=None,focused=False):
     blocks={b['id']:b for group in groups for b in group}
     def can_verify(i):
         item=items[i]
@@ -269,7 +304,7 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
         used=session.samples.setdefault(c.interval(seg),{}) if session else {}
         hits=[v for v in used.values() if v]
         lines=blocks.get(i,{}).get('lines',[])
-        starts=sample_starts(seg,lines,retry=recheck)
+        starts=spread_starts(items[i],lines) if focused else sample_starts(seg,lines,retry=recheck)
         if session:
             starts=session.remaining(seg,starts,recheck)
         seg['probe_count']=len(used)
@@ -286,11 +321,12 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
                 failures+=1
                 if '指纹识曲部分失败' not in issues:issues.append('指纹识曲部分失败')
                 break
-            if hit:
+            if hit and selection.clean_title(hit['song']):
+                if focused:hit=dict(hit,at=start)
                 hits.append(hit)
                 if session:
                     used[start]=hit
-            if len(hits)>=2 and len({normalized(v['song']) for v in hits})==1:
+            if not focused and len(hits)>=2 and len({normalized(v['song']) for v in hits})==1:
                 if recheck or not seg['song'] or normalized(seg['song'])==normalized(hits[0]['song']):
                     break
         if hits:seg['matches']=hits
@@ -353,8 +389,8 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
         if recheck or pick:
             # Never let a previous guess count as new evidence. Conflicts stay pending.
             strong_names=set(verified+agreed)
-            if len(strong_names)!=1:
-                if not hits and items[i].get('matches'):seg['matches']=items[i]['matches']
+            if len(strong_names)!=1 or (focused and len(set(counts)|set(verified))>1):
+                if not focused and not hits and items[i].get('matches'):seg['matches']=items[i]['matches']
                 seg['recognition']='待核 · '+(' / '.join(choices.values()) or '暂无线索')
                 continue
             pick=next(iter(strong_names))

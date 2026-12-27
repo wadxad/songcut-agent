@@ -126,10 +126,16 @@ def local_segments(t,cfg,progress,force=False):
     return ced_runtime.segment(t,mode,progress)
 
 
+def collection_title(name):
+    return bool(re.search(r'(?:歌曲|经典|金曲|纯享|连唱|串烧|(?:分钟|小时).{0,15})合集|'
+                          r'(?:\d+\s*(?:分钟|小时|首).{0,18}(?:精选|连播|纯享|串烧|合辑))|'
+                          r'歌曲大串烧|金曲联播|音乐合集|歌单合集',name))
+
+
 def clean_title(value):
     if not isinstance(value,str):return ''
     name=' '.join(value.split()).strip('《》 ')
-    if len(name)>80 or name.casefold() in ('未知','待识曲','不确定','抒情歌','待核','unknown','null','无','未识别'):return ''
+    if collection_title(name) or len(name)>80 or name.casefold() in ('未知','待识曲','不确定','抒情歌','待核','unknown','null','无','未识别'):return ''
     if re.search(r'https?://|可能是|无法确定|疑似',name):return ''
     return name
 

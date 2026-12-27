@@ -79,7 +79,63 @@ NUMBER = re.compile(rf'(?:打开|选|剪|切|制作)?第?\s*(\d+|[一二三四�
 
 
 def ordinal(s):
-    return int(s) if s.isdigit() else '零一二三四五六七八九十'.index(s)
+    if s.isdecimal():
+        return int(s)
+    digits='零一二三四五六七八九'
+    if '十' in s:
+        a,b=s.split('十')
+        return (digits.index(a) if a else 1)*10+(digits.index(b) if b else 0)
+    return digits.index(s)
+
+
+INDEX = r'(?:\d+|[一二三四五六七八九]?十[一二三四五六七八九]?|[零一二三四五六七八九])'
+TARGET = re.compile(rf'(?:第\s*({INDEX})\s*(?:首|段|个|条|号)|(?:编号|候选|#)\s*({INDEX})\s*(?:首|段|号)?|({INDEX})\s*(?:首|段))')
+RECHECK = r'(?:重(?:新|来)?|再|再重新|从新|换个位置再?|再帮我)?(?:识别|识曲|复核|核实|核对|确认|查|听|检测)(?:一下|一遍|一次|下)?'
+WRONG = r'(?:被?识别|认|搞|写|听|猜|标|判断|弄)?(?:错(?:误|了)?|不(?:对|准|正确)|有误|有问题)(?:了)?'
+
+
+def title_request(text, *, follow=False):
+    """Bind explicit candidate numbers locally before planning or applying any filters."""
+    s=text.strip().rstrip('。！!').strip()
+    targets=list(TARGET.finditer(s))
+    number=None
+    if targets:
+        m=targets[0]
+        number=ordinal(next(v for v in m.groups() if v))
+        rest=s[:m.start()]+s[m.end():]
+    elif follow:
+        rest=s
+    else:
+        return None
+    rest=re.sub(r'^(?:请|麻烦|帮我|给我|你|把|对|只|就|将|这首歌?|这一首|它|这段|那首|[,，、\s])+','',rest)
+    compact=re.sub(r'[\s，,。！!]','',rest)
+    if not compact:
+        return None
+    scope=(number,'clarify','')
+    if len(targets)>1 or re.search(rf'{INDEX}\s*[、,，和及]\s*第?\s*{INDEX}',s):
+        return (None,'multiple','') if re.search('识别|歌名|识曲|重查|复核',compact) else None
+    if re.search(r'不要|别再|别重|别查|先别|取消|不用|无需|先不|不想|暂不|算了|停止|是否|能否|如何|为什么|怎么|[？?]|吗$',s):
+        if re.search('识别|歌名|识曲|复核|重查|改成|改为|更正',compact):
+            return (number,'info','')
+        return None
+    # A supplied title is a user correction, never evidence from an audio service.
+    correction=re.sub(r'[，,]\s*(?:不是|结果识别(?:成|是)|识别成了)[^，,。]+$','',rest)
+    change=re.fullmatch(r'(?:的?歌名|的?曲名|的?歌)?\s*(?:不是[^，,。]{1,80}[，,]\s*|(?:歌名)?识别错了[，,]\s*)?'
+                        r'(?:我?听(?:着|到|起来)?(?:应该)?是|我觉得是|应该是|其实是|改(?:成|为)|更正为|叫做?|是|[：:])\s*'
+                        r'(?:《([^《》\n]{1,80})》|([^《》\n,，。！？?]{1,80}))',correction)
+    if change:
+        title=(change[1] or change[2]).strip()
+        if title and not re.search('什么|哪首|不对|识别|复核|重查|错了|不确定|不是',title):
+            return number,'correct',title
+    if (number is not None and re.search('重新识别|重查|重新识曲|再识别',compact)
+            and not re.search('待核|未核实|全部|所有|其他|跳过|除了|歌词|不重|不再|别识别|别复核',compact)):
+        return number,'retry',''
+    stripped=re.sub(r'我想|我需要|可以|歌曲名|歌名|曲名|歌曲|这首歌|名字|的|一下|帮我|请|给我|这段|这首|^歌|歌$','',compact)
+    if re.fullmatch(rf'(?:{WRONG})?{RECHECK}(?:一遍|下|一次)?|{WRONG}',stripped):
+        return number,'retry',''
+    if re.search('识别|歌名|曲名|识曲|重查|复核|认错|不对|不是',compact):
+        return scope
+    return None
 
 
 def parse(text):
@@ -89,6 +145,9 @@ def parse(text):
         return ACTIONS[s.rstrip('。！!')], None
     if re.fullmatch(r'(?:原唱|主播|演唱者|歌名|标题)(?:是|叫)?(?:谁|什么)[？?]?', s):
         return 'status', None
+    target = title_request(s)
+    if target:
+        return 'title_target',target
     m = re.fullmatch(r'(' + '|'.join(FIELDS) + r')\s*(?:[:：=]|改为|设为|是|叫|\s)\s*(.+)', s)
     if m and m[2].strip():
         return 'set', (FIELDS[m[1]], m[2].strip())
@@ -183,6 +242,7 @@ HELP = """导入录播后可以说
 自动歌切　·　分段、识曲补查、复核，选歌后建项目并准备小样
 智能精修　·　合并第1、2段　·　撤销智能精修
 帮我挑歌，让我选　·　选第 1、3 首建项目
+第二首重新识别歌名　·　第2首改成《正确歌名》
 重新识别未核实歌名片段
 勾选候选后发送“AI 复听”　·　查看疑点　·　复听推荐
 自动选曲　·　本地分段　·　精修分段　·　第 1 首并导出

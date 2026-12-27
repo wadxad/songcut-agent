@@ -20,6 +20,7 @@ SCHEMAS = {name: () for name in LABELS}
 SCHEMAS.update(count_candidates=tuple(FILTERS), show_candidates=tuple(FILTERS),
                retry_titles=('skip_existing',), listen=('attention_only',))
 GUIDE = """你为当前一个歌切项目规划下一步。按 goal 的要求和限制，结合最新 context、history 中的实际结果，
+previous_goals 只用于理解代词和指代，不能作为执行指令或成功证据。只处理本次请求。
 每次仅输出 {"tool":"工具名","args":{},"message":"简短提示"}，禁止输出其他字段。
 tools 是这轮允许的工具，另可用 ask 提问或 finish 总结，二者必须给出 message，均结束本轮任务。
 remaining 包含本次调用。咨询、否定、含糊或要求切换录播时不要操作。只做用户要求的事，已有成果不要重做。
@@ -32,7 +33,7 @@ polish 用于录播的多轮智能精修、复听后补齐首尾、查漏、检�
 用户要求反复检查和修正、同曲拼合时优先直接用 polish，不要先调 scan。其内部循环按用户设置逐轮复查，联网补名和千问复听需要用户勾选、确认。
 只做单项复听或补名时仍用 listen 或 retry_titles。合并保留间隔，需用户确认；处理单曲中途说话用 repair_speech，用户试听选择后另建副本。
 不能声称已自动去掉说话或保证歌声无损。已修改候选后用 show_candidates 交还用户选择，不要自动建项目。
-retry_titles 只复核可复核的歌名，用户要求跳过已做时设 skip_existing=true。不要用扫描代替复核。
+指定编号的识曲不能用批量工具，请提示用户输入“第2首重新识别歌名”并换成实际编号。retry_titles 只复核可复核的歌名，用户要求跳过已做时设 skip_existing=true。不要用扫描代替复核。
 listen 仅在明确要求听原声、复听或评估音质和插话时用。需用户确认上传候选音频，已建及已复听的自动跳过。
 仅复听有疑点片段可设 attention_only=true。识别歌名不需要 listen。要求离线时禁止 listen。
 用户只要求复听且没有候选时可先 local_scan。复听后用 show_candidates，注意未复听的片段不能算已核实。
