@@ -40,6 +40,16 @@ def protect(data, decrypt=False):
 
 ENV={'deep':'DEEPSEEK_API_KEY','image':'DASHSCOPE_API_KEY'}
 REGIONS=['cn-beijing','ap-southeast-1','us-east-1','eu-central-1','ap-northeast-1']
+
+
+def key_page(service, region):
+    if service == 'deep':
+        return 'https://platform.deepseek.com/api_keys'
+    if service == 'image' and region in REGIONS:
+        return f'https://bailian.console.aliyun.com/{region}/model/settings/api-key'
+    raise ValueError('请选择有效的 API 服务和地域。')
+
+
 IMAGES=['qwen-image-3.0','qwen-image-3.0-pro','qwen-image-2.1-turbo','qwen-image-2.1-pro']
 IMAGE_ROUTE='/services/aigc/multimodal-generation/generation'
 MAX_RESULT=48*1024*1024

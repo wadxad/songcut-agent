@@ -29,6 +29,8 @@
 | 生成封面或分镜 | 百炼图像模型权限，或单独连接自己的可灵账号 | 在设置中选服务商，逐次确认图片数量、参考图和费用 |
 | 投稿 | 自己的 B 站账号、UID、Google Chrome | 只在需要投稿时填写 UID。无需把登录信息发给其他人 |
 
+第一次配置时，点击密钥输入框下的「官网获取 API Key」，默认浏览器会打开 [DeepSeek 密钥管理页](https://platform.deepseek.com/api_keys) 或[阿里云百炼密钥管理页（北京）](https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key)。百炼请先选择「服务地域」，按钮会打开对应地域的控制台。登录后创建密钥，复制回工作台，点击「保存并测试」。打开官网不会提交输入框内容。
+
 「保存并测试」会请求服务商的模型列表。能取得列表不保证已开通每个模型。环境变量 `DEEPSEEK_API_KEY` 和 `DASHSCOPE_API_KEY` 也可以提供密钥，优先使用界面保存的值。清除界面中的值后，若设置过环境变量，请一并检查。
 
 ## 让 Agent 做多步工作

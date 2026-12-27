@@ -83,6 +83,33 @@ class DesktopTests(unittest.TestCase):
             finally:
                 providers.save_key("deep","")
 
+    def test_key_buttons_open_only_official_pages_without_saving(self):
+        from PySide6.QtWidgets import QPushButton
+        from songcut_desktop import providers, studio
+        w=self.window()
+        w.editor(3)
+        self.app.processEvents()
+        links={b.accessibleName():b for b in w.findChildren(QPushButton) if b.text()=="官网获取 API Key"}
+        self.assertEqual(len(links),2)
+        for field in w.keys.values():
+            field.setText("unsaved-placeholder")
+        w.ws.setText("private-workspace")
+        with patch.object(studio.QDesktopServices,"openUrl",return_value=True) as launch, \
+                patch.object(w,"save_settings") as save, patch.object(w,"warn") as warn:
+            links["打开DeepSeek官方 API Key 页面"].click()
+            self.assertEqual(launch.call_args.args[0].toString(),"https://platform.deepseek.com/api_keys")
+            for region in providers.REGIONS:
+                w.region.setCurrentText(region)
+                links["打开阿里云百炼官方 API Key 页面"].click()
+                self.assertEqual(launch.call_args.args[0].toString(),
+                                 f"https://bailian.console.aliyun.com/{region}/model/settings/api-key")
+            warn.assert_not_called()
+            launch.return_value=False
+            links["打开DeepSeek官方 API Key 页面"].click()
+            self.assertIn("https://platform.deepseek.com/api_keys",warn.call_args.args[0])
+            save.assert_not_called()
+            self.assertTrue(all(field.text()=="unsaved-placeholder" for field in w.keys.values()))
+
     def test_chat_selection_and_reload(self):
         from songcut_desktop import selection
         w=self.window()

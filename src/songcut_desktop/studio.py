@@ -10,7 +10,7 @@ from PySide6.QtGui import QDesktopServices, QImageReader
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QMediaDevices
 from PySide6.QtMultimediaWidgets import QVideoWidget
 
-from . import core as c
+from . import __version__, core as c
 from . import video_encoder
 from . import highlight
 from . import providers as ai
@@ -65,7 +65,7 @@ class Studio(QMainWindow,Production):
         self.performers=list(dict.fromkeys([*c.ARTISTS,*self.cfg.get('performers',[]),*self.cfg.get('profiles',{}),*(v['artist'] for v in self.tasks if v['artist'])]))
         self.add_performer_label='＋ 添加其他主播'
         for task in self.tasks:performers.apply_profile(task,self.cfg)
-        self.setWindowTitle('声帧  ·  B 站切歌工作台 0.5.15')
+        self.setWindowTitle(f'声帧  ·  B 站切歌工作台 {__version__}')
         self.setMinimumSize(1100,720)
         size=QApplication.primaryScreen().availableGeometry()
         self.resize(min(1430,size.width()-50), min(920,size.height()-60))
@@ -85,7 +85,7 @@ class Studio(QMainWindow,Production):
         self.hide_projects=button('收起侧栏',lambda:self.show_projects(False),'fold')
         self.show_projects_btn=button('展开项目',lambda:self.show_projects(True),'outline')
         self.show_projects_btn.setIcon(symbol('folder','#6746d1'))
-        side.addLayout(row(icon,label('声帧','brand'),label('0.5.15','section'),1,self.hide_projects))
+        side.addLayout(row(icon,label('声帧','brand'),label(__version__,'section'),1,self.hide_projects))
         side.addSpacing(10)
         side.addWidget(button('导入录播',self.add_source,'primary',step=1))
         def tool(name,callback,icon,kind='side'):
@@ -645,11 +645,20 @@ class Studio(QMainWindow,Production):
         self.keys={}
         self.cfgfields={'image_service':self.service,'deep':self.deep,'image':self.img,'workspace':self.ws,'region':self.region,
                         'ced_mode':combo(list(ced_runtime.MODES))}
-        def keyrow(service):
+        def keyform(service,caption,*fields):
             w=line()
             w.setEchoMode(QLineEdit.Password)
             self.keys[service]=w
-            return row((w,1),button('清除',lambda:self.clear_key(service),'danger'),button('保存并测试',lambda:self.test_api(service),'outline'))
+            provider='DeepSeek' if service=='deep' else '阿里云百炼'
+            link=button('官网获取 API Key',lambda:self.open_key_page(service),'textLink')
+            link.setAccessibleName(f'打开{provider}官方 API Key 页面')
+            link.setToolTip(f'在默认浏览器打开{provider}的 API Key 管理页'+
+                            ('，使用当前选中的服务地域' if service=='image' else ''))
+            layout=form(*fields,(caption,w))
+            actions=row(link,1,button('清除',lambda:self.clear_key(service),'danger'),
+                        button('保存并测试',lambda:self.test_api(service),'outline'))
+            layout.addLayout(actions,layout.rowCount(),0,1,2)
+            return layout
         def pathrow(k,mode='folder'):
             w=line()
             self.cfgfields[k]=w
@@ -669,15 +678,15 @@ class Studio(QMainWindow,Production):
         grid.setColumnStretch(0,1)
         grid.setColumnStretch(1,1)
         grid.addWidget(card(section_title('DeepSeek  ·  选曲与文案','pen'),divider(),
-                            form(('模型',self.deep),('API Key',keyrow('deep'))),
+                            keyform('deep','API Key',('模型',self.deep)),
                             hint('用于自主规划、选曲和文案，费用由你的账号承担。'),1),0,0)
         self.service.setAccessibleName("生图服务")
         self.service.setToolTip('千问图像和 Agent 音频复听共用百炼的地域、业务空间与密钥。复听单独确认。')
         self.service.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
         grid.addWidget(card(row((self.service,1),button('连接可灵',lambda:self.run('请在浏览器授权可灵…',lambda _:kling.connect(),self.say)),
                                 button('查余额',lambda:self.run('查询可灵…',lambda _:kling.check(),self.say))),divider(),
-                            form(('千问模型',self.img),('服务地域',self.region),('业务空间',self.ws),
-                                 ('百炼 Key',keyrow('image'))),self.endpoint,1),1,0)
+                            keyform('image','百炼 Key',('千问模型',self.img),('服务地域',self.region),
+                                    ('业务空间',self.ws)),self.endpoint,1),1,0)
         self.cfgfields['ced_mode'].setAccessibleName('CED 歌声分析')
         self.cfgfields['ced_mode'].setToolTip('仅 CPU 使用内置 INA 和 CED-Small。关闭 CED 后仍可使用 INA 音乐分段。')
         grid.addWidget(card(row(section_title('本地分段','record'),1,label('CED'),self.cfgfields['ced_mode'],
@@ -766,6 +775,15 @@ class Studio(QMainWindow,Production):
             w.deleteLater()
         self.worker.finished.connect(finish)
         self.worker.start()
+
+    def open_key_page(self,service):
+        try:
+            url=ai.key_page(service,self.region.currentText())
+        except ValueError as e:
+            self.warn(str(e))
+            return
+        if not QDesktopServices.openUrl(QUrl(url)):
+            self.warn('无法打开默认浏览器，请复制以下官网地址手动访问。\n'+url)
 
     def key_hints(self):
         for name,w in self.keys.items():
