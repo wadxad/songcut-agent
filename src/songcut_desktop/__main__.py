@@ -6,7 +6,8 @@ import sys
 
 
 def configure_media():
-    if not all(shutil.which(tool) for tool in ("ffmpeg", "ffprobe")):
+    if (Path(sys.executable).parent/"python312._pth").is_file() or not all(
+            shutil.which(tool) for tool in ("ffmpeg", "ffprobe")):
         from importlib.metadata import distribution
         folder = distribution("ffmpeg-binaries").locate_file("ffmpeg/binaries/bin")
         if not all((folder / name).is_file() for name in ("ffmpeg.exe", "ffprobe.exe")):

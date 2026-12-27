@@ -1,0 +1,10 @@
+# Windows 版第三方组件
+
+Songcut Agent 源码采用 Apache-2.0，见 Songcut-LICENSE.txt。第三方组件保留各自的许可。在线版按需下载，离线版包含同一组固定版本。
+
+- [CPython 3.12.10](https://www.python.org/downloads/release/python-31210/) 的许可在 LICENSE.txt。[pip 25.3](https://pypi.org/project/pip/25.3/) 的许可在 tools 下。
+- wheels.lock 列出 Windows 依赖的文件名、SHA-256、字节数和相对 https://files.pythonhosted.org/packages/ 的路径。安装后可在 Lib/site-packages 下各包的 dist-info、licenses 和包目录查看相应声明。各包源码可按文件名中的发行名和版本在 https://pypi.org/ 查询。
+- PySide6 与 Qt 以动态库形式分发，保留替换这些库和为调试此类修改进行逆向工程的权利。源代码见 [Qt for Python](https://download.qt.io/official_releases/QtForPython/) 和 [Qt](https://download.qt.io/archive/qt/)，请按 wheels.lock 中版本选择。许可见 https://www.gnu.org/licenses/lgpl-3.0.html 及各模块声明。
+- FFmpeg 和 FFprobe 作为独立程序运行。Gyan essentials 构建的许可、说明与程序位于 Lib/site-packages/ffmpeg/binaries。可从 [FFmpeg 对应源码](https://github.com/FFmpeg/FFmpeg/archive/ea3d24bbe3.tar.gz) 和 [构建站点](https://www.gyan.dev/ffmpeg/builds/) 获取源代码和构建信息。参见 https://www.gnu.org/licenses/gpl-3.0.html 。
+- 音乐分段使用 [inaSpeechSegmenter](https://github.com/ina-foss/inaSpeechSegmenter) 的 keras_speech_music_cnn.hdf5，许可见 INA-LICENSE.txt。
+- 歌声分析使用 [mispeech/ced-small](https://huggingface.co/mispeech/ced-small) 的原始 ONNX 权重，Apache-2.0，条款见 Songcut-LICENSE.txt。两个模型的来源和摘要分别见 app/songcut_agent 下的 oneclick.py、ced_inference.py 与 scan.py。

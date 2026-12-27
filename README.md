@@ -2,21 +2,20 @@
 
 在左边管理录播和单曲项目，在右边和 Agent 对话。导入录播后先试听选歌，再调整切点、歌词、封面和视频形式。需要时打开工作台做精细编辑。
 
-**Windows 桌面版 · Python 3.11+ · LangGraph · Apache-2.0**
+**Windows x64 桌面版 · 内置 Python · LangGraph · Apache-2.0**
 
 ![空白工作区中的声帧 Agent](docs/studio.png)
 
 ## Windows 快速开始
 
-1. 安装 64 位 [Python](https://www.python.org/downloads/)，推荐 3.12。下载[项目 ZIP](https://github.com/wadxad/songcut-agent/archive/refs/heads/main.zip)，完整解压到可写目录。
-2. 双击 `Songcut.cmd`。首次启动会创建虚拟环境，安装工作台、FFmpeg 和 FFprobe，并尝试下载 INA、CED-Small 两个模型。保留启动窗口，等待桌面界面出现。
+1. 在 [GitHub Releases](https://github.com/wadxad/songcut-agent/releases/latest) 任选一个 Windows 10 / 11 x64 安装包。**Offline.exe** 约 448 MB，内置运行组件和分段模型，适合新手和网络受限的电脑。**Online.exe** 约 13 MB，安装时另下载约 435 MB。两版均无需另装 Python。
+2. 预留至少 3 GB，双击 EXE，点击「安装并启动」。以后从桌面快捷方式打开，左下角可「检查更新」。详见[安装、校验和修复](docs/windows.md)。
 3. 点「导入录播」，发送「主播：你的主播名」并确认。发送「本地分段」，试听后勾选，或回复「第 1 首」。新建的单曲会出现在左侧。发送「原画导出」并核对区间。
 
 **本地分段、手动剪辑和导出不需要 API Key、NVIDIA 显卡或独立 OneClick。** 想让 Agent 自主规划，在左下角「模型与路径设置」保存自己的 DeepSeek Key，再切换到「自主规划 · DeepSeek」。计费由服务商直接向使用者收取。可选千问复听、千问或可灵生图。投稿使用自己的 B 站账号，上传前单独确认，最终发布由本人操作。
 
 - [桌面使用指南](docs/desktop.md)介绍可选账号、主播形象授权、七种制作形式、歌词时间轴和投稿。
-- 只想按编号快速剪片，双击 `Scan.cmd`。命令行和其他平台见[分段与导出](docs/usage.md#ced)。
-- 需要离线转写，可选运行 `Whisper.cmd` 安装额外依赖和模型。也可以直接导入 SRT。
+- 希望修改源码，可安装 64 位 [Python 3.12](https://www.python.org/downloads/)，解压[项目 ZIP](https://github.com/wadxad/songcut-agent/archive/refs/heads/main.zip)，双击 `Songcut.cmd`。源码包另提供 `Scan.cmd` 和 `Whisper.cmd`，分别用于按编号剪片和安装可选转写。命令行和其他平台见[分段与导出](docs/usage.md#ced)。
 
 | 我想做什么 | 从这里开始 |
 | --- | --- |

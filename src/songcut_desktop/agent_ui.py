@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 
 import json
 from . import agent
+from . import updates, __version__
 from . import audio_review
 from . import cut_review
 from . import selection
@@ -352,6 +353,9 @@ class Chat(QFrame):
         side.addWidget(divider(True))
         side.addWidget(self.tool('主播管理','mic','主播管理'))
         side.addWidget(self.tool('模型与路径设置','settings','设置'))
+        update = button('检查更新  ·  v'+__version__, lambda: updates.request(host), 'plain')
+        update.setIcon(symbol('window'))
+        side.addWidget(update)
         main = QVBoxLayout()
         main.setSpacing(0)
         layout.addLayout(main, 1)
