@@ -79,6 +79,39 @@ class DesktopTests(unittest.TestCase):
         w.conversation()
         return root,clips
 
+    def test_markdown_history_and_disclosures(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QPushButton
+        from songcut_desktop.agent_ui import ChatMessage
+        w=self.window()
+        chat=w.chat
+        original=('候选 2 段，歌名待核 1 段。仍需试听 2 段。\n'
+                  '自动拆分 · 甲结束 00:01:23.400，乙开始 00:01:24.510。\n'
+                  '待核歌名 · 第 2 段\n已保存候选，可发“撤销调整”。')
+        chat.append('user','**原话** <img src="file:///local">')
+        chat.append('assistant',original)
+        chat.refresh()
+        QTest.qWait(60)
+        line=chat.stream.itemAt(chat.stream.count()-1).widget()
+        user=chat.stream.itemAt(chat.stream.count()-2).widget().findChild(ChatMessage)
+        self.assertEqual(user.textFormat(),Qt.PlainText)
+        self.assertIn('**原话**',user.text())
+        msg,split,logs=line.findChildren(ChatMessage)
+        buttons=line.findChildren(QPushButton,'disclosure')
+        self.assertEqual(len(buttons),2)
+        self.assertNotIn('**',msg.text())
+        self.assertIn('02',msg.text())
+        self.assertTrue(split.isHidden() and logs.isHidden())
+        buttons[0].click()
+        QTest.qWait(50)
+        self.assertTrue(split.isVisible() and logs.isHidden())
+        self.assertIn('甲 → 乙',split.text())
+        buttons[0].click()
+        buttons[1].click()
+        self.assertTrue(split.isHidden() and logs.isVisible())
+        self.assertEqual(chat.history.recent(chat.project)[-1],('assistant',original))
+
     def test_independent_agent_and_tool_windows(self):
         from PySide6.QtWidgets import QPushButton
         from songcut_desktop import agent,design

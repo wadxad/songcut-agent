@@ -110,6 +110,10 @@ class AutoRecordingTests(unittest.TestCase):
         self.assertGreater(network.call_count,6)
         self.assertEqual(self.root["candidates"][0]["song"],"")
         self.assertIn("待核歌名",self.host.reply)
+        from songcut_desktop.chat_report import report
+        summary=report(self.host.reply)
+        self.assertIn("01、02",summary.markdown)
+        self.assertIn("自动歌切完成",summary.markdown)
 
     def test_existing_candidates_skip_fixed_and_never_repeat_initial_lookup(self):
         self.parts[0]["verdict"]="待核"

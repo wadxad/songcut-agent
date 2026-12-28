@@ -277,6 +277,9 @@ class QualityRun:
             summary += f"保留历史复听意见 {sum(map(bool,notes))} 段。"
         if speech:
             summary += f"有 {speech} 段存在插话线索，制作视频时默认自动处理把握高的停唱插话。"
+        pending = [str(i) for i,s in enumerate(parts,1) if not recognition.title_verified(s)]
+        if pending:
+            summary += "\n待核歌名 · 第 " + "、".join(pending) + " 段"
         return summary + "\n"+"\n".join(self.logs)
 
     def finish(self):

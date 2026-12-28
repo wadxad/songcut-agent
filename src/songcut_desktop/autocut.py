@@ -60,14 +60,12 @@ def local_cover(host):
 
 def recommendations(data, rows, existing):
     """Use original numbers. Name confidence alone does not establish singing."""
-    priority, audition, unresolved, speech = [], [], [], []
+    priority, audition, speech = [], [], []
     for i, s in enumerate(data["candidates"], 1):
         if q.span(s) in existing:
             continue
         note = q.note(data, s)
         verified = recognition.title_verified(s)
-        if not verified:
-            unresolved.append(i)
         if q.speech_windows(s, rows) or (note or s).get("talk") in ("短句","频繁"):
             speech.append(i)
         if (s.get("verdict") == "不选" or (note and note.get("voice") != "有演唱")
@@ -79,7 +77,7 @@ def recommendations(data, rows, existing):
             audition.append(i)
     lines = []
     for title, numbers in (("优先试听",priority),("歌名有依据，完整度请试听",audition),
-                           ("待核歌名",unresolved),("疑似插话，制作时自动复查",speech)):
+                           ("疑似插话，制作时自动复查",speech)):
         if numbers:
             lines.append(title+" · 第 "+"、".join(map(str,numbers[:12]))+" 段"+
                          (f" 等 {len(numbers)} 段" if len(numbers)>12 else ""))

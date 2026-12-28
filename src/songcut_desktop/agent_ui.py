@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 import json
-from . import agent, workbench
+from . import agent, workbench, chat_report
 from .projects import ProjectsMixin
 from . import updates, __version__
 from . import audio_review
@@ -39,6 +39,8 @@ QLabel#hello {font-size:21px;font-weight:600;color:#f6f3ed;}
 QLabel#intro {font-size:13px;color:#b8b9be;}
 QLabel#user {background:#41392c;border-radius:11px;padding:9px 13px;font-size:14px;color:#f5dfb8;}
 QLabel#answer {font-size:14px;padding:1px 0;color:#d6d7da;}
+QPushButton#disclosure {text-align:left;color:#bfc5cf;font-size:13px;padding:5px 2px;border-radius:0;border-top:1px solid #35383f;}
+QPushButton#disclosure:hover,QPushButton#disclosure:checked {color:#eed4a8;background:#25282e;}
 QLabel#monitor {background:#101115;color:#9a9ea9;font-size:13px;}
 QLineEdit#search,QLineEdit#trackSearch {background:#282b31;border:1px solid #373a41;color:#eeece9;padding:7px 10px;border-radius:7px;font-size:13px;}
 QLineEdit#search:focus,QLineEdit#trackSearch:focus {border-color:#b39b74;}
@@ -235,9 +237,9 @@ class ChatMessage(QLabel):
     def __init__(self,text,user):
         super().__init__()
         self.setObjectName('user' if user else 'answer')
-        self.setTextFormat(Qt.PlainText)
+        self.setTextFormat(Qt.PlainText if user else Qt.RichText)
         self.setWordWrap(True)
-        self.setText(text)
+        self.setText(text if user else chat_report.render(text))
         self.setAlignment(Qt.AlignTop|Qt.AlignLeft)
         self.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.setMinimumWidth(0)
@@ -618,6 +620,7 @@ class Chat(ProjectsMixin, QFrame):
         self.scroll.setWidget(messages)
         self.scroll.verticalScrollBar().rangeChanged.connect(self.follow_bottom)
         self.last_maximum = 0
+        self.reading_section = False
         self.pages.addWidget(self.scroll)
         self.working = QWidget()
         work = QVBoxLayout(self.working)
@@ -824,6 +827,7 @@ class Chat(ProjectsMixin, QFrame):
         self.hello.setText(title)
         self.intro.setText(intro[:110])
         clear(self.stream)
+        self.reading_section = False
         compact=bool(t and t['kind']=='recording')
         if key!=self.desk.project:
             self.remove_picker()
@@ -921,9 +925,34 @@ class Chat(ProjectsMixin, QFrame):
 
     def follow_bottom(self, minimum, maximum):
         bar = self.scroll.verticalScrollBar()
-        if bar.value() >= self.last_maximum - 2:
+        if not self.reading_section and bar.value() >= self.last_maximum - 2:
             self.bottom()
         self.last_maximum = maximum
+
+    def add_section(self, stack, title, detail):
+        toggle = QPushButton("›   "+title)
+        toggle.setCheckable(True)
+        toggle.setAccessibleName(title)
+        toggle.setCursor(Qt.PointingHandCursor)
+        toggle.setObjectName("disclosure")
+        content = ChatMessage(detail,False)
+        content.hide()
+        stack.addWidget(toggle)
+        stack.addWidget(content)
+        def reveal(opened):
+            # Show the beginning of the expanded text instead of jumping to its end.
+            self.reading_section = opened
+            toggle.setText(("⌄   " if opened else "›   ")+title)
+            content.setVisible(opened)
+            if opened:
+                QTimer.singleShot(0, toggle, focus_section)
+        def focus_section():
+            self.reading_section = False
+            if toggle.isVisible() and toggle.isChecked():
+                bar = self.scroll.verticalScrollBar()
+                y = toggle.mapTo(self.scroll.widget(),toggle.rect().topLeft()).y()
+                bar.setValue(max(bar.value(), y - 12))
+        toggle.toggled.connect(reveal)
 
     def bubble(self, role, text):
         if role in ('picker','filtered'):
@@ -943,8 +972,17 @@ class Chat(ProjectsMixin, QFrame):
             layout.addStretch()
         else:
             layout.addWidget(brand(22 if self.compact else 30),0,Qt.AlignTop)
-        msg=ChatMessage(text,user)
-        layout.addWidget(msg)
+        report = chat_report.Report(text) if user else chat_report.report(text)
+        msg=ChatMessage(report.markdown,user)
+        if report.sections:
+            stack = QVBoxLayout()
+            stack.setSpacing(5)
+            stack.addWidget(msg)
+            for title, detail in report.sections:
+                self.add_section(stack,title,detail)
+            layout.addLayout(stack)
+        else:
+            layout.addWidget(msg)
         if not user:
             layout.addSpacing(3 if self.compact else 36)
             layout.setStretch(1,1)
