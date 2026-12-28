@@ -519,6 +519,51 @@ class DesktopTests(unittest.TestCase):
         self.assertIsNone(agent.parse("不要复听第二首"))
         self.assertEqual(len(w.tasks),1)
 
+    def test_song_review_wraps_and_tracks_current_song(self):
+        from songcut_desktop import audio_review
+        from PySide6.QtTest import QTest
+        w,t,parts=self.dispute()
+        w.resize(960,640)
+        parts[1].update(song="冬眠",start=956300,end=1489000,reason="检查结尾的插话。",
+                        ced=dict(label="持续歌声线索",vocal_pct=37,speech_pct=14,music_pct=99,cue=1138000))
+        parts[2].update(reason="留意连唱和说话声，试听结束前的片段，确认插话的位置并核对歌名。"*6,
+                        refinement="已手动微调首尾",raw_span=[1500000,1720000])
+        parts[0].update(cue=0)
+        t["audio_notes"]={audio_review.note_key(t,parts[1]):dict(voice="有演唱",integrity="可能缺段",
+                                                              talk="频繁",sound="清晰",cue_sec=293)}
+        self.submit_wait(w,"候选歌曲")
+        p=w.chat.picker
+        review=p.review
+        rows=review.rows
+        self.assertIn("00:00:00.000",rows["initial"][2].text())
+        p.songs.setCurrentItem(p.items[1])
+        self.assertEqual(review.name.text(),"冬眠")
+        self.assertIn("留意插话",review.alert.text())
+        self.assertIn("插话频繁",rows["result"][1].text())
+        self.assertIn("00:20:49.300",rows["result"][2].text())
+        self.assertIn("00:18:58.000",rows["ced"][2].text())
+        self.assertIn("37%",rows["ced"][1].text())
+        self.assertIn("共 4 处",rows["recognition"][1].text())
+        self.assertFalse(any(p.items[1].toolTip(i) for i in range(5)))
+        w.say("已暂停试听。")
+        self.assertEqual(p.status.text(),"已暂停试听。")
+        self.assertEqual(rows["initial"][1].text(),parts[1]["reason"])
+        p.songs.setCurrentItem(p.items[2])
+        QTest.qWait(60)
+        self.assertTrue(p.status.isHidden())
+        for key in ("result","ced"):
+            self.assertTrue(all(field.isHidden() and not field.text() for field in rows[key]))
+        self.assertIn("已手动微调",rows["cut"][1].text())
+        body=rows["initial"][1]
+        self.assertEqual(body.text(),parts[2]["reason"])
+        self.assertTrue(body.wordWrap())
+        self.assertFalse(body.toolTip())
+        self.assertGreater(body.height(),body.fontMetrics().height())
+        self.assertGreaterEqual(body.height(),body.heightForWidth(body.width()))
+        p.songs.setCurrentItem(p.items[1])
+        self.assertTrue(rows["cut"][1].isHidden())
+        self.assertTrue(rows["ced"][1].isVisible())
+
     def test_double_click_adjust_and_undo(self):
         from songcut_desktop import candidate_editor,autocut,polish
         from PySide6.QtCore import Qt,QTimer
@@ -554,6 +599,10 @@ class DesktopTests(unittest.TestCase):
         QTimer.singleShot(50,adjust)
         QTest.mouseDClick(tree.viewport(),Qt.LeftButton,pos=pos)
         self.assertEqual(opened,[1])
+        def count_pickers():
+            stream=w.chat.stream
+            return sum(isinstance(stream.itemAt(i).widget(),type(picker)) for i in range(stream.count()))
+        self.assertEqual(count_pickers(),1)
         self.assertEqual(len(w.tasks),1)
         self.assertEqual(w.chat.input.toPlainText(),"未发送的草稿")
         self.assertEqual(t["candidates"][1]["start"],2000)
@@ -576,6 +625,7 @@ class DesktopTests(unittest.TestCase):
         QTimer.singleShot(40,cancel)
         self.submit_wait(w,"第二首开头延后半秒")
         self.assertEqual(seen,[(2000,3800)])
+        self.assertEqual(count_pickers(),1)
         self.assertEqual(t["candidates"],parts)
 
     def test_existing_candidate_opens_child_without_creating(self):

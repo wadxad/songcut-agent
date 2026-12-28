@@ -2,7 +2,7 @@
 from PySide6.QtCore import Qt, Signal, QTimer, QPointF
 from PySide6.QtGui import QColor, QPainter, QPen, QLinearGradient
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QFrame, QSizePolicy, QPushButton,
+    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame, QSizePolicy, QPushButton,
     QPlainTextEdit, QComboBox, QTreeWidgetItem, QLabel, QScrollArea, QStackedWidget,
     QListWidget, QProgressBar, QGraphicsDropShadowEffect, QTreeWidget, QHeaderView, QMenu,
 )
@@ -13,7 +13,6 @@ from .projects import ProjectsMixin
 from . import updates, __version__
 from . import audio_review
 from . import cut_review
-from . import selection
 from . import planning
 from . import core as c
 from . import performers
@@ -74,6 +73,15 @@ QTreeWidget#tasks::indicator:checked {background:#ae96ff;border-color:#ae96ff;im
 QTreeWidget#tasks::indicator:disabled {border-color:#40455c;}
 QTreeWidget#tasks::item:selected {background:#393660;}
 QFrame#songPicker {background:white;border:1px solid #dadcec;border-radius:14px;}
+QFrame#songReview {background:#f6f7fc;border:1px solid #e6e8f3;border-radius:10px;}
+QLabel#songNumber {background:#e9e5ff;color:#5943bd;border-radius:6px;padding:3px 7px;font-size:13px;font-weight:600;}
+QLabel#songName {color:#262b47;font-size:14px;font-weight:600;}
+QLabel#reviewAlert {color:#954413;font-size:13px;font-weight:600;}
+QLabel#reviewLabel {color:#646d88;font-size:13px;font-weight:600;}
+QLabel#reviewText {color:#353d58;font-size:13px;}
+QLabel#cedDetail {color:#495470;font-size:12px;}
+QLabel#reviewCue {color:#5943bd;font-size:13px;font-weight:600;}
+QLabel#localCue {color:#186c67;font-size:13px;font-weight:600;}
 QTreeWidget#songs {background:white;border:0;outline:none;font-size:13px;}
 QTreeWidget#songs::item {height:36px;border-bottom:1px solid #f0f1f7;}
 QTreeWidget#songs::item:selected {color:#4935ad;background:#f1eeff;}
@@ -215,6 +223,83 @@ def recommended(host,flags):
                  else s.get('verdict')=='优先试听')}
 
 
+class SongReview(QFrame):
+    """Keep each source's assessment and absolute recording time together."""
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('songReview')
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10,8,10,8)
+        layout.setSpacing(6)
+        self.number = caption('','songNumber')
+        self.name = self.wrapped('songName')
+        self.alert = self.wrapped('reviewAlert')
+        self.alert.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        heading = row(self.number,(self.name,1),(self.alert,2))
+        heading.setAlignment(self.number,Qt.AlignVCenter)
+        layout.addLayout(heading)
+        grid = QGridLayout()
+        grid.setContentsMargins(0,0,0,0)
+        grid.setHorizontalSpacing(9)
+        grid.setVerticalSpacing(4)
+        grid.setColumnStretch(1,1)
+        layout.addLayout(grid)
+        self.rows = {}
+        for i,key in enumerate(('result','initial','ced','recognition','cut')):
+            title = caption('','reviewLabel')
+            body = self.wrapped('cedDetail' if key=='ced' else 'reviewText')
+            cue = caption('','localCue' if key=='ced' else 'reviewCue')
+            cue.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            cue.setAlignment(Qt.AlignTop | Qt.AlignRight)
+            self.rows[key] = title,body,cue
+            grid.addWidget(title,i,0,Qt.AlignTop)
+            grid.addLayout(row((body,1),cue),i,1)
+
+    @staticmethod
+    def wrapped(kind):
+        field = caption('',kind)
+        field.setWordWrap(True)
+        field.setMinimumWidth(0)
+        field.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        return field
+
+    def set_row(self,key,title,body,time=''):
+        for field,text in zip(self.rows[key],(title,body,time)):
+            field.setText(text)
+            field.setVisible(bool(body and text))
+
+    def show_song(self,item,part,note,issues):
+        self.number.setText(item.text(0))
+        self.name.setText(item.text(1))
+        self.alert.setText(' · '.join(issues))
+        self.alert.setVisible(bool(issues))
+        if note:
+            talk = {'短句':'有短句插话','频繁':'插话频繁','未见明显':'未见明显插话','待核':'插话待核'}
+            sound = {'清晰':'音质清晰','噪声':'有噪声','削波':'有削波','待核':'音质待核'}
+            result = ' · '.join((note['voice'],note['integrity'],talk.get(note['talk'],note['talk']),
+                                sound.get(note['sound'],note['sound'])))
+            cue = note.get('cue_sec')
+            time = '复听定位 '+c.clock(part['start']+round(cue*1000)) if cue is not None else ''
+            self.set_row('result','AI 复听',result,time)
+        else:
+            self.set_row('result','','')
+        cue = part.get('cue')
+        time = '初筛定位 '+c.clock(cue) if cue is not None else ''
+        reason = part.get('reason') or ('' if note and not time else '尚未判断是否实唱，请先试听。')
+        self.set_row('initial','初筛意见',reason,time)
+        ced = part.get('ced')
+        if ced:
+            detail = (f"{ced['label']} · 歌声窗{ced['vocal_pct']}%  "
+                      f"说话窗{ced['speech_pct']}%  音乐窗{ced['music_pct']}%")
+            self.set_row('ced','本地 CED',detail,'建议试听 '+c.clock(ced['cue']))
+        else:
+            self.set_row('ced','','')
+        probes = part.get('probe_count',0)
+        checked = f'已换位置复核，共 {probes} 处' if probes>3 else ''
+        self.set_row('recognition','歌名识别','  ·  '.join(filter(None,(part.get('recognition'),checked))))
+        self.set_row('cut','切点调整',cut_review.detail(part))
+
+
 class SongPicker(QFrame):
     """Only the latest candidate reply is interactive. Numbers always refer to the source order."""
     def __init__(self, chat, flags=None):
@@ -231,8 +316,8 @@ class SongPicker(QFrame):
         self.issues = [audio_review.concerns(p, note) for p,note in zip(self.parts,self.notes)]
         self.priority = recommended(h,self.flags)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(15,12,15,12)
-        layout.setSpacing(9)
+        layout.setContentsMargins(15,10,15,10)
+        layout.setSpacing(7)
         count = len(self.priority)
         title = '复听推荐' if self.flags.get('clean_only') else '待核对' if self.flags.get('attention_only') else '候选歌曲'
         self.selection_count=caption('')
@@ -248,7 +333,7 @@ class SongPicker(QFrame):
             tree.header().setSectionResizeMode(i,QHeaderView.Fixed)
             tree.setColumnWidth(i,width)
         tree.header().setSectionResizeMode(1,QHeaderView.Stretch)
-        tree.setFixedHeight(36+min(5,len(visible))*37)
+        self.fit_list()
         self.items = []
         for n,part in enumerate(self.parts,1):
             child = existing.get(c.interval(part))
@@ -260,29 +345,39 @@ class SongPicker(QFrame):
             note, issues = self.notes[n-1], self.issues[n-1]
             label = ('有疑点' if issues else '推荐') if note else '未复听'
             item = QTreeWidgetItem(tree,[f'{n:02}',name,agent.span(part),verdict,label])
-            tip = ([audio_review.describe(note)] if note else []) + issues
-            item.setToolTip(4,' · '.join(tip))
             item.setForeground(4,QColor({'有疑点':'#a45b42','推荐':'#047d66'}.get(label,'#67708c')))
             item.setHidden(n not in visible)
-            item.setToolTip(1,name+'\n'+part.get('recognition',''))
-            item.setToolTip(3,'\n'.join(filter(None,(cut_review.detail(part),selection.ced_detail(part),part.get('reason','')))))
             if not child and n in visible:
                 item.setCheckState(0,Qt.Unchecked)
             item.setForeground(3,QColor({'优先试听':'#047d66','不选':'#a45b42'}.get(verdict,'#67708c')))
             self.items.append(item)
         layout.addWidget(tree)
-        self.reason = caption('')
-        self.reason.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
-        layout.addWidget(self.reason)
-        layout.addWidget(caption('双击调整歌名和切点  ·  勾选后输入“AI 复听”“合并勾选片段”或“建立项目”'))
+        self.review = SongReview()
+        self.review.setVisible(bool(visible))
+        layout.addWidget(self.review)
+        self.status = SongReview.wrapped('reviewText')
+        self.status.hide()
+        layout.addWidget(self.status)
+        if visible:
+            hint = caption('双击调整歌名和切点  ·  勾选后输入“AI 复听”“合并勾选片段”或“建立项目”')
+            hint.setWordWrap(True)
+            layout.addWidget(hint)
         tree.currentItemChanged.connect(self.focus_song)
         tree.itemChanged.connect(self.update_count)
         tree.itemDoubleClicked.connect(self.adjust)
         if visible:
             tree.setCurrentItem(self.items[min(visible)-1])
         else:
-            self.reason.setText('没有符合筛选条件的片段。')
+            self.show_status('没有符合筛选条件的片段。')
         self.update_count()
+
+    def fit_list(self):
+        rows = 4 if self.chat.height()<700 else 5
+        self.songs.setFixedHeight(36+min(rows,len(self.visible_numbers))*37)
+
+    def show_status(self,text):
+        self.status.setText(text)
+        self.status.setVisible(bool(text))
 
     def selected(self):
         return [n for n,item in enumerate(self.items,1) if item.checkState(0)==Qt.Checked]
@@ -313,24 +408,8 @@ class SongPicker(QFrame):
         if previous and not getattr(self.host,"restoring_picks",False):
             self.host.pause_preview()
         index = self.songs.indexOfTopLevelItem(item)
-        part = self.parts[index]
-        reason = part.get('reason') or '尚未判断是否实唱，请先试听。'
-        if part.get('recognition'):
-            reason = '歌名 '+part['recognition']+'    ·    '+reason
-        note = self.notes[index]
-        if note:
-            cue = note['cue_sec']
-            reason = '复听 · '+audio_review.describe(note) + ('    定位 '+c.clock(part["start"]+round(cue*1000)) if cue is not None else '')
-        if self.issues[index]:
-            reason = '、'.join(self.issues[index])+'    '+reason
-        if part.get('refinement'):
-            reason = cut_review.detail(part)+'    '+reason
-        if part.get('probe_count',0)>3:
-            reason = f"已换位置复核 · 共 {part['probe_count']} 处    "+reason
-        if part.get('ced'):
-            reason = selection.ced_detail(part)+'    '+reason
-        self.reason.setText(item.text(0)+'    '+reason)
-        self.reason.setToolTip(reason)
+        self.show_status('')
+        self.review.show_song(item,self.parts[index],self.notes[index],self.issues[index])
 
 
 class Chat(ProjectsMixin, QFrame):
@@ -636,6 +715,11 @@ class Chat(ProjectsMixin, QFrame):
                 self.bubble(role,body)
         self.show_stream()
 
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if self.picker:
+            self.picker.fit_list()
+
     def show_stream(self):
         active = self.stream.count() > 0
         self.pages.setCurrentIndex(int(active))
@@ -654,6 +738,10 @@ class Chat(ProjectsMixin, QFrame):
 
     def bubble(self, role, text):
         if role in ('picker','filtered') and self.host.t and self.host.t['candidates']:
+            if self.picker:
+                self.stream.removeWidget(self.picker)
+                self.picker.hide()
+                self.picker.deleteLater()
             self.picker = SongPicker(self, json.loads(text) if role=='filtered' else None)
             self.stream.addWidget(self.picker)
             return

@@ -100,7 +100,7 @@ class AgentStudio(PlannerMixin, ToolHost):
             self.chat.progress.setText(self.status.text())
             self.chat.progress.setToolTip(text)
             if self.chat.picker and not self.action and text:
-                self.chat.picker.reason.setText(text)
+                self.chat.picker.show_status(text)
 
     def warn(self, text):
         if self.chatting() and self.action:
