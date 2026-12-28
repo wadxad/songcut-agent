@@ -779,7 +779,7 @@ class AgentStudio(PlannerMixin, ToolHost):
             self.retry_picks=picker.selected() if picker else []
             self.picker_flags=picker.flags if picker else {}
             count=len(self.retry_picks)
-            self.reply=f'已勾选 {count} 首。未发起识曲、复听或建项。可以说“查看勾选的歌曲”或“只重查勾选的歌名”。'
+            self.reply=f'已勾选 {count} 首。未发起识曲或建项。可以说“查看勾选的歌曲”或“只重查勾选的歌名”。'
             return
         if action=='autocut':
             if t['kind']=='recording':
@@ -811,7 +811,7 @@ class AgentStudio(PlannerMixin, ToolHost):
                 return
             if action=='listen_selected':
                 if not self.retry_picks:
-                    self.reply='还没有勾选歌曲。也可以直接说“复听第2、4首”。'
+                    self.reply='还没有勾选歌曲。可以说“勾选第2、4首”。'
                     return
                 self.action='listen'
                 candidate_commands.remember(self,self.retry_picks)

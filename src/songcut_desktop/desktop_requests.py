@@ -10,7 +10,7 @@ from .design import ask
 
 COMMANDS = {
     'local_scan': '本地分段', 'scan': '综合选曲', 'retry_titles': '复核待定歌名',
-    'listen': 'AI 复听', 'build': '建立项目', 'sample': '制作小样',
+    'build': '建立项目', 'sample': '制作小样',
     'export': '导出正片', 'check': '投稿预检'
 }
 
@@ -89,7 +89,7 @@ class DesktopRequests:
                 h.plan_saved = False
                 suffix = ' · '+ '、'.join(map(str,numbers)) if numbers else ''
                 h.request('MCP 已确认 · '+label+suffix,
-                          approved=(action, numbers if action in ('listen','build') else None))
+                          approved=(action, numbers if action == 'build' else None))
             except Exception:
                 self.job = None
                 self.inbox.change(key, 'running', 'failed')
@@ -111,8 +111,6 @@ class DesktopRequests:
             action = job['action']
             if action == 'build':
                 ok = h.step and h.step.action == 'created'
-            elif action == 'listen':
-                ok = h.plan_saved
             elif action in ('sample','export'):
                 ok = bool(t.get('sample' if action=='sample' else 'video'))
             else:

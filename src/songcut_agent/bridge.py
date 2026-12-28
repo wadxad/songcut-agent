@@ -8,11 +8,11 @@ import sqlite3
 import time
 from uuid import uuid4
 
-from .listening import FIELDS, MAX_MS, concerns, note_key
+from .listening import FIELDS, concerns, note_key
 
 
 ACTIONS = {
-    "recording": ("local_scan", "scan", "retry_titles", "listen", "build"),
+    "recording": ("local_scan", "scan", "retry_titles", "build"),
     "clip": ("sample", "export", "check"),
     "product": ("check",),
 }
@@ -112,10 +112,10 @@ def validate(tasks, job):
         raise ValueError("项目已变化，请重新获取 revision 和候选编号。")
     if not isinstance(numbers, list) or any(type(n) is not int for n in numbers):
         raise ValueError("编号必须是整数列表。")
-    if action in ("build", "listen"):
+    if action == "build":
         parts = t["candidates"]
-        if not 1 <= len(numbers) <= (10 if action == "listen" else 50):
-            raise ValueError("请指定明确的候选编号，复听最多 10 段，建项目最多 50 段。")
+        if not 1 <= len(numbers) <= 50:
+            raise ValueError("请指定明确的候选编号，建项目最多 50 段。")
         if any(not 1 <= n <= len(parts) for n in numbers):
             raise ValueError("候选编号越界。")
         used = set(_children(tasks, t))
@@ -125,9 +125,6 @@ def validate(tasks, job):
             if interval in used:
                 raise ValueError("已有项目或重复的片段。")
             used.add(interval)
-            if action == "listen" and (note_key(t, part) in t.get("audio_notes", {})
-                                       or part["end"]-part["start"] > MAX_MS):
-                raise ValueError("片段已复听或超过 10 分钟。")
     elif numbers:
         raise ValueError("该操作不接受候选编号。")
     if action == "retry_titles" and not t["candidates"]:

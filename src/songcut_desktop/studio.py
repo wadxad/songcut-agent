@@ -615,7 +615,7 @@ class ToolHost(QMainWindow,Production):
                             keyform('deep','API Key',('模型',self.deep)),
                             hint('用于自主规划、选曲和文案，费用由你的账号承担。'),1),0,0)
         self.service.setAccessibleName("生图服务")
-        self.service.setToolTip('千问图像和 Agent 音频复听共用百炼的地域、业务空间与密钥。')
+        self.service.setToolTip('千问图像和短段识曲共用百炼的地域、业务空间与密钥。')
         self.service.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
         grid.addWidget(card(row((self.service,1),button('连接可灵',lambda:self.run('请在浏览器授权可灵…',lambda _:kling.connect(),self.say)),
                                 button('查余额',lambda:self.run('查询可灵…',lambda _:kling.check(),self.say))),divider(),
@@ -642,7 +642,7 @@ class ToolHost(QMainWindow,Production):
         self.auto_services_box.setChecked(self.cfg.get('auto_services') is True)
         self.auto_services_box.setToolTip('适用于本机发起的歌切任务，按服务商实际用量计费。关闭并保存可恢复逐次确认。')
         view=page(grid,card(self.auto_services_box,
-                           hint('按需联网识曲、查询歌词、用千问听原声识曲和复听、用 DeepSeek 核对转写、规划及写文案。可能发送短段原声、对话、字幕和参考图。'),
+                           hint('按需联网识曲、查询歌词、用千问听短段原声识曲、用 DeepSeek 核对转写、规划及写文案。可能发送短段原声、对话、字幕和参考图。'),
                            hint('自动歌切会保存可撤销的候选，选歌建项后继续制作小样和封面。导出和上传仍需确认。'),
                            row((hint('密钥通过 Windows 当前用户加密保存。测试仅查询模型列表，不生成内容。'),1),storage,
                                 button('保存设置',self.save_settings,'primary',icon='check'))),1)

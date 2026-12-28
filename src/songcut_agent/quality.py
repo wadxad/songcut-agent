@@ -1,5 +1,4 @@
 """Conservative timeline revisions. All positions are absolute source milliseconds."""
-from dataclasses import dataclass
 import re
 import unicodedata
 
@@ -174,7 +173,7 @@ def apply(parts, changes, duration):
 
 
 def regressions(root, previous):
-    """Roll back a change if a fresh review detects a new defect."""
+    """Roll back a change if saved notes for that exact interval indicate a defect."""
     bad = []
     for i,s in enumerate(root["candidates"]):
         old = previous.get(span(s))
@@ -190,25 +189,6 @@ def regressions(root, previous):
     for i,old in reversed(bad):
         root["candidates"][i:i+1] = old
     return len(bad)
-
-
-@dataclass
-class Budget:
-    calls: int
-    seconds: int
-    cents: int = 0
-    per_call: int = 0
-    used: int = 0
-    ms: int = 0
-
-    def reserve(self, length):
-        if (not 0 < length <= MAX_MS or self.used >= self.calls
-                or self.ms + length > self.seconds*1000
-                or (self.cents and (self.per_call <= 0 or (self.used+1)*self.per_call > self.cents))):
-            return False
-        self.used += 1
-        self.ms += length
-        return True
 
 
 def speech_windows(part, rows):

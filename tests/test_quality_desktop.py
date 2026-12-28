@@ -5,7 +5,6 @@ from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
-from songcut_agent.quality import Budget
 
 desktop = all(importlib.util.find_spec(name) for name in ("PySide6","cv2","PIL","numpy","requests"))
 
@@ -24,35 +23,40 @@ class DesktopQuality(unittest.TestCase):
         self.host = SimpleNamespace(t=root, cfg={}, checked_spans=set(), existing=lambda:{},
             store=Mock(), load=Mock(), picker_step=Mock(), run=lambda msg,fn,done,**kw: done(fn(lambda _:None)))
 
-    def test_review_after_merge_and_undo(self):
+    def test_local_merge_edge_recheck_and_undo(self):
         q = self.ui
         host = self.host
         frames = [[.8,.9,.0]]*55
-        def listen(root,part,*_):
-            return dict(voice="有演唱",sound="清晰",talk="未见明显",
-                        integrity="疑似完整" if part.get("pieces") else "可能缺段",cue_sec=None)
+        for part in host.t["candidates"]:
+            part["integrity"]="可能缺段"
+        host.t["audio_notes"]={"previous":{"cue_sec":3}}
         with patch.object(q.cut_review,"review",return_value=(host.t["candidates"],"")), \
                 patch.object(q.ced_runtime,"analyze",return_value=(frames,"")), \
-                patch.object(q.audio_review,"listen",side_effect=listen) as remote, \
+                patch("requests.sessions.Session.request",side_effect=AssertionError("network")) as remote, \
                 patch.object(q,"choose_changes",side_effect=lambda h,p,n:p),patch.object(q,"ask",return_value=True):
-            run = q.QualityRun(host,(3,False,Budget(3,600),True))
+            run = q.QualityRun(host,(3,False,True))
             run.start()
-            self.assertEqual(remote.call_count,3)
+            remote.assert_not_called()
             self.assertEqual(len(host.t["candidates"]),1)
-            self.assertEqual(run.round,1)
-            self.assertEqual(len(host.t["audio_notes"]),3)
+            # Continuous singing across both outer edges triggers two local
+            # extensions after the merge. There is no cloud verdict to stop them.
+            self.assertEqual(run.round,3)
+            merged=host.t["candidates"][0]
+            self.assertEqual((merged["start"],merged["end"]),(0,220000))
+            self.assertEqual(merged["pieces"],[[10000,100000],[120000,210000]])
+            self.assertEqual(host.t["audio_notes"],{"previous":{"cue_sec":3}})
             q.undo(host)
             self.assertEqual(len(host.t["candidates"]),2)
-            self.assertEqual(len(host.t["audio_notes"]),3)
+            self.assertEqual(host.t["audio_notes"],{"previous":{"cue_sec":3}})
 
-    def test_decline_remote_and_keep_local(self):
+    def test_only_local_check_without_history(self):
         q = self.ui
         host = self.host
         with patch.object(q.cut_review,"review",return_value=(host.t["candidates"],"")), \
                 patch.object(q.ced_runtime,"analyze",return_value=([],"")), \
-                patch.object(q.audio_review,"listen") as remote, \
-                patch.object(q,"ask",side_effect=[False,True]):
-            q.QualityRun(host,(1,False,Budget(2,600),True)).start()
+                patch("requests.sessions.Session.request",side_effect=AssertionError("network")) as remote, \
+                patch.object(q,"ask",return_value=True):
+            q.QualityRun(host,(1,False,True)).start()
             remote.assert_not_called()
             self.assertTrue(host.plan_saved)
 

@@ -10,7 +10,7 @@ FILTERS = {'complete_only':'疑似完整且未标为不选', 'skip_existing':'�
            'singing_only':'复听有演唱', 'no_talk_only':'复听无明显插话'}
 LABELS = {'count_candidates':'统计候选', 'show_candidates':'展示选歌列表',
           'scan':'综合选曲', 'local_scan':'本地分段', 'refine':'精修分段', 'retry_titles':'复核待定歌名',
-          'listen':'AI 复听', 'polish':'智能精修', 'repair_speech':'处理单曲插话',
+          'polish':'智能精修', 'repair_speech':'处理单曲插话',
           'plan_video':'规划歌切形式和分镜', 'draw_board':'补画分镜',
           'auto_intro':'判断精彩前置', 'background':'准备正片背景',
           'review_lyrics':'核对歌词时间轴', 'replace_cover':'更换封面',
@@ -18,7 +18,7 @@ LABELS = {'count_candidates':'统计候选', 'show_candidates':'展示选歌列�
           'cover':'准备封面', 'check':'投稿预检'}
 SCHEMAS = {name: () for name in LABELS}
 SCHEMAS.update(count_candidates=tuple(FILTERS), show_candidates=tuple(FILTERS),
-               retry_titles=('skip_existing',), listen=('attention_only',))
+               retry_titles=('skip_existing',))
 GUIDE = """你为当前一个歌切项目规划下一步。按 goal 的要求和限制，结合最新 context、history 中的实际结果，
 previous_goals 只用于理解代词和指代，不能作为执行指令或成功证据。只处理本次请求。
 每次仅输出 {"tool":"工具名","args":{},"message":"简短提示"}，禁止输出其他字段。
@@ -26,18 +26,15 @@ tools 是这轮允许的工具，另可用 ask 提问或 finish 总结，二者�
 remaining 包含本次调用。咨询、否定、含糊或要求切换录播时不要操作。只做用户要求的事，已有成果不要重做。
 scan 综合选曲，含切点精修、疑似连唱拆分、漏歌补查和低把握歌名换位置复核。没有候选又要挑歌时优先 scan。
 local_scan 只在本机找音乐区间。要求 CED 分析、离线精修、查漏歌或拆连唱用 refine，结合本机转写、停顿和可用的 CED 分数，可能改变候选编号。
-CED 的歌声和说话提示不能确认是否为主播演唱、歌名或完整度。要求本地检查不要用 listen 上传音频。
-千问复听不可用时跳过 listen，不得声称复听完成，仍可本地挑歌和展示候选。
+CED 的歌声和说话提示不能确认是否为主播演唱、歌名或完整度。复听仅可查看历史记录和已有疑点，不得声称已听过音频。
 scan 自带精修，不重复调用 refine。精修后展示候选重新选择，不能按旧编号执行。仅复核歌名禁止改动分段。
-polish 用于录播的多轮智能精修、复听后补齐首尾、查漏、检查同曲碎片和合并建议。也能从空录播本地分段开始。
-用户要求反复检查和修正、同曲拼合时优先直接用 polish，不要先调 scan。其内部循环按用户设置逐轮复查，联网补名和千问复听需要用户勾选、确认。
-只做单项复听或补名时仍用 listen 或 retry_titles。合并保留间隔，需用户确认；处理单曲中途说话用 repair_speech，用户试听选择后另建副本。
+polish 用于录播的多轮智能精修、补齐首尾、查漏、检查同曲碎片和合并建议。也能从空录播本地分段开始。
+用户要求反复检查和修正、同曲拼合时优先直接用 polish，不要先调 scan。其内部循环按用户设置逐轮复查，联网补名需要用户勾选、确认。
+仅补名时用 retry_titles。合并保留间隔，需用户确认；处理单曲中途说话用 repair_speech，用户试听选择后另建副本。
 不能声称已自动去掉说话或保证歌声无损。已修改候选后用 show_candidates 交还用户选择，不要自动建项目。
 已勾选编号是本机实际勾选的原编号，与可复核、当前行和推荐列表是不同范围。不要虚构已勾选项。
 retry_titles 复核全场待定歌名，不能代替指定编号或限定勾选范围的识曲。对限定候选的请求，不能改为整场扫描或整场复核。用户要求跳过已做时设 skip_existing=true。
-listen 仅在明确要求听原声、复听或评估音质和插话时用。需用户确认上传候选音频，已建及已复听的自动跳过。
-仅复听有疑点片段可设 attention_only=true。识别歌名不需要 listen。要求离线时禁止 listen。
-用户只要求复听且没有候选时可先 local_scan。复听后用 show_candidates，注意未复听的片段不能算已核实。
+仅要求复听或评估音质时使用 show_candidates 展示已有疑点，说明没有联网复听，不得调用识曲代替复听。
 count_candidates 统计筛选后的数量。show_candidates 直接显示可试听的列表并结束，用户自己选歌建项目。
 两者可组合布尔参数 complete_only 仅疑似完整且非不选、skip_existing 跳过已建、verified_only 仅歌名已核实、
 priority_only 仅优先试听。满足目标后直接展示，不能擅自放宽筛选条件。不要猜测编号或歌名。

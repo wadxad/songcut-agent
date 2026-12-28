@@ -88,14 +88,6 @@ class Quality(unittest.TestCase):
         p.pop("pieces")
         self.assertFalse(q.automatic_speech(p,[]))
 
-    def test_budget(self):
-        for b in (q.Budget(1,90),q.Budget(2,45),q.Budget(5,120,30,20)):
-            self.assertTrue(b.reserve(35000))
-            self.assertFalse(b.reserve(35000))
-            self.assertEqual((b.used,b.ms),(1,35000))
-        self.assertFalse(q.Budget(3,1000).reserve(601000))
-        self.assertFalse(q.Budget(2,100,10,0).reserve(1000))
-
     def test_planner_cannot_grant_consent(self):
         loop = song_planner(lambda *_:{"tool":"polish","args":{"upload":True}})
         with self.assertRaises(ValueError):

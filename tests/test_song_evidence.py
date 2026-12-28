@@ -12,18 +12,18 @@ from songcut_agent import listening
 
 
 class TitleMessages(unittest.TestCase):
-    def test_title_mode_never_changes_quality_mode(self):
+    def test_title_response_is_bounded(self):
         def stream(value):
             delta={"content":json.dumps(value)}
             yield 'data: '+json.dumps(dict(choices=[dict(delta=delta,finish_reason='stop')]))
         answer={'song':'演示曲'}
-        self.assertEqual(listening.read_review(stream(answer),20000,identify=True),answer)
+        self.assertEqual(listening.read_title(stream(answer),20000),answer)
         with self.assertRaises(ValueError):
-            listening.read_review(stream(answer),20000)
+            listening.read_title(stream(answer),24001)
         for bad in ({'song':'甲','action':'publish'}, {'song':'x'*81}, {'song':123}):
             with self.assertRaises(ValueError):
-                listening.read_review(stream(bad),20000,identify=True)
-        request=listening.audio_request(b'abc',identify=True)
+                listening.read_title(stream(bad),20000)
+        request=listening.title_request(b'abc')
         self.assertEqual(request['messages'][0]['content'][0]['text'],listening.TITLE_PROMPT)
 
 

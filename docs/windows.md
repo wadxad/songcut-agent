@@ -16,7 +16,7 @@
 3. 有旧项目时，先关闭旧 Agent，确认是否勾选「复制原项目、设置和加密密钥」。选择是否创建桌面快捷方式，点击「安装并启动」。完成自检后 Agent 会自动打开。
 4. 以后双击桌面上的 **Songcut Agent** 或安装目录内的 **SongcutAgent.exe**。模型准备完成后，点击「导入录播」，输入主播名并发送「本地分段」，即可离线选歌和剪辑。
 
-本地流程不需要 API Key。可按需在左下角「模型与路径设置」填入自己的密钥。联机识曲、模型复听、生图和投稿需要网络，第三方服务费用由使用者自行承担。安装器不包含账号、API Key、Chrome、CUDA 或 Demucs。可直接导入已有 SRT。需要使用已有显卡转写环境的用户请参考[桌面指南](desktop.md#本地模型和不同电脑)。
+本地流程不需要 API Key。可按需在左下角「模型与路径设置」填入自己的密钥。联机识曲、生图和投稿需要网络，第三方服务费用由使用者自行承担。安装器不包含账号、API Key、Chrome、CUDA 或 Demucs。可直接导入已有 SRT。需要使用已有显卡转写环境的用户请参考[桌面指南](desktop.md#本地模型和不同电脑)。
 
 ## 下载与校验
 
@@ -49,8 +49,8 @@ Get-FileHash -Algorithm SHA256 .\Songcut-Agent-*-win-x64-*.exe
 - **排查安装日志**　在选定目录里打开 `logs\setup.log`。对外反馈前请遮盖用户名、目录等个人信息。
 
 ```powershell
-.\Songcut-Agent-1.10.0-win-x64-Online.exe --repair
-.\Songcut-Agent-1.10.0-win-x64-Offline.exe --repair
+.\Songcut-Agent-1.10.1-win-x64-Online.exe --repair
+.\Songcut-Agent-1.10.1-win-x64-Offline.exe --repair
 ```
 
 ## 下载到哪里了

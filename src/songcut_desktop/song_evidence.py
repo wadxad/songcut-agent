@@ -141,7 +141,7 @@ def transcript_guess(cfg,lines):
 
 def audio_guess(root,window,cfg,report):
     a,b=window
-    result=audio_review.listen(root,dict(start=a,end=b),cfg,report,identify=True)
+    result=audio_review.identify_title(root,dict(start=a,end=b),cfg,report)
     return clean(result['song'])
 
 

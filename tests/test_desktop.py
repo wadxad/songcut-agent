@@ -289,7 +289,7 @@ class DesktopTests(unittest.TestCase):
         with patch.object(providers,'key',return_value='dummy'),patch.object(agent_ui,'ask',return_value=False) as ask:
             self.assertTrue(w.chat.authorize_planning())
             ask.assert_not_called()
-            w.mcp.job={'action':'listen'}
+            w.mcp.job={'action':'scan'}
             self.assertFalse(self.core.auto_services(w))
             w.mcp.job=None
             w.request('停止云端规划')
@@ -465,16 +465,15 @@ class DesktopTests(unittest.TestCase):
         w.cfg['auto_services']=True
         self.submit_wait(w,'候选歌曲')
         w.chat.picker.restore_selection([4,14])
-        review=dict(voice='有演唱',integrity='疑似完整',talk='未见明显',sound='清晰',cue_sec=3)
         with patch.object(recognition,'fingerprint',return_value=dict(song="重查结果",artist="")), \
              patch.object(audio_review,'available',return_value=True), \
-             patch.object(audio_review,'listen',return_value=review) as listen:
+             patch.object(audio_review,'extract',side_effect=AssertionError('audio upload')) as listen:
             result=self.submit_wait(w,"勾选的先识别歌名再复听，然后显示结果")
-        self.assertEqual([c.args[1]['start'] for c in listen.call_args_list],[1800000,7800000])
+        listen.assert_not_called()
         self.assertEqual(w.chat.picker.selected(),[4,14])
         self.assertIn('仅复核第 4、14 首',result)
-        self.assertIn('已复听',result)
-        self.assertEqual(len(t['audio_notes']),2)
+        self.assertIn('未发送音频',result)
+        self.assertFalse(t.get('audio_notes'))
         self.assertEqual(len(w.tasks),1)
 
     def test_scoped_language_and_followup_never_retarget_after_renumbering(self):
@@ -502,14 +501,12 @@ class DesktopTests(unittest.TestCase):
         def hit(_,at,tools):
             song='确认曲' if at>=1800000 else ('甲' if at<1200000 else '乙')
             return dict(song=song,artist='')
-        review=dict(voice='有演唱',integrity='疑似完整',talk='未见明显',sound='清晰',cue_sec=None)
         with patch.object(recognition,'fingerprint',side_effect=hit) as fp, \
              patch.object(audio_review,'available',return_value=True), \
-             patch.object(audio_review,'listen',return_value=review) as listen:
+             patch.object(audio_review,'extract',side_effect=AssertionError('audio upload')) as listen:
             self.submit_wait(w,'勾选的重查一下，没认出来的再复听')
             self.assertEqual(fp.call_count,10)
-            self.assertEqual(listen.call_count,1)
-            self.assertEqual(listen.call_args.args[1]['start'],950000)
+            listen.assert_not_called()
         self.assertEqual(t['candidates'][1],parts[1])
         self.assertEqual(t['candidates'][3]['song'],'确认曲')
         self.assertEqual(w.chat.picker.selected(),[2,4])

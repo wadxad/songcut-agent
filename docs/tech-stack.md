@@ -4,7 +4,7 @@
 
 ## 自动歌切如何规划
 
-固定指令「自动歌切」使用[两段有界的 LangGraph 工作流](../src/songcut_agent/autocut.py)。录播阶段根据候选数量、网络许可、识曲证据和剩余采样位置决定初查、补查与复核，内部精修循环处理复听和调整。用户选歌建项目后，单曲阶段按素材和权限依次准备视频方案、精彩前置、分镜、字幕、小样和封面。「自动歌切」可以自动合并证据充分的同次演唱片段。联网、付费和上传由桌面端征求确认。通用自由对话仍使用原来的六轮规划器。
+固定指令「自动歌切」使用[两段有界的 LangGraph 工作流](../src/songcut_agent/autocut.py)。录播阶段根据候选数量、网络许可、识曲证据和剩余采样位置决定初查、补查与复核，内部精修循环处理本地检查和调整。用户选歌建项目后，单曲阶段按素材和权限依次准备视频方案、精彩前置、分镜、字幕、小样和封面。「自动歌切」可以自动合并证据充分的同次演唱片段。联网、付费和上传由桌面端征求确认。通用自由对话仍使用原来的六轮规划器。
 
 ## 从录播到单曲
 
@@ -18,7 +18,7 @@
 
 ## 智能精修与音频修复
 
-LangGraph 可在录播项目调用 `polish`，在单曲调用 `repair_speech`。两种工具也有本地命令，不依赖云端规划。外层规划保留 6 步限制，精修工具内部独立运行 1 至 4 轮。每次调整后按素材和新时间区间匹配复听记录，检查新增缺陷并回退。模型不能代替用户确认上传。
+LangGraph 可在录播项目调用 `polish`，在单曲调用 `repair_speech`。两种工具也有本地命令，不依赖云端规划。外层规划保留 6 步限制，精修工具内部独立运行 1 至 4 轮。每次调整后按素材和新时间区间匹配历史复听记录，检查新增缺陷并回退。模型不能代替用户确认上传。
 
 [同曲和边界判断](../src/songcut_agent/quality.py) · [复查循环](../src/songcut_desktop/polish.py) · [插话副本与字幕重排](../src/songcut_desktop/speech_edit.py) · [使用与限制](quality.md)
 
@@ -33,7 +33,7 @@ LangGraph 可在录播项目调用 `polish`，在单曲调用 `repair_speech`。
 | 视频与封面 | FFmpeg、FFprobe、OpenCV、Pillow | 剪辑、字幕和画面合成、封面排版。H.264 编码可用 NVENC 或 CPU 的 libx264 |
 | 本机转写 | Whisper Medium、whisper.cpp、pywhispercpp | Windows 安装版含 CPU 推理和量化模型。可另配 PyTorch / CUDA 环境或导入 SRT |
 | 可选人声分离 | Demucs、PyTorch | 需另备模型和环境 |
-| 可选云服务 | DeepSeek、千问 Omni、千问图像、可灵 | 自主规划、音频复听和授权生图，使用者自行配置账号和密钥 |
+| 可选云服务 | DeepSeek、千问 Omni、千问图像、可灵 | 自主规划、短段识曲和授权生图，使用者自行配置账号和密钥 |
 | 投稿 | Playwright、Google Chrome | 连接用户登录的 B 站投稿页，用户确认上传并完成最终发布 |
 | Windows 发行 | C#、WinForms、嵌入式 CPython、GitHub Releases | 在线和离线安装均可自选目录。固定启动器读取 `runtime/active.txt`，按 SHA-256 校验依赖、模型和更新包 |
 

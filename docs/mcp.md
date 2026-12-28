@@ -69,11 +69,11 @@ python -c "import sys; print(sys.executable)"
 
 | 项目 | 可申请的操作 |
 | --- | --- |
-| 录播 | `local_scan` 本地分段、`scan` 综合选曲、`retry_titles` 复核待定歌名、`listen` 复听、`build` 建单曲项目 |
+| 录播 | `local_scan` 本地分段、`scan` 综合选曲、`retry_titles` 复核待定歌名、`build` 建单曲项目 |
 | 单曲 | `sample` 制作小样、`export` 导出正片、`check` 投稿预检 |
 | 已有成品 | `check` 投稿预检 |
 
-`listen` 必须指定 1–10 段，`build` 必须指定 1–50 段，其他操作省略 `numbers`。不接受重复、越界或已经建过项目的区间。MCP 不开放上传、最终发布、删除、任意命令执行或覆盖已有成片。
+`build` 必须指定 1–50 段，其他操作省略 `numbers`。不接受重复、越界或已经建过项目的区间。MCP 不开放上传、最终发布、删除、任意命令执行或覆盖已有成片。
 
 ## 等待和异常
 

@@ -27,6 +27,11 @@ class BridgeTests(unittest.TestCase):
     def submit(self, numbers):
         return self.inbox.submit(self.tasks, "demo", "build", self.version, numbers)
 
+    def test_removed_review_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.inbox.submit(self.tasks,"demo","listen",self.version,[1])
+        self.assertFalse(self.inbox.pending())
+
     def test_replay_and_stale(self):
         job = self.submit([2])
         key = job["request_id"]

@@ -297,7 +297,7 @@ class CandidateEditor(QDialog):
             a,b=self.interval()
             self.slider.set_region((a,b))
             self.length.setText('时长    '+c.clock(b-a))
-            self.notice.setText('切点变化后需按新区间复听。' if (a,b)!=(self.a,self.b) else '原录播保留，不会自动建项目。')
+            self.notice.setText('切点变化后请试听新区间。' if (a,b)!=(self.a,self.b) else '原录播保留，不会自动建项目。')
         except ValueError as exc:
             self.slider.set_region(None)
             self.length.setText('等待有效的起止时间')

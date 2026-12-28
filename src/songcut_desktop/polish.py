@@ -1,59 +1,32 @@
 """Local quality loop. Only UI callbacks can authorize remote work or commit revisions."""
 import copy
-from dataclasses import replace
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QSpinBox, QListWidget, QListWidgetItem, QDialog
 from songcut_agent import ced, quality as q
-from songcut_agent.listening import concerns, note_key
-from . import audio_review, ced_runtime, core as c, cut_review, recognition, selection
+from songcut_agent.listening import concerns
+from . import ced_runtime, core as c, cut_review, recognition, selection
 from .design import ask, button, heading, hint, row, form
 from .production import dialog
 
 
 def settings(host):
-    d, lay = dialog(host, "智能精修", 610, 550)
+    d, lay = dialog(host, "智能精修", 610, 320)
     lay.addWidget(heading("本地检查切点、漏歌和同曲片段"))
     lay.addWidget(hint("检查整场录播，跳过已建、已勾选和手改区间。先预览再保存，可撤销上次精修。"))
     auto = QCheckBox("自动补齐首尾并复查（单侧最多延长 15 秒，合并仍逐轮确认）")
     auto.setChecked(True)
     lay.addWidget(auto)
     titles = QCheckBox("补查未核实歌名（联网发送指纹、查询歌词）")
-    listen = QCheckBox("千问复听疑点与改动后的片段（可能计费）")
-    if not audio_review.available(host.cfg):
-        listen.setText("未配置千问，跳过联网复听")
-        listen.setEnabled(False)
-    for item in (titles,listen):
-        lay.addWidget(item)
-
-    def spin(n,lo,hi,unit):
-        w = QSpinBox()
-        w.setRange(lo,hi)
-        w.setSuffix(unit)
-        w.setValue(n)
-        return w
-
-    rounds = spin(2,1,4," 轮")
-    calls = spin(4,1,20," 次")
-    minutes = spin(15,1,120," 分钟")
-    price = spin(0,0,100000," 分 / 次")
-    limit = spin(0,0,100000," 分")
-    lay.addLayout(form(("调整上限",rounds),("复听请求上限",calls),("累计音频上限",minutes),
-                        ("预估每次最高费用",price),("预估费用上限",limit)))
-    def toggle(active):
-        for w in (calls,minutes,price,limit):
-            w.setEnabled(active)
-    listen.toggled.connect(toggle)
-    toggle(False)
-    lay.addWidget(hint("费用按人民币分估算，填 0 跳过金额限制。实际账单由服务商决定。次数和时长为本次硬上限，失败也计入次数。"))
+    lay.addWidget(titles)
+    rounds = QSpinBox()
+    rounds.setRange(1,4)
+    rounds.setSuffix(" 轮")
+    rounds.setValue(2)
+    lay.addLayout(form(("调整上限",rounds)))
     lay.addLayout(row(button("取消", d.reject),1,button("开始检查", d.accept,"primary")))
     try:
-        while d.exec()==QDialog.Accepted:
-            if listen.isChecked() and limit.value() and not price.value():
-                from PySide6.QtWidgets import QMessageBox
-                QMessageBox.information(d,"费用限制","设置金额上限时，请同时填写每次请求的预估最高费用。")
-                continue
-            budget = q.Budget(calls.value() if listen.isChecked() else 0, minutes.value()*60,limit.value(),price.value())
-            return rounds.value(), titles.isChecked(), budget, auto.isChecked()
+        if d.exec()==QDialog.Accepted:
+            return rounds.value(), titles.isChecked(), auto.isChecked()
     finally:
         d.deleteLater()
 
@@ -169,7 +142,7 @@ class QualityRun:
 
     def __init__(self,host,options):
         self.host = host
-        self.limit,self.lookup,self.budget,self.auto = options
+        self.limit,self.lookup,self.auto = options
         self.root = host.t
         self.initial = signature(self.root)
         self.data = copy.deepcopy(self.root)
@@ -185,7 +158,6 @@ class QualityRun:
         self.changed = {}
         self.before_merge = None
         self.skipped = set()
-        self.attempted = set()
 
     def guard(self):
         t = self.host.t
@@ -265,52 +237,9 @@ class QualityRun:
 
     def verify(self,_=None):
         self.guard()
-        parts = self.data["candidates"]
-        report = f"第 {self.round+1} 轮复核"
-        if self.budget.calls and self.budget.used < self.budget.calls:
-            pending = []
-            estimate = replace(self.budget)
-            for s in parts:
-                k = note_key(self.data,s)
-                if (q.intersects(q.span(s),self.fixed) or q.note(self.data,s) or k in self.attempted
-                        or (self.round and q.span(s) not in self.changed)
-                        or (not self.round and not concerns(s))):
-                    continue
-                if estimate.reserve(s["end"]-s["start"]):
-                    pending.append(s)
-                if len(pending)>=10:
-                    break
-            if pending:
-                text = "\n".join(f"{c.clock(s['start'])} – {c.clock(s['end'])}" for s in pending)
-                if c.auto_services(self.host) or ask(self.host,report+" · 确认联网复听",
-                        f"将发送以下区间的完整单声道原声（含说话）到阿里云百炼千问，可能计费。\n{text}\n"
-                        f"本批 {len(pending)} 次，累计最多 {estimate.used} 次、{estimate.ms/1000:.1f} 秒。"
-                        "拒绝后本次只做本地复查。确认发送？"):
-                    return self.host.run(report,lambda p:self.listen(pending,p),self.decide,cancellable=True)
-                self.budget.calls = 0
-        self.decide()
-
-    def listen(self,pending,report):
-        for s in pending:
-            k = note_key(self.data,s)
-            report("正在复听 "+c.clock(s["start"]))
-            if not self.budget.reserve(s["end"]-s["start"]):
-                break
-            self.attempted.add(k)
-            try:
-                self.data["audio_notes"][k] = audio_review.listen(self.data,s,self.cfg,report)
-            except (OSError,ValueError) as exc:
-                if "已停止" in str(exc):
-                    raise
-                self.logs.append("复听中断，改用本地复查。"+str(exc)[:120])
-                self.budget.calls = 0
-                break
-
-    def decide(self,_=None):
-        self.guard()
         restored = q.regressions(self.data,self.changed)
         if restored:
-            self.logs.append(f"复听发现新增问题，已回退 {restored} 处调整。")
+            self.logs.append(f"对照历史记录发现新增问题，已回退 {restored} 处调整。")
         if self.round >= self.limit:
             return self.finish()
         changes = q.plan(self.data,self.rows,self.frames,self.fixed)
@@ -343,13 +272,11 @@ class QualityRun:
         unresolved = sum(bool(concerns(s,n)) for s,n in zip(parts,notes))
         speech = sum(bool(q.speech_windows(s,self.rows)) for s in parts)
         summary = (f"候选 {len(parts)} 段，歌名待核 {sum(not recognition.title_verified(s) for s in parts)} 段。"
-                   f"当前区间有复听意见 {sum(map(bool,notes))} 段，仍需试听 {unresolved} 段。"
-                   f"本次复听请求 {self.budget.used} 次。")
+                   f"本地检查后建议试听 {unresolved} 段。")
+        if any(notes):
+            summary += f"保留历史复听意见 {sum(map(bool,notes))} 段。"
         if speech:
             summary += f"有 {speech} 段存在插话线索，制作视频时默认自动处理把握高的停唱插话。"
-        if self.budget.calls and any(not n and concerns(s) and not q.intersects(q.span(s),self.fixed)
-                                     for s,n in zip(parts,notes)):
-            summary += "部分疑点尚未复听，请核对本次额度、单段长度或分批复听。"
         return summary + "\n"+"\n".join(self.logs)
 
     def finish(self):

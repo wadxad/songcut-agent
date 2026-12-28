@@ -57,10 +57,10 @@ def create_server(folder: Path, *, requests=False):
 
         @server.tool(annotations=write)
         def songcut_request(project_id: str, revision: str,
-                            action: Literal["local_scan", "scan", "retry_titles", "listen",
+                            action: Literal["local_scan", "scan", "retry_titles",
                                             "build", "sample", "export", "check"],
                             numbers: list[StrictInt] | None = None) -> dict[str, Any]:
-            """排队等待桌面确认。listen 和 build 必须给原编号。其他操作不传编号。
+            """排队等待桌面确认。build 必须给原编号。其他操作不传编号。
             local_scan 本地分段，scan 综合选曲，retry_titles 复核待定歌名，
             sample 小样，export 导出，check 投稿预检。没有上传、发布或删除权限。
             """

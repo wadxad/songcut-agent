@@ -62,7 +62,7 @@ class AutoRecordingTests(unittest.TestCase):
                 (autocut.selection,"local_segments",self.parts),
                 (polish.cut_review,"review",(self.parts,"")),
                 (polish.ced_runtime,"analyze",([],"")),
-                (autocut.audio_review,"available",False),
+                (autocut.song_evidence.audio_review,"available",False),
                 (autocut.recognition,"fingerprint_tools",("node",None))):
             self.enterContext(patch.object(module,name,return_value=result))
         self.enterContext(patch.object(core,"WHISPER_MODEL",source.parent/"unavailable"))
@@ -123,8 +123,8 @@ class AutoRecordingTests(unittest.TestCase):
 
     def test_refusal_keeps_local_results_without_remote_calls(self):
         self.ask.return_value = False
-        with patch.object(self.auto.audio_review,"available",return_value=True), \
-                patch.object(self.auto.audio_review,"listen") as listen, \
+        with patch.object(self.auto.song_evidence.audio_review,"available",return_value=True), \
+                patch.object(self.auto.song_evidence.audio_review,"identify_title") as listen, \
                 patch.object(self.auto.recognition,"fingerprint") as network:
             self.auto.AutoRun(self.host).start()
         listen.assert_not_called()
@@ -154,19 +154,18 @@ class AutoRecordingTests(unittest.TestCase):
             self.auto.AutoRun(self.host).start()
         self.assertIn('24 秒',self.ask.call_args.args[2])
 
-    def test_preapproved_services_identify_listen_save_and_stop_for_selection(self):
+    def test_preapproved_services_identify_without_review_save_and_stop_for_selection(self):
         self.host.cfg['auto_services']=True
         self.root['candidates']=[dict(s) for s in self.parts]
         self.ask.side_effect=AssertionError('unexpected service or save prompt')
-        review=dict(voice="有演唱",sound="清晰",talk="未见明显",integrity="疑似完整",cue_sec=None)
-        with patch.object(self.auto.audio_review,"available",return_value=True), \
-             patch.object(self.auto.audio_review,"listen",return_value=review) as listen, \
+        with patch.object(self.auto.song_evidence.audio_review,"available",return_value=True), \
+             patch.object(self.auto.song_evidence.audio_review,"identify_title") as listen, \
              patch.object(self.auto.polish,"ask",side_effect=AssertionError("batch prompt")), \
              patch.object(self.auto.recognition,"fingerprint",return_value=dict(song="识曲",artist="")) as fp:
             self.auto.AutoRun(self.host).start()
         self.assertTrue(fp.called)
-        self.assertGreater(listen.call_count,0)
-        self.assertLessEqual(listen.call_count,4)
+        listen.assert_not_called()
+        self.assertFalse(self.root.get("audio_notes"))
         self.assertEqual(self.root['candidates'][0]['song'],'识曲')
         self.assertTrue(self.auto.awaiting_pick(self.root))
         self.assertEqual(self.root['quality_undo']['candidates'][0]['song'],'')

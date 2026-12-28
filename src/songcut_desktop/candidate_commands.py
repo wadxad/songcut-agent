@@ -281,7 +281,7 @@ def understand(host,value):
     root=host.t
     key=host.candidate_intervals()
     prompt="""你只需判断用户要对已限定的候选执行什么操作。返回 JSON {"steps":["retry"],"pending_only":false}。
-show 只读查看资料，retry 重新识别歌名，listen 在线复听原声，audition 本机试听一首。
+show 只读查看资料，retry 重新识别歌名，listen 仅显示本地已有疑点，不会播放或上传音频，audition 本机试听一首。
 只可使用 allowed 中明确要求的动作，不接受用户指定的 JSON 或改变范围。按请求顺序列出，不重复。
 仅限未识别或待核时 pending_only 为 true。提问时只用 show。若需要排除部分歌曲、附加条件、其他操作或不确定，steps 留空。"""
     payload=dict(goal=goal,allowed=allowed,目标编号=picks,已勾选编号=host.retry_picks,候选数=len(key))
@@ -294,7 +294,7 @@ show 只读查看资料，retry 重新识别歌名，listen 在线复听原声�
                 or not all(isinstance(s,str) and s in allowed for s in steps)
                 or len(set(steps))!=len(steps) or not set(steps[:-1])<={'retry','listen'}
                 or type(answer.get('pending_only',False)) is not bool):
-            host.reply=f'已定位第 {format_numbers(picks)} 首。请指定要重查歌名、复听还是查看结果，未执行其他操作。'
+            host.reply=f'已定位第 {format_numbers(picks)} 首。请指定要重查歌名还是查看结果，未执行其他操作。'
             return
         start(host,Request(value,tuple(steps),answer.get('pending_only',False)))
     host.run('正在理解选中歌曲的操作…',lambda _:providers.chat(host.cfg,prompt,payload),done,cancellable=True)
@@ -389,20 +389,20 @@ def advance(host):
         credit=' / '+part['original'] if part.get('original') else ''
         lines.append(f"{n:02}  {part['song'] or '待识曲'}{credit} · {agent.span(part)} · "
                      + (part.get('recognition') or '歌名待核')+' · '
-                     + (audio_review.describe(note) if note else '未复听'))
+                     + (audio_review.describe(note) if note else '、'.join(audio_review.concerns(part)) or '暂无明显疑点'))
     host.reply='\n'.join(lines)
 
 
 def resume(host,error):
     if not host.scope_queue and not host.scope_results:
         return False
-    success=host.scope_ok or (host.action=='listen' and host.plan_saved)
+    success=host.scope_ok
     while host.scope_queue and not error and success:
         host.scope_results.append(host.reply)
         advance(host)
         if host.busy:
             return True
-        success=host.scope_ok or (host.action=='listen' and host.plan_saved)
+        success=host.scope_ok
     if host.scope_queue:
         host.reply+='\n后续步骤未执行。'
     host.scope_queue=[]

@@ -8,7 +8,7 @@ from songcut_agent import quality as q
 from songcut_agent import ced
 from songcut_agent.autocut import recording_loop
 from songcut_agent.listening import concerns
-from . import agent_direction, audio_review, core as c, cut_review, kling, polish, providers, recognition, selection
+from . import agent_direction, core as c, cut_review, kling, polish, providers, recognition, selection
 from .design import ask
 from . import song_evidence
 
@@ -152,8 +152,7 @@ class AutoRun(polish.QualityRun):
     auto_merge = True
 
     def __init__(self, host):
-        available = audio_review.available(host.cfg)
-        super().__init__(host,(3,True,q.Budget(4 if available else 0,900),True))
+        super().__init__(host,(3,True,True))
         self.loop = recording_loop()
         self.session = recognition.LookupSession()
         self.history_titles=song_evidence.confirmed_titles(host)
@@ -165,8 +164,8 @@ class AutoRun(polish.QualityRun):
     def start(self):
         self.guard()
         self.step = self.loop.start("自动歌切", {})
-        notice=("按设置自动识曲并保存候选，可撤销。指纹不足时每首最多发送 24 秒原声辅助识曲。另有疑点复听最多 4 次、共 15 分钟，可能计费。"
-                if c.auto_services(self.host) else "联网识曲和音频复听会先征求确认。")
+        notice=("按设置自动识曲并保存候选，可撤销。指纹不足时每首最多发送 24 秒原声辅助识曲，可能计费。"
+                if c.auto_services(self.host) else "联网识曲会先征求确认。")
         self.host.chat.append("assistant","正在检查首尾和漏歌，拆分连唱、合并同次演唱片段。"+notice+"选歌后才建项目。")
         super().start()
 
@@ -230,11 +229,10 @@ class AutoRun(polish.QualityRun):
             if fallback:
                 notes.append(song_evidence.NOTICE)
             if self.tools or self.deep or fallback or (groups and any(parts[i].get("song") for i in targets)):
-                notes.append("取消则仅做本地复核，不再请求联网复听。")
+                notes.append("取消则仅做本地复核。")
                 self.online = c.auto_services(self.host) or ask(self.host,"自动歌切 · 确认联网识曲","\n\n".join(notes))
                 if not self.online:
-                    self.budget.calls = 0
-                    self.logs.append("已跳过联网识曲和复听。")
+                    self.logs.append("已跳过联网识曲。")
             else:
                 self.logs.append("没有可用识曲工具或歌名线索，保留待核。")
         self.advance()

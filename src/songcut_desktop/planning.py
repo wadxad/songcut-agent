@@ -69,9 +69,6 @@ def snapshot(t, tasks, existing, picks, cfg=None):
             tools.append('scan')
         if retry:
             tools.append('retry_titles')
-        context['千问复听可用'] = audio_review.available(cfg or {})
-        if parts and context['千问复听可用'] and audio_review.targets(t, existing, set(picks) or set(range(1,len(parts)+1))):
-            tools.append('listen')
         return context, tools
     missing = agent.missing(t)
     context = dict(类型='单曲' if t['kind']=='clip' else '已有成品', 待补=missing,
@@ -220,10 +217,7 @@ class PlannerMixin:
         self.plan_saved = False
         self.plan_unavailable = ''
         self.say('')
-        if name == 'listen':
-            self.action = name
-            audio_review.review(self, **flags)
-        elif name == 'scan' and self.t['candidates']:
+        if name == 'scan' and self.t['candidates']:
             self.action = 'scan'
             self.analyze_music()
         else:
@@ -238,8 +232,6 @@ class PlannerMixin:
         return value
 
     def cancel_work(self):
-        if self.action == 'listen':
-            self.listen_stopped = True
         if self.plan_loop:
             self.plan_cancelled = True
         super().cancel_work()
@@ -271,7 +263,6 @@ class PlannerMixin:
             'local_scan': bool(t['candidates']),
             'refine': self.plan_saved,
             'retry_titles': self.plan_saved,
-            'listen': self.plan_saved,
             'plan_video': self.plan_saved,
             'auto_intro': self.plan_saved,
             'background': bool(context.get('已有正片背景')),

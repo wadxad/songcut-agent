@@ -130,10 +130,12 @@ def suggestions(t):
     if not t:
         return general
     if t['kind']=='recording':
-        actions=['自动歌切','候选歌曲','试听第1首','调整第1首','第1首开头提前2秒','查看疑点','AI复听','复听第1、2首',
-                 '勾选的歌名重新识别','勾选的先识曲再复听','查看勾选的歌曲','合并勾选片段','重查这首','勾选推荐','清空勾选','建立项目','选1、3建项目',
-                 '复听推荐','查看复听结果','全部候选','复核待定歌名','撤销调整','撤销合并',
+        actions=['自动歌切','候选歌曲','试听第1首','调整第1首','第1首开头提前2秒','查看疑点',
+                 '勾选的歌名重新识别','查看勾选的歌曲','合并勾选片段','重查这首','勾选推荐','清空勾选','建立项目','选1、3建项目',
+                 '全部候选','复核待定歌名','撤销调整','撤销合并',
                  '本地分段','精修分段','智能精修','自动选曲','录播选曲']
+        if t.get('audio_notes'):
+            actions.append('查看复听结果')
     elif t['locked']:
         actions=['项目进度','投稿核验','核验原页','原页续填','登记BV','播放成片']
     else:
@@ -281,7 +283,7 @@ class SongReview(QFrame):
                                 sound.get(note['sound'],note['sound'])))
             cue = note.get('cue_sec')
             time = '复听定位 '+c.clock(part['start']+round(cue*1000)) if cue is not None else ''
-            self.set_row('result','AI 复听',result,time)
+            self.set_row('result','历史复听',result,time)
         else:
             self.set_row('result','','')
         cue = part.get('cue')
@@ -331,7 +333,7 @@ class SongPicker(QFrame):
         tree.setObjectName('songs')
         tree.setRootIsDecorated(False)
         tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        tree.setHeaderLabels(['编号','歌名 / 原唱','录播时间','初筛','复听'])
+        tree.setHeaderLabels(['编号','歌名 / 原唱','录播时间','初筛','核对'])
         tree.header().setStretchLastSection(False)
         for i,width in [(0,64),(2,191),(3,81),(4,85)]:
             tree.header().setSectionResizeMode(i,QHeaderView.Fixed)
@@ -347,7 +349,7 @@ class SongPicker(QFrame):
                 name += '  /  '+source['original']
             verdict = '已建项目' if child else part.get('verdict','待试听')
             note, issues = self.notes[n-1], self.issues[n-1]
-            label = ('有疑点' if issues else '推荐') if note else '未复听'
+            label = '有疑点' if issues else ('推荐' if note else '待试听')
             item = QTreeWidgetItem(tree,[f'{n:02}',name,agent.span(part),verdict,label])
             item.setForeground(4,QColor({'有疑点':'#a45b42','推荐':'#047d66'}.get(label,'#67708c')))
             item.setHidden(n not in visible)
@@ -363,7 +365,7 @@ class SongPicker(QFrame):
         self.status.hide()
         layout.addWidget(self.status)
         if visible:
-            hint = caption('双击调整歌名和切点  ·  勾选后可说“重查勾选的歌名”“AI 复听”或“建立项目”')
+            hint = caption('双击调整歌名和切点  ·  勾选后可说“重查勾选的歌名”或“建立项目”')
             hint.setWordWrap(True)
             layout.addWidget(hint)
         tree.currentItemChanged.connect(self.focus_song)
