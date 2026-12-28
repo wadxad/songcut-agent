@@ -5,9 +5,10 @@ import os
 from pathlib import Path
 
 from songcut_agent import quality as q
+from songcut_agent import ced
 from songcut_agent.autocut import recording_loop
 from songcut_agent.listening import concerns
-from . import agent_direction, audio_review, core as c, kling, polish, providers, recognition, selection
+from . import agent_direction, audio_review, core as c, cut_review, kling, polish, providers, recognition, selection
 from .design import ask
 
 
@@ -77,14 +78,78 @@ def recommendations(data, rows, existing):
             audition.append(i)
     lines = []
     for title, numbers in (("优先试听",priority),("歌名有依据，完整度请试听",audition),
-                           ("待核歌名",unresolved),("疑似插话，建曲后可说“处理插话”",speech)):
+                           ("待核歌名",unresolved),("疑似插话，制作时自动复查",speech)):
         if numbers:
             lines.append(title+" · 第 "+"、".join(map(str,numbers[:12]))+" 段"+
                          (f" 等 {len(numbers)} 段" if len(numbers)>12 else ""))
     return "\n".join(lines)
 
 
+def split_performance(part, source, pauses, frames):
+    runs = recognition.different_songs(part)
+    if not runs:
+        return
+    a,b = q.span(part)
+    # A 12 s probe can straddle the transition. Let a real pause inside
+    # the probe win, then remove any straddling hits from the new clips.
+    lo = max(a+60000,runs[0][-1]['at'])
+    hi = min(b-60000,runs[1][0]['at']+12000)
+    if lo>=hi:
+        return
+    # Never discard a conversation, an intro or an instrumental on an
+    # approximate boundary. Both new ranges meet at the same source time.
+    events=part.get('ced',{})
+    gaps=[(x,y) for x,y in pauses if lo<=x<y<=hi]
+    talks=[(x,y) for x,y in [*part.get('speech',()),*events.get('speech',())]
+           if lo<=x<y<=hi and y-x>=2000]
+    strong=min(map(len,runs))>=2
+    if gaps:
+        x,y=max(gaps,key=lambda span:span[1]-span[0])
+        if not strong and y-x<1500 and not talks:
+            return
+        point=(x+y)//2
+        why='停顿'
+    elif talks and strong:
+        x,y=max(talks,key=lambda span:span[1]-span[0])
+        point=(x+y)//2
+        why='说话区间'
+    elif strong:
+        point=cut_review.sound_change(source,lo,hi)
+        why='音色变化'
+        if point is None:
+            vocals=events.get('vocals',())
+            rests=[(x,y) for (_,x),(y,_) in zip(vocals,vocals[1:]) if lo<=x<y<=hi and y-x>=8000]
+            if not rests:
+                return
+            x,y=max(rests,key=lambda span:span[1]-span[0])
+            point=(x+y)//2
+            why='歌声间隔'
+    else:
+        return
+    result=[]
+    for (start,end),hits in zip(((a,point),(point,b)),runs):
+        hits=[h for h in hits if start<=h['at'] and h['at']+12000<=end]
+        if not hits:
+            return
+        name=hits[0]['song']
+        status='高把握' if len(hits)>=2 else '待核'
+        item=dict(start=start,end=end,origin=part.get('origin','INA 音乐分段'),song=name,
+                  matches=hits,probe_count=len(hits),raw_span=[a,b],verdict='待核',
+                  integrity='待核',talk='待核',
+                  recognition=f'{status} · 指纹命中 {len(hits)} 次',
+                  refinement='连唱拆分 · 不同歌名指纹与'+why,
+                  reason='同一音乐段识别出两首歌，已拆分，请试听交界处。',
+                  speech=[[max(start,x),min(end,y)] for x,y in part.get('speech',()) if x<end and y>start])
+        if frames:
+            item['ced']=ced.describe(frames,start,end)
+        result.append(item)
+    if sum(s['probe_count'] for s in result)>=3:
+        return result
+
+
 class AutoRun(polish.QualityRun):
+    auto_merge = True
+
     def __init__(self, host):
         available = audio_review.available(host.cfg)
         super().__init__(host,(3,True,q.Budget(4 if available else 0,900),True))
@@ -98,7 +163,9 @@ class AutoRun(polish.QualityRun):
     def start(self):
         self.guard()
         self.step = self.loop.start("自动歌切", {})
-        self.host.chat.append("assistant","正在本地分段，检查首尾、连唱和漏歌。识曲和音频复听会先征求确认，选歌后才建项目。")
+        notice=("将按设置自动识曲、复听疑点并保存候选，可撤销。复听最多 4 次、共 15 分钟，可能计费。"
+                if c.auto_services(self.host) else "联网识曲和音频复听会先征求确认。")
+        self.host.chat.append("assistant","正在检查首尾和漏歌，拆分连唱、合并同次演唱片段。"+notice+"选歌后才建项目。")
         super().start()
 
     def inspect(self, report):
@@ -113,8 +180,42 @@ class AutoRun(polish.QualityRun):
         super().inspect(report)
 
     def pending(self):
-        return [i for i in recognition.retry_indices(self.data,[],())
-                if not q.intersects(q.span(self.data["candidates"][i]),self.fixed)]
+        pending=set(recognition.retry_indices(self.data,[],()))
+        for i,s in enumerate(self.data['candidates']):
+            a,b=q.span(s)
+            if (q.intersects((a,b),self.fixed) or s.get('pieces') or q.note(self.data,s)):
+                continue
+            # A legacy high-confidence title can describe only half of a long
+            # performance. Check both ends once if it has an internal break.
+            if (b-a>=300000 and not self.fresh and s.get('verdict')!='不选'
+                    and not any('at' in h for h in s.get('matches',()))
+                    and any(a+90000<x<y<b-90000 and y-x>=1500 for x,y in self.pauses)):
+                pending.add(i)
+            if recognition.different_songs(s) and (a,b) in self.session.samples:
+                pending.add(i)
+        return [i for i in sorted(pending) if not q.intersects(q.span(self.data['candidates'][i]),self.fixed)]
+
+    def split_songs(self, report):
+        parts=self.data['candidates']
+        revised=[]
+        for part in parts:
+            if (q.intersects(q.span(part),self.fixed) or part.get('pieces') or
+                    q.note(self.data,part) or not recognition.different_songs(part)):
+                revised.append(part)
+                continue
+            report('正在定位两首歌的交界处…')
+            split=split_performance(part,self.data['source'],self.pauses,self.frames)
+            if split:
+                if self.before_merge is None:
+                    self.before_merge=copy.deepcopy(parts)
+                revised.extend(split)
+            else:
+                part.update(recognition='待核 · 疑似多首歌',verdict='待核',
+                            reason='指纹提示多首歌，尚未找到可靠分界，请试听。')
+                part.setdefault('integrity','待核')
+                part.setdefault('talk','待核')
+                revised.append(part)
+        self.data['candidates']=q.apply(revised,[],self.data['duration'])
 
     def after_scan(self, _):
         self.guard()
@@ -126,7 +227,7 @@ class AutoRun(polish.QualityRun):
             self.tools = recognition.fingerprint_tools(self.cfg)
             groups = selection.evidence([parts[i] for i in targets],self.rows,context_ms=0)
             self.deep = bool(self.deep and groups)
-            notes = [f"共 {len(parts)} 段候选，其中 {len(targets)} 段可识曲。只补查仍待核的片段。"]
+            notes = [f"共 {len(parts)} 段候选，其中 {len(targets)} 段可识曲。补查待核歌名和疑似混入多首歌的长段。"]
             if self.tools:
                 notes.append("向网易云发送本地音频指纹，每段初查和补查合计最多 5 个采样点。首次使用会下载指纹工具。")
             if groups:
@@ -135,7 +236,7 @@ class AutoRun(polish.QualityRun):
                 notes.append(f"向 DeepSeek 发送候选区间、段内字幕、说话提示、歌名及匹配线索，最多 {2*len(groups)} 次请求，可能计费。")
             if self.tools or self.deep or (groups and any(parts[i].get("song") for i in targets)):
                 notes.append("本步不发送原声和视频。取消则仅做本地复核，不再请求联网复听。")
-                self.online = ask(self.host,"自动歌切 · 确认联网识曲","\n\n".join(notes))
+                self.online = c.auto_services(self.host) or ask(self.host,"自动歌切 · 确认联网识曲","\n\n".join(notes))
                 if not self.online:
                     self.budget.calls = 0
                     self.logs.append("已跳过联网识曲和复听。")
@@ -159,13 +260,16 @@ class AutoRun(polish.QualityRun):
             return self.save_picks()
         if action == "review":
             self.host.chat.append("assistant", f"正在复核 {len(parts)} 段，检查同曲碎片、缺失首尾和插话。")
+            if any(recognition.different_songs(p) for p in parts):
+                return self.host.run("正在检查连唱分界…",self.split_songs,self.verify,cancellable=True)
             return self.verify()
         if action not in ("identify","retry_titles"):
             raise ValueError("自动歌切已停止，原候选未修改。")
         retry = action == "retry_titles"
         if retry and self.fresh:
             targets = [i for i in targets if self.session.remaining(
-                parts[i],recognition.sample_starts(parts[i], retry=True),True)]
+                parts[i],recognition.performance_starts(parts[i]) if parts[i]['end']-parts[i]['start']>=180000
+                else recognition.sample_starts(parts[i], retry=True),True)]
             if not targets:
                 self.logs.append("没有新的独立采样区间，保留待核。")
                 return self.advance()
@@ -181,6 +285,9 @@ class AutoRun(polish.QualityRun):
                 results, issues = recognition.complete(self.data,selected,groups,self.cfg,
                     report,self.deep,self.tools,{},session=self.session)
             for index, item in zip(targets,results,strict=True):
+                if (recognition.title_verified(parts[index]) and not recognition.title_verified(item)
+                        and not any(h.get('at') is not None for h in item.get('matches',()))):
+                    continue
                 parts[index] = item
             self.logs.append(f"{title} {len(targets)} 段，其中 {sum(map(recognition.title_verified,results))} 段达到高把握。")
             self.logs.extend(issues)
@@ -191,21 +298,32 @@ class AutoRun(polish.QualityRun):
 
     def save_picks(self):
         parts = self.data["candidates"]
+        # Report final boundaries only after edge adjustments and any rollbacks.
+        previous={q.span(p) for p in self.root['candidates']}
+        for left,right in zip(parts,parts[1:]):
+            if (left.get('raw_span') and left['raw_span']==right.get('raw_span')
+                    and any(p.get('refinement','').startswith('连唱拆分') for p in (left,right))
+                    and (q.span(left) not in previous or q.span(right) not in previous)):
+                self.logs.append(f"自动拆分 · {left.get('song') or '前一首'}结束 {c.clock(left['end'])}，"
+                                 f"{right.get('song') or '后一首'}开始 {c.clock(right['start'])}。")
         summary = self.summary()
+        automatic=c.auto_services(self.host)
         if self.root["candidates"] and parts != self.root["candidates"]:
-            if not ask(self.host,"保存自动歌切结果",summary+"\n\n应用到这场录播？可撤销，不覆盖已建项目。"):
+            if not automatic and not ask(self.host,"保存自动歌切结果",summary+"\n\n应用到这场录播？可撤销，不覆盖已建项目。"):
                 self.host.reply = "已保留原候选，未应用本次调整。"
                 return
         self.guard()
         hints = recommendations(self.data,self.rows,self.children)
-        msg = "\n".join(s for s in [summary,hints,
-            "试听后勾选并建立项目，或回复“第 1 首”。可继续制作小样，导出和投稿需另行确认。"] if s)
-        polish.commit(self.host,dict(self.data,music=copy.deepcopy(parts)),msg,automatic=True)
+        next_step=("已保存候选，可发“撤销调整”。选歌建项后会自动制作小样和封面，可能计费。导出和上传仍需确认。"
+                   if automatic else "试听后勾选并建立项目，或回复“第 1 首”。可继续制作小样，导出和投稿需另行确认。")
+        msg = "\n".join(s for s in [summary,hints,next_step] if s)
+        polish.commit(self.host,dict(self.data,music=copy.deepcopy(parts)),msg,automatic=True,
+                      before_merge=self.before_merge)
 
 
-def continue_after_pick(host, root, clips):
+def continue_after_pick(host, root, clips, *, explicit=False):
     """Never start production for an older child, an external request or stale picks."""
-    if (not clips or host.mcp.job or not awaiting_pick(root) or
+    if (not clips or host.mcp.job or (not explicit and not awaiting_pick(root)) or
             any(t.get("parent_id")!=root["id"] for t in clips)):
         return
     ready = [t for t in clips if t["song"]]
@@ -217,7 +335,7 @@ def continue_after_pick(host, root, clips):
             f"制作小样和封面？\n{names}"+("…" if len(ready)>6 else ""))
     if len(ready)<len(clips):
         text += f"\n另有 {len(clips)-len(ready)} 首未识曲，保留项目，补全歌名后可单独制作。"
-    if not ask(host, "自动歌切 · 继续制作",text+"\n付费调用会另行确认，不会自动导出或上传。"):
+    if not c.auto_services(host) and not ask(host, "自动歌切 · 继续制作",text+"\n付费调用会另行确认，不会自动导出或上传。"):
         return
     host.auto_queue = [(t,agent_direction.scope(t)) for t in ready]
     host.auto_batch = len(ready)>1

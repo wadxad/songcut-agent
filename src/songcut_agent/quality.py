@@ -74,6 +74,8 @@ def _same(root, p, q, rows):
 def revised(part, start, end, frames, why):
     new = dict(part, start=start, end=end, refinement=why,
                raw_span=part.get("raw_span", list(span(part))))
+    if why=="补齐首尾" and part.get("refinement","").startswith("连唱拆分"):
+        new["refinement"]=part["refinement"].removesuffix(" · 补齐首尾")+" · 补齐首尾"
     for k in ("cue", "talk", "integrity", "verdict", "ced"):
         new.pop(k, None)
     if frames:
@@ -90,7 +92,7 @@ def join(items, frames=()):
     new = revised(first, first["start"], last["end"], frames, "同曲合并")
     new["pieces"] = [piece for s in items for piece in s.get("pieces", [list(span(s))])]
     new["speech"] = [w for s in items for w in s.get("speech", [])]
-    new["reason"] = "已保留原时间轴和间隔。请试听衔接，建曲后可用「处理插话」。"
+    new["reason"] = "已合并并保留原录播时间轴。制作视频时默认自动检查间隔中的插话。"
     new["origin"] = "同曲合并"
     new["cue"] = first["end"]
     return new
@@ -108,9 +110,14 @@ def plan(root, rows, frames, fixed, *, merge=True, edges=True):
             i += 1
             continue
         j = i+1
+        artist = key(p.get("original"))
         while (merge and j < len(parts) and parts[j]["end"]-a <= MAX_MS
                and not intersects((a,parts[j]["end"]), fixed)
                and _same(root,parts[j-1],parts[j],rows)):
+            other = key(parts[j].get("original"))
+            if artist and other and artist!=other:
+                break
+            artist = artist or other
             j += 1
         if j > i+1:
             proposals.append((i,j,join(parts[i:j],frames)))
@@ -226,3 +233,28 @@ def speech_windows(part, rows):
                     and intersects((x,y),speech) and bool(vocals))
             options.append((x,y,source,safe))
     return sorted(options)
+
+
+def automatic_speech(part, rows, protected_ranges=()):
+    """Intersect independent speech evidence, keeping the original recording clock."""
+    scores = part.get("ced", {})
+    vocals = scores.get("vocals", [])
+    result = []
+    for a,b,why,safe in speech_windows(part,rows):
+        if not safe:
+            continue
+        for start,end in scores["speech"]:
+            # A merged gap can contain an instrumental break. Never remove it wholesale.
+            x,y = max(a,start),min(b,end)
+            if y-x < 300 or intersects((x,y),protected_ranges):
+                continue
+            if not (any(v <= x for u,v in vocals) and any(u >= y for u,v in vocals)):
+                continue
+            if x-part["start"] < 500 or part["end"]-y < 500:
+                continue
+            if result and x-result[-1][1] < 500:
+                continue
+            result.append((x,y,why))
+            if len(result)==16:
+                return result
+    return result

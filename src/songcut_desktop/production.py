@@ -269,7 +269,7 @@ class Production:
 
     def production_settings(self):
         t=self.t
-        d,lay=dialog(self,'成片设置  ·  '+c.clip_name(t),680,475)
+        d,lay=dialog(self,'成片设置  ·  '+c.clip_name(t),680,525)
         aspect=selected(combo(['横屏 16∶9','竖屏 9∶16']),'竖屏 9∶16' if t.get('portrait') else '横屏 16∶9')
         style=selected(combo(['清晰白','暖金宋体','青碧楷体']),t.get('lyric_style','清晰白'))
         audio=selected(combo(sound.MODES),sound.choice(t))
@@ -290,15 +290,19 @@ class Production:
         if t['video_mode'] in (c.STAGE,*c.ILLUSTRATED):
             lay.addLayout(row((front,1),button('选前景',overlay)))
         lay.addWidget(hint('自动精修会测量全曲动态、响度与真峰，选择均衡、压缩与响度参数。工程保留原音、处理记录和独立母带。'))
-        lay.addWidget(heading('只处理确认的插话  ·  可留空'))
+        auto_speech=QCheckBox('制作时自动去除停唱插话')
+        auto_speech.setChecked(t.get('auto_speech',True) and not t.get('repair_parent'))
+        auto_speech.setEnabled(not t.get('repair_parent'))
+        lay.addWidget(auto_speech)
         lay.addLayout(row((bed,1),button('选择伴奏',pick)))
         lay.addWidget(ranges)
-        lay.addWidget(hint('未导入伴奏时，本机 Demucs 只处理标出的时间。会同时削弱该处唱声，可能残留人声，请先试听。清空时间即可关闭。'))
+        lay.addWidget(hint('手填时间优先。自动处理优先用同场伴奏或本机 Demucs，没有伴奏时同步剪掉对应音画。疑似叠唱会保留，请核对小样。'))
         lay.addStretch()
         lay.addLayout(row(1,button('取消',d.reject),button('保存设置',d.accept,'primary')))
         while d.exec()==QDialog.Accepted:
             fields=dict(foreground=front.text(),portrait=aspect.currentIndex()==1,lyric_style=style.currentText(),sound=audio.currentText(),
-                        speech=ranges.text().strip(),instrumental=bed.text(),separate=bool(ranges.text().strip() and not bed.text()))
+                        auto_speech=auto_speech.isChecked(),speech=ranges.text().strip(),
+                        instrumental=bed.text(),separate=bool(ranges.text().strip() and not bed.text()))
             try:sound.intervals(dict(t,**fields))
             except ValueError as e:
                 self.warn(str(e))
@@ -341,7 +345,7 @@ class Production:
             source='本地同曲' if local else item[4]
             self.auto_time(item[2],source,resume=resume,reference=item[4] if local else None,manual=quick)
         def online():
-            if not ask(self,'查询同步歌词','先用歌名、原唱、专辑和时长查 LRCLIB。没有匹配时，用歌名查询网易云音乐并按曲目编号获取文字时间轴。录播、音频和转写留在本机。继续？'):return
+            if not c.auto_services(self) and not ask(self,'查询同步歌词','先用歌名、原唱、专辑和时长查 LRCLIB。没有匹配时，用歌名查询网易云音乐并按曲目编号获取文字时间轴。录播、音频和转写留在本机。继续？'):return
             self.run('正在查同步歌词并比对本场唱句…',lambda _:songbook.find(t,fallback=True),select)
         root=cover_design.project_dir(t)
         if not root:return online()
@@ -428,7 +432,7 @@ class Production:
         def accept(translate=False):
             try:items=read()
             except ValueError as e:return self.warn(str(e))
-            if translate and not ask(d,'生成双语歌词',f'将 {len(items)} 行主行文本发给 DeepSeek，共 {(len(items)+31)//32} 次请求，可能计费。译文将供校对。继续？'):return
+            if translate and not c.auto_services(self) and not ask(d,'生成双语歌词',f'将 {len(items)} 行主行文本发给 DeepSeek，共 {(len(items)+31)//32} 次请求，可能计费。译文将供校对。继续？'):return
             try:
                 path=songbook.store(t,items,self.cfg)
                 self.stage_change(**songbook.reviewed(t,path,origin))
@@ -607,7 +611,8 @@ class Production:
             todo=[shots[i] for i in indices]
             if action=='plan':
                 number,ok=QInputDialog.getInt(d,'分镜数量','在已有分镜后新增多少镜？',6,2,24)
-                if not ok or not ask(d,'生成分镜','将歌名、演唱者、备注和最多 80 条歌词发给 DeepSeek，调用 1 次，可能计费。只生成文字描述。'):return
+                if not ok:return
+                if not c.auto_services(self) and not ask(d,'生成分镜','将歌名、演唱者、备注和最多 80 条歌词发给 DeepSeek，调用 1 次，可能计费。只生成文字描述。'):return
                 try:lines=(stage.lyrics(t) if t.get('subtitle') else c.excerpt(t))[:80]
                 except Exception as e:return self.warn(str(e))
             workers=parallel.currentIndex()+1
@@ -627,9 +632,9 @@ class Production:
                 detail=('仅第 '+'、'.join(using)+' 镜上传人设图，其余只传文字。\n'+ref if using else '全批只传文字，不上传人物图。')
                 if redraw:detail+='\n重画第 '+'、'.join(str(i+1) for i in indices)+' 镜。生成成功才替换，旧图可恢复，更换原画后需要重新导出正片。'
                 if kling.selected(self.cfg):
-                    if not ask(d,'允许这批可灵任务扣费？',f'可灵 Image 4.0 · 2K · 共 {len(todo)} 张，同时最多画 {min(workers,len(todo))} 张。\n'
+                    if not c.auto_services(self) and not ask(d,'允许这批可灵任务扣费？',f'可灵 Image 4.0 · 2K · 共 {len(todo)} 张，同时最多画 {min(workers,len(todo))} 张。\n'
                                '可能逐张扣费，不自动重试。停止后已提交的任务仍可能扣费。\n'+detail):return
-                elif not ask(d,'生成原画',f'共 {len(todo)} 张，同时最多画 {min(workers,len(todo))} 张，可能计费。\n仅在明确限流时自动重试一次。\n'+detail):return
+                elif not c.auto_services(self) and not ask(d,'生成原画',f'共 {len(todo)} 张，同时最多画 {min(workers,len(todo))} 张，可能计费。\n仅在明确限流时自动重试一次。\n'+detail):return
             key=worker_setting(self.cfg)
             if workers!=self.cfg.get(key):
                 self.cfg[key]=workers

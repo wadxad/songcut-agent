@@ -59,6 +59,7 @@ class DesktopQuality(unittest.TestCase):
     def test_commands_and_guard_modified_state(self):
         self.assertEqual(self.agent.parse("合并第1、2段"),("join_parts",[1,2]))
         self.assertEqual(self.agent.parse("处理插话"),("repair_speech",None))
+        self.assertEqual(self.agent.parse("成片设置"),("production_settings",None))
         self.assertIsNone(self.agent.parse("不要合并第1、2段"))
         q = self.ui
         with patch.object(q,"ask",return_value=True):

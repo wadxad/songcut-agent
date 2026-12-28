@@ -42,6 +42,41 @@ def quiet_spans(t, report):
     return [(int(x)*100,min(t['duration'],int(y)*100)) for x,y in edges if y-x>=6]
 
 
+def sound_change(source,lo,hi):
+    """Locate a persistent timbre change between two confirmed, different titles."""
+    if hi-lo<8000:
+        return None
+    # Limit decoding to the disputed passage. Compare relative band energies,
+    # so changing volume alone cannot create a boundary.
+    if hi-lo>180000:
+        return None
+    try:
+        pcm=subprocess.run(['ffmpeg','-nostdin','-v','error','-ss',str(lo/1000),'-i',source,
+                            '-t',str((hi-lo)/1000),'-map','0:a:0','-vn','-ac','1','-ar','8000',
+                            '-f','s16le','pipe:1'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                           creationflags=subprocess.CREATE_NO_WINDOW,timeout=30,check=True).stdout
+    except (OSError,subprocess.SubprocessError):
+        return None
+    samples=np.frombuffer(pcm,'<i2')
+    bins=len(samples)//4000
+    if bins<16 or abs(bins*500-(hi-lo))>1000:
+        return None
+    blocks=samples[:bins*4000].reshape(bins,10,400)
+    energy=np.abs(np.fft.rfft(blocks*np.hanning(400),axis=-1)).mean(axis=1)
+    bands=np.add.reduceat(energy,[2,5,9,15,24,38,60,95,145],axis=1)
+    features=np.sqrt(bands/np.maximum(1,bands.sum(axis=1,keepdims=True)))
+    width=min(16,bins//4)
+    scores=[]
+    for i in range(width,bins-width+1):
+        left,right=features[i-width:i],features[i:i+width]
+        delta=np.linalg.norm(left.mean(0)-right.mean(0))
+        noise=np.linalg.norm(left.std(0))+np.linalg.norm(right.std(0))
+        scores.append(delta/(.08+noise))
+    peak=int(np.argmax(scores))
+    if scores[peak]>=.55 and scores[peak]>1.6*np.median(scores):
+        return lo+500*(width+peak)
+
+
 def protected(t, children):
     locked = set(children)
     for s in [*t['candidates'],*t.get('music',[])]:
@@ -55,7 +90,7 @@ def protected(t, children):
     return locked
 
 
-def review(t, children, rows, report, *, ced_mode=ced_runtime.OFF):
+def review(t, children, rows, report, *, ced_mode=ced_runtime.OFF, pauses=None, split_only=False):
     selection.ensure_source(t)
     raw = t.get('music',[])
     if any('草稿' in s.get('origin','') for s in raw):
@@ -76,6 +111,8 @@ def review(t, children, rows, report, *, ced_mode=ced_runtime.OFF):
         return baseline,''
     try:
         quiet = quiet_spans(t,report)
+        if pauses is not None:
+            pauses.extend(quiet)
     except (OSError,ValueError) as exc:
         if '已停止本次操作' in str(exc):
             raise
@@ -87,7 +124,14 @@ def review(t, children, rows, report, *, ced_mode=ced_runtime.OFF):
     report('结合音乐区间、字幕与停顿检查连唱、遗漏和首尾…')
     try:
         result = refine_intervals(baseline,[r for r in rows if selection.usable_text(r[2])],
-                                  quiet,t['duration'],protected=locked,frames=frames)
+                                  quiet,t['duration'],protected=locked,frames=frames,recover=not split_only)
+        if split_only:
+            # The local-only button should not move unrelated edges or add new songs.
+            by_span={}
+            for part in result:
+                if part.get('refinement','').startswith('连唱拆分'):
+                    by_span.setdefault(tuple(part['raw_span']),[]).append(part)
+            result=[part for s in baseline for part in by_span.get(c.interval(s),[s])]
     except ValueError:
         return baseline,'区间存在重叠或越界，保留原切点。'
     return result,info if ced_mode!=ced_runtime.OFF else ''

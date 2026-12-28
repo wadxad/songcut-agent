@@ -34,6 +34,23 @@ def sample_starts(seg, lines=(), *, retry=False):
                           vocals=events.get('vocals',()),talking=events.get('speech',()))
 
 
+def performance_starts(seg, lines=()):
+    """Probe both sides before accepting two early hits from a single song."""
+    a,b=c.interval(seg)
+    events=seg.get('ced',{})
+    points=[]
+    for fraction in (.16,.84,.33,.67,.50):
+        mid=a+round((b-a)*fraction)
+        radius=(b-a)//14
+        lo,hi=mid-radius,mid+radius
+        vocals=[(max(x,lo),min(y,hi)) for x,y in events.get('vocals',()) if x<hi and y>lo]
+        options=sample_windows(lo,hi,lines=lines,speech=seg.get('speech',[]),
+                               vocals=vocals,talking=events.get('speech',()))
+        if options:
+            points.append(options[0])
+    return points
+
+
 def fingerprint(source,start,tools):
     node,js=tools
     if js is None:
@@ -66,6 +83,32 @@ def normalized(line):
         if ctypes.windll.kernel32.LCMapStringW(0x804,0x02000000,text,-1,buf,len(buf)):
             text=buf.value
     return text
+
+
+def song_key(title):
+    # A cover or a live edition can match different parts of the same recording.
+    title=re.sub(r'[\(（【\[]\s*(?:[^）)】\]]*?cover\b|live\b|伴奏|翻唱|现场版|原唱)[^）)】\]]*[）)】\]]',
+                 '',title,flags=re.I)
+    return normalized(title)
+
+
+def different_songs(part):
+    """Return two ordered runs of non-overlapping matches. Never infer legacy offsets."""
+    hits=sorted((h for h in part.get('matches',()) if type(h.get('at')) is int
+                 and part['start']<=h['at']<=part['end']-12000 and selection.clean_title(h.get('song'))),
+                key=lambda h:h['at'])
+    runs=[]
+    last=part['start']-12000
+    for hit in hits:
+        key=song_key(hit['song'])
+        if not key or hit['at']<last+12000:
+            continue
+        if not runs or song_key(runs[-1][0]['song'])!=key:
+            runs.append([])
+        runs[-1].append(hit)
+        last=hit['at']
+    if len(runs)==2 and sum(map(len,runs))>=3:
+        return runs
 
 
 def lyric_matches(lines,lyrics):
@@ -304,7 +347,10 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
         used=session.samples.setdefault(c.interval(seg),{}) if session else {}
         hits=[v for v in used.values() if v]
         lines=blocks.get(i,{}).get('lines',[])
-        starts=spread_starts(items[i],lines) if focused else sample_starts(seg,lines,retry=recheck)
+        if session and seg['end']-seg['start']>=180000:
+            starts=performance_starts(seg,lines)
+        else:
+            starts=spread_starts(items[i],lines) if focused else sample_starts(seg,lines,retry=recheck)
         if session:
             starts=session.remaining(seg,starts,recheck)
         seg['probe_count']=len(used)
@@ -322,7 +368,7 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
                 if '指纹识曲部分失败' not in issues:issues.append('指纹识曲部分失败')
                 break
             if hit and selection.clean_title(hit['song']):
-                if focused:hit=dict(hit,at=start)
+                if focused or session:hit=dict(hit,at=start)
                 hits.append(hit)
                 if session:
                     used[start]=hit

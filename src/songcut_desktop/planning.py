@@ -49,7 +49,9 @@ def snapshot(t, tasks, existing, picks, cfg=None):
         parts = t['candidates']
         retry = recognition.retry_indices(t, tasks, picks)
         new = sum(c.interval(parts[i]) not in existing for i in retry)
-        context = dict(类型='录播', 候选数=len(parts), 可复核=len(retry), 未建且可复核=new,
+        context = dict(类型='录播', 候选数=len(parts), 已勾选编号=list(picks), 已勾选数=len(picks),
+                       勾选中待核编号=[n for n in picks if n-1 in retry],
+                       可复核=len(retry), 未建且可复核=new,
                        已建=sum(c.interval(s) in existing for s in parts),
                        已评估=sum(bool(s.get('verdict')) for s in parts),
                        CED分析数=sum(bool(s.get('ced')) for s in parts),
@@ -126,6 +128,10 @@ class PlannerMixin:
             raise ValueError('项目已改变或锁定，已停止规划。')
         context, tools = snapshot(self.t, self.tasks, self.existing(), self.plan_picks, self.cfg)
         target=agent.TARGET.search(self.plan_goal)
+        if self.t['kind']=='recording':
+            from . import candidate_commands
+            if candidate_commands.SCOPE_HINT.search(self.plan_goal):
+                tools=[k for k in tools if k in ('count_candidates','show_candidates')]
         if self.t['kind']=='recording' and target and (target[1] or target[2] or
                 c.re.search('识别|歌名|重查|复核|识曲',self.plan_goal)):
             # A per-song request must never fall through to a recording-wide tool.
@@ -290,6 +296,10 @@ class PlannerMixin:
             detail = '投稿预检通过，尚未上传。\n'+self.report_text(t)+'\n如需上传，请发送“发布视频”并确认。'
         elif name in ('sample','export','cover'):
             detail = t[{'sample':'sample','export':'video','cover':'cover'}[name]]
+            if name in ('sample','export'):
+                from .speech_edit import render_summary
+                if summary := render_summary(detail):
+                    detail += '\n'+summary
             if name=='sample' and t.get('intro_enabled'):
                 detail += '\n'+agent_intro.describe(t)
         elif name in ('refine','polish'):

@@ -18,7 +18,7 @@ def settings(host):
     auto.setChecked(True)
     lay.addWidget(auto)
     titles = QCheckBox("补查未核实歌名（联网发送指纹、查询歌词）")
-    listen = QCheckBox("千问复听疑点与改动后的片段（逐批确认，可能计费）")
+    listen = QCheckBox("千问复听疑点与改动后的片段（可能计费）")
     if not audio_review.available(host.cfg):
         listen.setText("未配置千问，跳过联网复听")
         listen.setEnabled(False)
@@ -62,7 +62,7 @@ def signature(root):
     return c.encode([root["identity"],root["candidates"],root.get("song_edits",{}),root.get("transcript")])
 
 
-def commit(host, data, msg, undo=False, *, automatic=False):
+def commit(host, data, msg, undo=False, *, automatic=False, before_merge=None):
     t = host.t
     selection.ensure_source(t)
     update = dict(t, candidates=data["candidates"], music=data.get("music",[]),
@@ -75,6 +75,11 @@ def commit(host, data, msg, undo=False, *, automatic=False):
     update["quality_undo"] = None if undo else dict(candidates=copy.deepcopy(t["candidates"]), music=copy.deepcopy(t.get("music",[])),
         after=signature(update), children=sorted(host.existing()),
         song_edits=copy.deepcopy(t.get("song_edits",{})),auto_pick=t.get("auto_pick"))
+    if automatic and before_merge and not t["candidates"]:
+        # A first scan has no previously saved list. Preserve the pre-edit intervals.
+        original=dict(update,candidates=before_merge)
+        update["quality_undo"].update(candidates=before_merge,music=copy.deepcopy(before_merge),
+                                      auto_pick=pick_token(original))
     host.store.save(t["id"],update)
     t.update(update)
     host.load()
@@ -127,7 +132,7 @@ def manual_join(host, numbers):
     if ask(host,"合并为同一首歌",f"第 {lo+1} 至 {hi} 段  {merged['song'] or '待核歌名'}\n"
             f"{c.clock(merged['start'])} – {c.clock(merged['end'])}\n将保留中间原声和画面。请确认是同一次演唱。"):
         revised = q.apply(parts,[(lo,hi,merged)],t["duration"])
-        commit(host,dict(t,candidates=revised,music=revised),"已合并。建曲后发送「处理插话」可试听并处理间隔。")
+        commit(host,dict(t,candidates=revised,music=revised),"已合并。制作时默认自动检查停唱插话，也可用「处理插话」手动试听。")
 
 
 def choose_changes(host, proposals, turn):
@@ -160,6 +165,8 @@ def choose_changes(host, proposals, turn):
 
 
 class QualityRun:
+    auto_merge = False
+
     def __init__(self,host,options):
         self.host = host
         self.limit,self.lookup,self.budget,self.auto = options
@@ -173,8 +180,10 @@ class QualityRun:
         self.round = 0
         self.logs = []
         self.frames = []
+        self.pauses = []
         self.rows = []
         self.changed = {}
+        self.before_merge = None
         self.skipped = set()
         self.attempted = set()
 
@@ -200,11 +209,23 @@ class QualityRun:
             t["music"] = selection.local_segments(t,self.cfg,report)
         else:
             t["music"] = copy.deepcopy(t["candidates"])
-        # Preserve existing titles, previous splits, and prior review cuts in
-        # the baseline. Only explicit proposals may subsequently move them.
-        pins = self.fixed | {q.span(s) for s in t["candidates"] if s.get("song") or s.get("pieces")}
-        parts,info = cut_review.review(t,pins,self.rows,report,ced_mode=mode)
+        # A previous automatic name can describe just one song in a long span.
+        pins = set(self.fixed)
+        for s in t["candidates"]:
+            long_take = self.auto_merge and s["end"]-s["start"]>=300000
+            if s.get("pieces") or (s.get("song") and (
+                    not long_take or s.get("refinement","").startswith("连唱拆分"))):
+                pins.add(q.span(s))
+        parts,info = cut_review.review(t,pins,self.rows,report,ced_mode=mode,pauses=self.pauses)
+        if self.auto_merge and not self.root["candidates"] and any(
+                p.get("refinement","").startswith("连唱拆分") for p in parts):
+            self.before_merge = copy.deepcopy(t["music"])
         self.logs.append(cut_review.summary(parts)+info)
+        if self.auto_merge:
+            previous={q.span(p) for p in self.root["candidates"]}
+            for p in parts:
+                if p.get("refinement")=="疑似漏歌" and q.span(p) not in previous:
+                    self.logs.append(f"补回疑似漏歌 · {c.clock(p['start'])} – {c.clock(p['end'])}，请试听。")
         if not parts:
             return
         t["candidates"] = recognition.prepare(t,parts,self.children)
@@ -227,9 +248,9 @@ class QualityRun:
             targets = [i for i in recognition.retry_indices(t,[],())
                        if not q.intersects(q.span(t["candidates"][i]),self.fixed)]
             tools = recognition.fingerprint_tools(self.cfg)
-            if targets and tools and ask(self.host,"确认联网补查",
+            if targets and tools and (c.auto_services(self.host) or ask(self.host,"确认联网补查",
                     f"待核 {len(targets)} 段。向网易云发送每段最多 5 个本地指纹，有字幕时向 LRCLIB 查询候选名。"
-                    "首次使用会下载指纹工具。不发送原声和字幕。继续？"):
+                    "首次使用会下载指纹工具。不发送原声和字幕。继续？")):
                 def work(report):
                     groups = selection.evidence([t["candidates"][i] for i in targets],self.rows,context_ms=0)
                     results,issues = recognition.retry_titles(t,targets,groups,self.cfg,report,False,tools)
@@ -261,7 +282,7 @@ class QualityRun:
                     break
             if pending:
                 text = "\n".join(f"{c.clock(s['start'])} – {c.clock(s['end'])}" for s in pending)
-                if ask(self.host,report+" · 确认联网复听",
+                if c.auto_services(self.host) or ask(self.host,report+" · 确认联网复听",
                         f"将发送以下区间的完整单声道原声（含说话）到阿里云百炼千问，可能计费。\n{text}\n"
                         f"本批 {len(pending)} 次，累计最多 {estimate.used} 次、{estimate.ms/1000:.1f} 秒。"
                         "拒绝后本次只做本地复查。确认发送？"):
@@ -296,16 +317,21 @@ class QualityRun:
         changes = [p for p in changes if q.span(p[2]) not in self.skipped]
         if not changes:
             return self.finish()
-        manual = [item for item in changes if not self.auto or item[1]-item[0]>1]
+        manual = [item for item in changes if not self.auto or (item[1]-item[0]>1 and not self.auto_merge)]
         selected = choose_changes(self.host,manual,self.round+1) if manual else []
         selected = [p for p in changes if p not in manual or p in selected]
         self.skipped.update(q.span(p[2]) for p in changes if p not in selected)
         if not selected:
             return self.finish()
         t = self.data
+        if self.auto_merge and self.before_merge is None and any(j>i+1 for i,j,_ in selected):
+            self.before_merge = copy.deepcopy(t["candidates"])
         self.changed = {q.span(s):t["candidates"][i:j] for i,j,s in selected}
         self.skipped.update(self.changed)
         t["candidates"] = q.apply(t["candidates"],selected,t["duration"])
+        for i,j,s in selected:
+            if self.auto_merge and j>i+1:
+                self.logs.append(f"自动合并《{s['song']}》的 {j-i} 个片段，{c.clock(s['start'])} – {c.clock(s['end'])}。")
         self.logs.append(f"第 {self.round+1} 轮合并 {sum(j>i+1 for i,j,s in selected)} 处，补齐首尾 {sum(j==i+1 for i,j,s in selected)} 段。")
         self.round += 1
         self.verify()
@@ -320,7 +346,7 @@ class QualityRun:
                    f"当前区间有复听意见 {sum(map(bool,notes))} 段，仍需试听 {unresolved} 段。"
                    f"本次复听请求 {self.budget.used} 次。")
         if speech:
-            summary += f"有 {speech} 段存在插话线索，建曲后可发送「处理插话」。"
+            summary += f"有 {speech} 段存在插话线索，制作视频时默认自动处理把握高的停唱插话。"
         if self.budget.calls and any(not n and concerns(s) and not q.intersects(q.span(s),self.fixed)
                                      for s,n in zip(parts,notes)):
             summary += "部分疑点尚未复听，请核对本次额度、单段长度或分批复听。"

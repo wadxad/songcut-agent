@@ -98,9 +98,14 @@ def review(host, attention_only=False, approved_numbers=None):
         if host.plan_loop:
             host.plan_unavailable = '千问复听未配置'
         return
+    if approved_numbers is not None and not picks:
+        host.reply='还没有勾选歌曲，未发送音频。'
+        return
     pending = targets(root, host.existing(), set(picks) or visible, attention_only)
     if not pending:
         host.reply = '当前范围没有需要复听的新片段。已跳过建过项目或已有复听意见的片段，未发送音频。'
+        if picks and all(note_for(root,parts[n-1]) for n in picks):
+            host.scope_ok=True
         if host.plan_loop:
             host.plan_unavailable = '当前范围没有可复听的新片段'
         return
@@ -120,7 +125,7 @@ def review(host, attention_only=False, approved_numbers=None):
                '包含片段内的说话声。只发单声道 MP3，不发画面、路径或字幕。\n\n'
                f'{rows}\n\n共 {seconds:.1f} 秒，最多 {len(chosen)} 次请求，可能计费。'
                '只保存复听意见，不改歌名、切点或项目。确认发送？')
-    if not ask(host, '确认联网复听', message):
+    if not c.auto_services(host) and not ask(host, '确认联网复听', message):
         host.reply = '已取消复听，未发送音频。'
         return
     host.listen_stopped = False

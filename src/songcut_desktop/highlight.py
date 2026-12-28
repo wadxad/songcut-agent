@@ -56,13 +56,13 @@ def manual(t,start,end):
     return Intro(start,start+((end-start)//100)*100,'手动选段')
 
 
-def choose(t,rows,env,attack):
+def choose(t,rows,env,attack,*,cuts=()):
     if not t.get('intro_enabled'):return None
     if t.get('intro_range'):return manual(t,*t['intro_range'])
     length=t['end']-t['start']
     if length<3000:raise ValueError('本曲太短，无法自动选段。请手选精彩片段或关闭精彩前置。')
     goal=min(requested(t)*1000,length//2)
-    avoid=sound.intervals(t)
+    avoid=[*sound.intervals(t),*cuts]
     if not rows and t.get('subtitle'):
         try:
             offset=t.get('lyric_offset',0)
@@ -118,10 +118,10 @@ def captions(rows,offset,duration,intro):
     return prefix+section(offset,offset+duration,intro.length if intro else 0)
 
 
-def audio_graph(intro,body_ms,index=1):
+def audio_graph(intro,body_ms,index=1,*,post=''):
     # Fade only the excerpt. The complete performance starts at its original sample 0.
     n=intro.length*48
     return (f'[{index}:a]atrim=end_sample={n},asetpts=PTS-STARTPTS,'
             f'afade=t=in:ns=720,afade=t=out:ss={n-6720}:ns=6720[lead];'
             f'[{index+1}:a]atrim=end_sample={body_ms*48},asetpts=PTS-STARTPTS[main];'
-            '[lead][main]concat=n=2:v=0:a=1[sound]')
+            '[lead][main]concat=n=2:v=0:a=1'+(','+post if post else '')+'[sound]')

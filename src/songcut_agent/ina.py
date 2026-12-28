@@ -24,9 +24,13 @@ def origin_label(origin):
 def intervals(raw, duration):
     """Turn (label, start_ms, end_ms) runs into padded, ordered candidates."""
     music, speech = [], []
+    restarts = set()
     bridge = False
+    quiet_start = None
     for label, a, b in raw:
         if label == "music":
+            if quiet_start is not None and a-quiet_start >= 6000:
+                restarts.add(a)
             if bridge and music and a - music[-1][1] < 4000:
                 music[-1][1] = b
             else:
@@ -34,13 +38,17 @@ def intervals(raw, duration):
         elif label == "speech" and b - a >= 1000:
             speech.append((a, b))
         bridge = label == "noEnergy"
+        quiet_start = a if bridge else None
 
     spans = []
     for a, b in music:
         if b - a <= 40000:
             continue
+        # Padding used to join even a 14 s silent gap between full performances.
+        restart = (a in restarts and b-a >= 90000 and spans and
+                   spans[-1][1]-spans[-1][0] >= 95000)
         a, b = max(0, a - 1000), min(duration, b + 4000)
-        if spans and a - spans[-1][1] < 10000:
+        if spans and not restart and a - spans[-1][1] < 10000:
             spans[-1][1] = b
         else:
             spans.append([a, b])

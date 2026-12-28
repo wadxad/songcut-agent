@@ -31,6 +31,11 @@ class IntegratedTests(unittest.TestCase):
         self.assertEqual((spans[0]["start"], spans[0]["end"]), (2000, 106000))
         self.assertEqual(spans[0]["speech"], [[2000,3000],[48000,60000],[105000,106000]])
 
+    def test_silence_between_performances_survives_padding(self):
+        parts=ina.intervals([("music",0,180000),("noEnergy",180000,187000),
+                             ("music",187000,400000)],400000)
+        self.assertEqual([(s['start'],s['end']) for s in parts],[(0,184000),(186000,400000)])
+
     def test_viterbi_resists_transient_and_detects_change(self):
         self.assertEqual(list(ina._decode([-5,1,-5,8,8], 2)), [0,0,0,1,1])
 

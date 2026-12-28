@@ -123,7 +123,7 @@ class CandidateEditor(QDialog):
         self.slider=CutTimeline(self,self.root['source'],self.a,self.b,self.duration,self.cue)
         self.slider.seeked.connect(self.seek)
         self.slider.trimmed.connect(self.trim)
-        self.slider.sliderPressed.connect(self.pause_for_drag)
+        self.slider.sliderPressed.connect(self.begin_drag)
         self.time=label(c.clock(self.a),'muted')
         self.play=button('播放',self.toggle,'playback',icon='play')
         self.play.setToolTip('播放或暂停预览')
@@ -131,7 +131,7 @@ class CandidateEditor(QDialog):
         self.listen_start=button('听开头',lambda:self.audition(False),'audition')
         self.listen_end=button('听结尾',lambda:self.audition(True),'audition')
         screen.addLayout(row(self.play,self.time,1,self.listen_start,self.listen_end))
-        self.info=hint('点击时间轴定位，拖动绿色起点或紫色终点调整范围。左右键微调播放位置。')
+        self.info=hint('点击或拖动波形定位，播放中可直接跳听。拖动绿色起点或紫色终点调整范围。左右键微调播放位置。')
         self.info.setWordWrap(True)
         screen.addWidget(self.info)
         self.song=line('可留空，之后再识别')
@@ -179,8 +179,10 @@ class CandidateEditor(QDialog):
         for btn in (self.listen_start,self.listen_end):
             btn.setEnabled(ready and self.slider.region is not None)
 
-    def pause_for_drag(self):
-        self.player.pause()
+    def begin_drag(self):
+        # Only moving a cut handle needs a stationary frame.
+        if self.slider.drag in ('start','end'):
+            self.player.pause()
         self.limit=None
 
     def trim(self,tail,pos):

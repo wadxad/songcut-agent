@@ -153,7 +153,7 @@ def plan_video(host, goal, *, local_only=False):
     if automatic:
         art = art and host.remote_art
     local = local_only or (not art and not host.plan_loop)
-    if not local and not ask(host,'规划歌切形式和分镜',
+    if not local and not c.auto_services(host) and not ask(host,'规划歌切形式和分镜',
                '向 DeepSeek 发送这次目标、歌名、演唱者、原唱、备注、时长、形式偏好、素材和前置状态、相对强度与节奏摘要及最多 80 条本曲字幕或片段转写。'
                '调用 1 次，可能计费。只生成文字方案和切换形式，不发送音视频或参考图。继续？'):
         host.reply = '已取消，未修改视频形式。'
@@ -241,7 +241,7 @@ def draw_board(host):
     service = '可灵 Image 4.0' if use_kling else '千问 '+cfg['image']
     detail = ('第 '+'、'.join(uploads)+' 镜发送人物参考图\n'+ref if uploads else '不发送参考图')
     cost = '按张扣费，不自动重试。' if use_kling else '可能按张计费，明确限流时重试一次。'
-    if not ask(host,'确认分镜生图',f'{mode} · {service}，共 {len(todo)} 张，仅补缺图。\n'
+    if not c.auto_services(host) and not ask(host,'确认分镜生图',f'{mode} · {service}，共 {len(todo)} 张，仅补缺图。\n'
                f'发送分镜文字。{detail}\n{cost}停止后已提交的请求仍可能计费。确认生成？'):
         host.reply = '已取消，保留分镜和已有图片。'
         return
@@ -321,7 +321,7 @@ def review_lyrics(host):
             return
         host.retime()
         return
-    if not ask(host,'导入歌词时间轴','还没有可用单曲字幕。选择本机 SRT 或 LRC，按演唱校准后试听，保存前不更改原字幕。继续？'):
+    if not c.auto_services(host) and not ask(host,'导入歌词时间轴','还没有可用单曲字幕。选择本机 SRT 或 LRC，按演唱校准后试听，保存前不更改原字幕。继续？'):
         host.reply = '已取消，未更改歌词。'
         return
     path = QFileDialog.getOpenFileName(host,'核对单曲歌词时间轴','','单曲字幕 (*.srt *.lrc)')[0]

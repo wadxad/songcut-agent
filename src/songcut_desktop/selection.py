@@ -271,6 +271,8 @@ def describe(seg):
         out.append('原区间 '+c.clock(a)+' – '+c.clock(b))
     if seg.get('recognition'):out.insert(0,seg['recognition'])
     if 'verdict' in seg:
-        out+=['结构 '+seg['integrity'],'插话 '+seg['talk']]
+        # 1.7.0 fingerprint splits could be saved before a review existed.
+        # Leave the original data intact so undo and pick signatures still match.
+        out+=['结构 '+(seg.get('integrity') or '待核'),'插话 '+(seg.get('talk') or '待核')]
     if 'cue' in seg: out+=['复听 '+c.clock(seg['cue'])]
-    return '  ·  '.join(out)+'\n'+seg['reason']
+    return '  ·  '.join(out)+'\n'+(seg.get('reason') or '请试听核实。')

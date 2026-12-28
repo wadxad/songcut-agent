@@ -176,7 +176,7 @@ class ToolHost(QMainWindow,Production):
         self.zoom.currentIndexChanged.connect(self.zoom_changed)
         self.slider.sliderPressed.connect(self.begin_drag)
         self.slider.sliderMoved.connect(self.show_time)
-        self.slider.sliderReleased.connect(self.end_drag)
+        self.slider.sliderReleased.connect(lambda:self.seek(self.slider.sliderPosition()))
         self.slider.actionTriggered.connect(lambda a:self.seek(self.slider.sliderPosition()) if not self.slider.isSliderDown() else None)
         self.player.mediaStatusChanged.connect(self.media_ready)
         self.range_label=label('','muted')
@@ -614,7 +614,7 @@ class ToolHost(QMainWindow,Production):
                             keyform('deep','API Key',('模型',self.deep)),
                             hint('用于自主规划、选曲和文案，费用由你的账号承担。'),1),0,0)
         self.service.setAccessibleName("生图服务")
-        self.service.setToolTip('千问图像和 Agent 音频复听共用百炼的地域、业务空间与密钥。复听单独确认。')
+        self.service.setToolTip('千问图像和 Agent 音频复听共用百炼的地域、业务空间与密钥。')
         self.service.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
         grid.addWidget(card(row((self.service,1),button('连接可灵',lambda:self.run('请在浏览器授权可灵…',lambda _:kling.connect(),self.say)),
                                 button('查余额',lambda:self.run('查询可灵…',lambda _:kling.check(),self.say))),divider(),
@@ -636,7 +636,13 @@ class ToolHost(QMainWindow,Production):
         from .disk import show_storage
         storage = button('存储与缓存',lambda:show_storage(self),'outline',icon='folder')
         storage.setVisible(c.ROOT is not None)
-        view=page(grid,card(row((hint('密钥通过 Windows 当前用户加密保存。测试仅查询模型列表，不生成内容。正式调用可能收费。'),1),storage,
+        self.auto_services_box=QCheckBox('允许自动调用付费服务，免逐次确认')
+        self.auto_services_box.setChecked(self.cfg.get('auto_services') is True)
+        self.auto_services_box.setToolTip('适用于本机发起的歌切任务，按服务商实际用量计费。关闭并保存可恢复逐次确认。')
+        view=page(grid,card(self.auto_services_box,
+                           hint('按需联网识曲、查询歌词、用千问复听原声、用 DeepSeek 规划和写文案、用所选服务生图。可能发送对话、字幕和参考图。'),
+                           hint('自动歌切会保存可撤销的候选，选歌建项后继续制作小样和封面。导出和上传仍需确认。'),
+                           row((hint('密钥通过 Windows 当前用户加密保存。测试仅查询模型列表，不生成内容。'),1),storage,
                                 button('保存设置',self.save_settings,'primary',icon='check'))),1)
         for i in range(grid.count()):
             panel=grid.itemAt(i).widget()
@@ -651,7 +657,7 @@ class ToolHost(QMainWindow,Production):
         def preview_endpoint():
             service=self.service.currentText()
             if service!=kling.QWEN:
-                self.endpoint.setText('请选择生图服务' if not service else '可灵 Image 4.0 · 2K · 每次提交前确认扣费')
+                self.endpoint.setText('请选择生图服务' if not service else '可灵 Image 4.0 · 2K · 按生成张数计费')
                 return
             try:
                 host=ai.base('image',dict(workspace=self.ws.text().strip(),region=self.region.currentText()))
@@ -729,6 +735,7 @@ class ToolHost(QMainWindow,Production):
 
     def save_settings(self):
         cfg=self.cfg.copy()
+        cfg['auto_services']=self.auto_services_box.isChecked()
         cfg.update({k:(w.currentText() if isinstance(w,QComboBox) else w.text()).strip() for k,w in self.cfgfields.items()})
         try:
             if not kling.valid_service(cfg):raise ValueError(kling.LOCK)
@@ -741,6 +748,9 @@ class ToolHost(QMainWindow,Production):
                     w.clear()
             self.key_hints()
             self.store.save('settings',cfg)
+            if getattr(self,'chat',None) and cfg['auto_services']!=self.cfg.get('auto_services'):
+                self.chat.cloud_allowed=False
+                self.chat.planning_revoked=False
             self.cfg=cfg
             if getattr(self,'chat',None):
                 self.chat.planning_badge.setText(cfg['deep'])
@@ -1267,12 +1277,6 @@ class ToolHost(QMainWindow,Production):
 
     def begin_drag(self):
         self.limit=None
-        self.resume_play=self.player.isPlaying()
-        if self.resume_play:self.player.pause()
-
-    def end_drag(self):
-        self.seek(self.slider.sliderPosition())
-        if self.resume_play:self.play_preview()
 
     def nudge(self,delta):
         self.pause_preview()
@@ -1375,7 +1379,20 @@ class ToolHost(QMainWindow,Production):
         self.local_music(True)
 
     def local_music(self,continue_scan,*,local_only=False):
+        root=self.t
+        protected=set(self.existing()) | set(getattr(self,'checked_spans',()))
+        mode=self.cfg.get('ced_mode',ced_runtime.AUTO)
+        def work(report):
+            items=selection.local_segments(root,self.cfg,report,force=not continue_scan)
+            if not continue_scan and mode!=ced_runtime.OFF and any(
+                    s.get('origin','').startswith('INA') and s['end']-s['start']>=180000 for s in items):
+                report('本机检查 INA 长段是否包含多首歌…')
+                items,_=cut_review.review(dict(root,music=items),protected,[],report,ced_mode=mode,split_only=True)
+            return items
         def done(items):
+            if self.t is not root or root['locked']:
+                raise ValueError('录播项目已改变，未应用分段。')
+            selection.ensure_source(root)
             if not items and (not continue_scan or self.t.get('music')):
                 self.say('未提取到符合阈值的音乐段。请用「字幕选曲」检查清唱或短歌。已保留已有结果。')
                 return
@@ -1396,8 +1413,7 @@ class ToolHost(QMainWindow,Production):
                 return True
             self.run('Whisper 正在本机转写，稍后核对音乐区间…',
                      lambda p:c.transcribe(self.t,p),ready,failed=fallback,cancellable=True)
-        self.run('正在匹配录播及音乐边界…',
-                 lambda p:selection.local_segments(self.t,self.cfg,p,force=not continue_scan),done,cancellable=True)
+        self.run('正在匹配录播及音乐边界…',work,done,cancellable=True)
 
     def analyze_music(self,skip_transcript=False,*,local_only=False):
         root=self.t
@@ -1447,7 +1463,7 @@ class ToolHost(QMainWindow,Production):
             self.update_task(candidates=items,message=summary)
             self.say(summary+'未检测到识曲组件，请检查项目路径、Node、字幕和 DeepSeek 设置。')
             return
-        if not ask(self,'综合选曲 · 一次确认全部步骤','\n\n'.join(notes)):
+        if not c.auto_services(self) and not ask(self,'综合选曲 · 一次确认全部步骤','\n\n'.join(notes)):
             self.say('已保留本地结果，没有调用联网服务。')
             return
         def work(p):
@@ -1489,7 +1505,7 @@ class ToolHost(QMainWindow,Production):
             if not self.t['transcript']:raise ValueError('请先本地转写或导入字幕。')
             groups=ai.batches(self.t)
         except Exception as e:return self.warn(str(e))
-        if ask(self,'DeepSeek 选曲',f'将发送带时间戳的字幕文本，共 {len(groups)} 次请求，可能计费。不会发送音视频。继续？'):
+        if c.auto_services(self) or ask(self,'DeepSeek 选曲',f'将发送带时间戳的字幕文本，共 {len(groups)} 次请求，可能计费。不会发送音视频。继续？'):
             self.run('分析中…',lambda p:ai.scan(groups,self.t['duration'],self.cfg,p),self.candidates,cancellable=len(groups)>1)
 
     def existing(self):
@@ -1614,7 +1630,7 @@ class ToolHost(QMainWindow,Production):
             groups=selection.evidence(targets,c.subtitles(t['transcript']))
         except Exception as e:return self.warn(str(e))
         if not groups:return self.say('这些片段没有可用字幕，未调用模型。')
-        if not ask(self,'DeepSeek 补歌名和原唱',f'将发送歌名线索和 {sum(map(len,groups))} 段的时间、语音提示及段内和前后 8 秒字幕，预计 {len(groups)} 次请求，可能计费。只补缺失的歌名和原唱，结果需核对。继续？'):return
+        if not c.auto_services(self) and not ask(self,'DeepSeek 补歌名和原唱',f'将发送歌名线索和 {sum(map(len,groups))} 段的时间、语音提示及段内和前后 8 秒字幕，预计 {len(groups)} 次请求，可能计费。只补缺失的歌名和原唱，结果需核对。继续？'):return
         def done(results):
             for index,fields in results.items():
                 seg=targets[index]
@@ -1781,7 +1797,7 @@ class ToolHost(QMainWindow,Production):
         if use_kling:
             notes=[v.replace('千问','可灵') for v in notes[:-1]]
             notes.append('可灵 Image 4.0 · 2K · 1 张。官方 MCP 可能扣除灵感值，无法预估费用。确认允许本次扣费？')
-        if not ask(self,'生成'+purpose,'\n\n'.join(notes)):return
+        if not c.auto_services(self) and not ask(self,'生成'+purpose,'\n\n'.join(notes)):return
 
         if use_kling:cfg["_kling_permission"]=kling.APPROVED
         def work(report):
@@ -1890,6 +1906,8 @@ class ToolHost(QMainWindow,Production):
         description+='\n视频编码 · '+self.cfg['video_encoder']
         if t.get('intro_enabled'):description+='\n精彩前置 · '+highlight.describe(t)+'，随后从头播放完整正片。'
         if t.get('speech'):description+='\n将处理插话区间 '+t['speech']
+        elif t.get('auto_speech',True) and not t.get('repair_parent'):
+            description+='\n自动检查停唱插话，优先保留伴奏，无伴奏时同步剪除音画。'
         if stage.needs_lyrics(t):description+='\n烧录 · '+(t.get('lyric_origin') or '单曲字幕')
         if not t.get('sample'):description+='\n还没有生成小样，建议先核对。'
         if not ask(self,'确认导出',f"{c.byline(t)}  ·  {c.clip_name(t)}  ·  {mode}\n{c.clock(t['start'])} — {c.clock(t['end'])}\n{description}\n确认导出？"):return
@@ -2172,7 +2190,7 @@ class ToolHost(QMainWindow,Production):
 
     def fill_original(self):
         if self.t['original'] or self.t['locked'] or not self.t['song']:return
-        if not ask(self,'DeepSeek 补原唱','将发送歌名、演唱者、备注及部分选段字幕，可能计费。只补原唱，不改标题和封面。继续？'):return
+        if not c.auto_services(self) and not ask(self,'DeepSeek 补原唱','将发送歌名、演唱者、备注及部分选段字幕，可能计费。只补原唱，不改标题和封面。继续？'):return
         def done(fields):
             if not fields:return self.say('原唱无法确定，已保留空白。可以在备注中补充歌曲版本或歌词线索。')
             self.invalidate()
@@ -2181,7 +2199,7 @@ class ToolHost(QMainWindow,Production):
 
     def copywriting(self):
         if not self.require_song():return
-        if not ask(self,'生成标题',f"{self.t['video_mode']} · {c.art_policy(self.t)}\n向 DeepSeek 发送本曲信息、备注、选段内部分字幕及整张封面所需的分镜文字，缺少原唱时一并识别。除直播原画外会同时请求分镜建议，可能计费。继续？"):return
+        if not c.auto_services(self) and not ask(self,'生成标题',f"{self.t['video_mode']} · {c.art_policy(self.t)}\n向 DeepSeek 发送本曲信息、备注、选段内部分字幕及整张封面所需的分镜文字，缺少原唱时一并识别。除直播原画外会同时请求分镜建议，可能计费。继续？"):return
         def done(result):
             if result.get('original'):self.invalidate()
             if result.get('prompt'):result['auto_cover_prompt']=result['prompt']
@@ -2331,7 +2349,8 @@ class ToolHost(QMainWindow,Production):
             return
         self.persist()
         self.preview_bound=self.opening=False
-        if self.player.isPlaying():self.player.stop()
+        self.player.stop()
+        self.player.setSource(QUrl())
         self.poller.stop()
         event.accept()
 

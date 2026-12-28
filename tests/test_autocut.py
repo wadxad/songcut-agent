@@ -69,6 +69,20 @@ class AutoRecordingTests(unittest.TestCase):
         self.enterContext(patch.object(autocut.providers,"chat",side_effect=AssertionError("cloud")))
         self.ask = self.enterContext(patch.object(autocut,"ask",return_value=True))
 
+    def test_auto_merge_without_manual_picker_and_undo(self):
+        from songcut_desktop import polish
+        for part in self.parts[:2]:
+            part.update(song="同一次演唱",recognition="高把握 · 指纹命中 2 次",integrity="可能缺段")
+        with patch.object(polish.ced_runtime,"analyze",return_value=([[.8,.9,.0]]*150,"")), \
+                patch.object(polish,"choose_changes",side_effect=AssertionError("manual merge")), \
+                patch.object(polish,"ask",return_value=True):
+            self.auto.AutoRun(self.host).start()
+            self.assertEqual(len(self.root["candidates"]),2)
+            self.assertEqual(self.root["candidates"][0]["pieces"],[[0,180000],[200000,380000]])
+            self.assertIn("自动合并",self.host.reply)
+            polish.undo(self.host)
+            self.assertEqual([s["start"] for s in self.root["candidates"]],[0,200000,400000])
+
     def test_first_hits_then_retry_only_unresolved_and_preserve_manual(self):
         hits = []
         def fingerprint(source, start, tools):
@@ -118,6 +132,25 @@ class AutoRecordingTests(unittest.TestCase):
         self.assertEqual(len(self.root["candidates"]),3)
         self.assertTrue(self.host.show_candidates)
 
+    def test_preapproved_services_identify_listen_save_and_stop_for_selection(self):
+        self.host.cfg['auto_services']=True
+        self.root['candidates']=[dict(s) for s in self.parts]
+        self.ask.side_effect=AssertionError('unexpected service or save prompt')
+        review=dict(voice="有演唱",sound="清晰",talk="未见明显",integrity="疑似完整",cue_sec=None)
+        with patch.object(self.auto.audio_review,"available",return_value=True), \
+             patch.object(self.auto.audio_review,"listen",return_value=review) as listen, \
+             patch.object(self.auto.polish,"ask",side_effect=AssertionError("batch prompt")), \
+             patch.object(self.auto.recognition,"fingerprint",return_value=dict(song="识曲",artist="")) as fp:
+            self.auto.AutoRun(self.host).start()
+        self.assertTrue(fp.called)
+        self.assertGreater(listen.call_count,0)
+        self.assertLessEqual(listen.call_count,4)
+        self.assertEqual(self.root['candidates'][0]['song'],'识曲')
+        self.assertTrue(self.auto.awaiting_pick(self.root))
+        self.assertEqual(self.root['quality_undo']['candidates'][0]['song'],'')
+        self.host.picker_step.assert_called_once()
+        self.ask.assert_not_called()
+
     def test_command_matching_is_exact(self):
         from songcut_desktop import agent
         for command in ("自动歌切","请帮我自动切歌！","一键歌切"):
@@ -125,3 +158,52 @@ class AutoRecordingTests(unittest.TestCase):
         for command in ("不要自动歌切","可以自动歌切吗？"):
             self.assertIsNone(agent.parse(command))
         self.assertEqual(agent.parse("自动选曲"),("scan",None))
+
+    def test_single_ina_interval_two_titles_and_undo(self):
+        self.parts[:]=[dict(start=10000,end=450000,song="",origin="INA 音乐分段",reason="",
+                            speech=[[219000,221000]])]
+        def hit(source,at,tools):
+            return dict(song="第一首" if at<220000 else "第二首",artist="")
+        with patch.object(self.auto.recognition,"fingerprint",side_effect=hit) as fp:
+            run=self.auto.AutoRun(self.host)
+            run.pauses=[(218000,222000)]
+            run.start()
+        self.assertLessEqual(fp.call_count,5)
+        parts=self.root["candidates"]
+        self.assertEqual([p["song"] for p in parts],["第一首","第二首"])
+        self.assertEqual([p["speech"] for p in parts],[[[219000,220000]],[[220000,221000]]])
+        self.assertEqual(parts[0]["end"],parts[1]["start"])
+        self.assertTrue(all(self.auto.recognition.title_verified(s) for s in parts))
+        for s in parts:
+            self.assertEqual((s['integrity'],s['talk']),('待核','待核'))
+            self.assertIn('结构 待核',self.auto.selection.describe(s))
+        self.assertIn("自动拆分",self.host.reply)
+        with patch.object(self.auto.polish,"ask",return_value=True):
+            self.auto.polish.undo(self.host)
+        self.assertEqual(len(self.root["candidates"]),1)
+
+    def test_same_song_versions_and_intermixed_titles_do_not_split(self):
+        for names in (["晴天","晴天","晴天 (Live)","晴天（Cover X）"],
+                      ["甲","乙","甲","乙"],["甲","乙"]):
+            part=dict(start=0,end=360000,matches=[dict(song=s,at=i*80000) for i,s in enumerate(names)])
+            self.assertIsNone(self.auto.recognition.different_songs(part))
+
+    def test_two_titles_continuous_transition_and_no_false_midpoint(self):
+        part=dict(start=0,end=400000,matches=[dict(song=s,at=t) for t,s in
+                  [(40000,"甲"),(120000,"甲"),(260000,"乙"),(330000,"乙")]])
+        with patch.object(self.auto.cut_review,"sound_change",return_value=None):
+            self.assertIsNone(self.auto.split_performance(part,"",[],[]))
+        with patch.object(self.auto.cut_review,"sound_change",return_value=211500):
+            left,right=self.auto.split_performance(part,"",[],[])
+            self.assertEqual(left['end'],211500)
+            self.assertEqual(right['start'],211500)
+
+    def test_checked_candidate_keeps_its_original_boundaries(self):
+        self.parts[:]=[dict(start=0,end=400000,song="",reason="",speech=[[180000,185000]],
+                            matches=[dict(song=s,at=t) for t,s in
+                                     [(40000,"甲"),(120000,"甲"),(260000,"乙"),(330000,"乙")]])]
+        self.host.checked_spans.add((0,400000))
+        with patch.object(self.auto.recognition,"fingerprint",side_effect=AssertionError("network")):
+            self.auto.AutoRun(self.host).start()
+        self.assertEqual(len(self.root['candidates']),1)
+        self.assertEqual(self.host.retry_picks,[1])

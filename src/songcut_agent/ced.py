@@ -94,6 +94,38 @@ def interruptions(frames, start, end):
             yield a,b
 
 
+def _sustained_songs(frames, active, start, end, quiet):
+    """Recover a whole performance even if CED labels short phrases as speech."""
+    groups = []
+    for i in active:
+        if not groups or i-groups[-1][-1]>6:
+            groups.append([])
+        groups[-1].append(i)
+    for index,group in enumerate(groups):
+        first,last = group[0],group[-1]+1
+        size = last-first
+        if not 24<=size<=120 or len(group)<max(16,size*.45):
+            continue
+        region = frames[first:last]
+        if (sum(m>=.5 for v,m,s in region)<size*.75 or sum(map(_talk,region))>size*.25
+                or sum(frames[i][0] for i in group)<len(group)*.14):
+            continue
+        a,b = first*STEP,last*STEP
+        if (start and a-start<STEP and first and _voice(frames[first-1])) or (
+                end-b<STEP and last<len(frames) and _voice(frames[last])):
+            continue
+        if sum(max(0,min(b,v)-max(a,u)) for u,v in quiet) > (b-a)*.2:
+            continue
+        # Restore intro and outro up to quiet edges, respecting manual cuts.
+        lower=max(start,((groups[index-1][-1]+1)*STEP+a)//2) if index else start
+        upper=min(end,(b+groups[index+1][0]*STEP)//2) if index+1<len(groups) else end
+        heads=[v for u,v in quiet if max(lower,a-24000)<=v<=a and v-u>=800]
+        tails=[u for u,v in quiet if b<=u<=min(upper,b+24000) and v-u>=800]
+        left=max(heads)-350 if heads else a-1500
+        right=min(tails)+650 if tails else b+1500
+        yield max(lower,left),min(upper,right)
+
+
 def recover_singing(frames, gaps, rows, quiet):
     """Nominate previously uncovered singing for review, including a cappella."""
     for start,end in gaps:
@@ -101,6 +133,10 @@ def recover_singing(frames, gaps, rows, quiet):
         # bleeding out of that song become a separate candidate.
         lo,hi = (start+STEP-1)//STEP, min(len(frames),end//STEP)
         active = [i for i in range(lo,hi) if _voice(frames[i])]
+        # Reserve full performances before checking for shorter a cappella clips.
+        songs=list(_sustained_songs(frames,active,start,end,quiet))
+        yield from songs
+        active=[i for i in active if not any(i*STEP-1500<b and (i+1)*STEP+1500>a for a,b in songs)]
         groups = []
         for i in active:
             if not groups or i-groups[-1][-1]>2 or (i-groups[-1][-1]==2 and _talk(frames[i-1])):

@@ -1,8 +1,9 @@
-"""Local, reversible interruption editing. Only a new clip uses the processed media."""
+"""Local interruption edits for render jobs and optional manual repair copies."""
 from pathlib import Path
 import tempfile
 import uuid
 import shutil
+import json
 
 from PySide6.QtCore import QUrl, Qt
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
@@ -34,9 +35,9 @@ def parse(value, length):
     return spans
 
 
-def kept(length, spans):
+def kept(length, spans, *, minimum=500):
     out = [(x,y) for x,y in zip([0]+[b for a,b in spans],[a for a,b in spans]+[length]) if x<y]
-    if not out or any(y-x<500 for x,y in out):
+    if not out or any(y-x<minimum for x,y in out):
         raise ValueError("剪掉后有片段不足半秒，请调整插话区间。")
     return out
 
@@ -128,7 +129,7 @@ def render(t,cfg,work,spans,method,reference,report):
     return meta
 
 
-def find(t,cfg,report):
+def evidence(t,cfg,report):
     selection.ensure_source(t)
     p = dict(t.get("suggested") or {},start=t["start"],end=t["end"])
     if cfg.get("ced_mode")==ced_runtime.OFF:
@@ -140,7 +141,68 @@ def find(t,cfg,report):
         rows = c.subtitles(t["transcript"]) if t.get("transcript") else []
     except (OSError,ValueError):
         rows = []
+    return p,rows
+
+
+def find(t,cfg,report):
+    p,rows = evidence(t,cfg,report)
     return [(a-t["start"],b-t["start"],why,safe) for a,b,why,safe in quality.speech_windows(p,rows)]
+
+
+def automatic(t,cfg,report,lyrics):
+    """Use clip-relative times on a render-only copy. Manual edits take precedence."""
+    if (t.get("kind")!="clip" or not t.get("auto_speech",True) or t.get("speech")
+            or t.get("repair_parent") or cfg.get("ced_mode")==ced_runtime.OFF):
+        return t,[],None
+    if not t.get("suggested") and not t.get("transcript"):
+        return t,[],None
+    part,rows = evidence(t,cfg,report)
+    start = t["start"]
+    protected = [(a+start,b+start) for a,b,_ in lyrics]
+    if t.get("intro_enabled") and t.get("intro_range"):
+        protected.append(tuple(x+start for x in t["intro_range"]))
+    hits = quality.automatic_speech(part,rows,protected)
+    if not hits:
+        return t,[],None
+    # Align edits inwards to whole 30 fps frames and 48 kHz samples.
+    spans = [(((a-start+99)//100)*100,((b-start)//100)*100) for a,b,_ in hits]
+    bed = t.get("instrumental","")
+    keep_music = bool(bed or (sound.WEIGHT.is_file() and sound.SEPARATOR.is_file()))
+    method = "同场伴奏替换" if keep_music else "音画同步剪除"
+    record = dict(method=method,spans=spans,evidence=[why for _,_,why in hits])
+    report(f"检测到 {len(spans)} 处停唱插话，{method}。")
+    if keep_music:
+        ranges = ",".join(f"{a/1000:.3f}-{b/1000:.3f}" for a,b in spans)
+        return dict(t,speech=ranges,instrumental=bed,separate=not bed),[],record
+    return t,spans,record
+
+
+def cut_filters(spans):
+    """Remove the same time ranges from composed frames and the final audio mix."""
+    if not spans:
+        return "",""
+    def keep(rate):
+        drop = "+".join(f"between(n,{a*rate//1000},{b*rate//1000-1})" for a,b in spans)
+        return f"'not({drop})'"
+    video = f"select={keep(30)},setpts=N/(30*TB),"
+    # Fixed 10 ms audio blocks, with a short fade on both sides of each seam.
+    fades = ",".join(f"afade=t=out:st={(a-20)/1000}:d=0.02:enable='lt(t,{a/1000})',"
+                     f"afade=t=in:st={b/1000}:d=0.02:enable='gte(t,{b/1000})'" for a,b in spans)
+    audio = (f"aresample=48000,asetpts=N/SR/TB,asetnsamples=n=480:p=0,{fades},"
+             f"aselect={keep(100)},asetpts=N/SR/TB")
+    return video,audio
+
+
+def render_summary(path):
+    try:
+        info=json.loads((Path(path).parent/"工程"/"自动去插话.json").read_text("utf8"))
+        left,right=info["offset"],info["offset"]+info["body"]
+        spans=[(a,b) for a,b in info["spans"] if a<right and b>left]
+        if not spans:
+            return "本次小样未覆盖检测到的插话区间。"
+        return f"已自动处理 {len(spans)} 处插话（{info['method']}），请试听衔接。"
+    except (OSError,ValueError,KeyError,TypeError):
+        return ""
 
 
 def options(host,t,windows):

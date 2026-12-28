@@ -177,8 +177,14 @@ def timeline(t,mode,pos):
 STATEMENTS = ['请选择创作声明', '含AI生成内容', '内容无需标注']
 ACTIVE = ('上传中', '核验中')
 DEFAULTS = dict(video_encoder=video_encoder.AUTO,image_service='千问 · 百炼',deep='deepseek-flash', image='qwen-image-3.0', image_workers=3, kling_workers=1, workspace='', region='cn-beijing',
-                segmenter='', gpu_python='', ced_mode='自动（优先 GPU）',
+                segmenter='', gpu_python='', ced_mode='自动（优先 GPU）', auto_services=False,
                 uid='', output=str(ROOT/'output' if ROOT else Path.home()/'Videos'/'Songcut'), python=str(PYTHON), scripts='')
+
+
+def auto_services(host):
+    """Only explicitly opted-in desktop tasks can skip service prompts."""
+    return (host.cfg.get('auto_services') is True
+            and not getattr(getattr(host,'mcp',None),'job',None))
 
 
 def encode(x):
@@ -255,6 +261,8 @@ class Store:
                 cfg.update(json.loads(row[0]))
             if not cfg.get('scripts'):
                 cfg['python'] = str(PYTHON)
+        if cfg.get('image_service')=='可灵 MCP · 逐次确认扣费':
+            cfg['image_service']='可灵 MCP'
         tasks = list(items.values())
         organize(tasks)
         for t in tasks:

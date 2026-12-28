@@ -75,6 +75,19 @@ class Quality(unittest.TestCase):
         self.assertFalse(hints[1][-1])
         self.assertFalse(any(x[-1] for x in q.speech_windows(p,[])))
 
+    def test_auto_speech_keeps_music_and_protected_lyrics(self):
+        p=part(1000,20000,pieces=[[1000,4000],[13000,20000]],
+               ced=dict(vocals=[[1500,3500],[14000,19000]],speech=[[7000,9600]],overlap=[]))
+        self.assertEqual(q.automatic_speech(p,[]),[(7000,9600,"合并间隔")])
+        self.assertFalse(q.automatic_speech(p,[],[(9400,10700)]))
+        p["ced"]["overlap"]=[[7500,8100]]
+        self.assertFalse(q.automatic_speech(p,[]))
+        p["ced"]["overlap"]=[]
+        p["ced"]["vocals"].pop()
+        self.assertFalse(q.automatic_speech(p,[]))
+        p.pop("pieces")
+        self.assertFalse(q.automatic_speech(p,[]))
+
     def test_budget(self):
         for b in (q.Budget(1,90),q.Budget(2,45),q.Budget(5,120,30,20)):
             self.assertTrue(b.reserve(35000))

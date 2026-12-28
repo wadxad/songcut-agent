@@ -58,10 +58,55 @@ class CedTests(unittest.TestCase):
         self.assertEqual(len(review(protected={(0,280000)})),1)
         self.assertNotIn("ced",items[0])
 
+    def test_recover_fragmented_song_outside_manual_cut(self):
+        soft=[.17,.83,.05]
+        frames=[VOICE]*30+[BGM]*4+([soft]*4+[TALK]+[BGM])*6+[TALK]*5+[BGM]*25
+        fixed=dict(start=0,end=121000,origin="手动调整",song="前曲")
+        quiet=[(123000,124000),(130000,131000),(278000,280000)]
+        def review(parts):
+            return refine_intervals(parts,[],quiet,400000,protected={(0,121000)},frames=frames)
+        parts=review([fixed])
+        self.assertEqual([(s["start"],s["end"]) for s in parts],[(0,121000),(130650,278650)])
+        self.assertEqual(parts[1]['origin'],'CED 补查')
+        self.assertEqual(parts[1]['song'],'')
+        self.assertEqual(len(review(parts)),2)
+        for bg in (TALK,BGM):
+            self.assertEqual(list(ced.recover_singing([bg]*100,[(0,400000)],[],quiet)),[])
+
+    def test_clustered_pauses_between_songs_and_trailing_bgm(self):
+        frames=[VOICE]*50+[BGM]*6+[VOICE]*46+[TALK]*5+[BGM]*18
+        quiet=[(204000,204800),(207000,208100),(210600,211600),
+               (214000,215000),(422000,423800)]
+        item=dict(start=0,end=500000,song="")
+        def review(pauses):
+            return refine_intervals([item],[],pauses,500000,frames=frames)
+        self.assertEqual(len(review(quiet[2:])),1)
+        self.assertEqual([(s["start"],s["end"]) for s in review(quiet)],
+                         [(0,211150),(214650,422650)])
+
     def test_probe_avoids_talk(self):
         points=sample_windows(0,160000,vocals=[[60000,96000]],talking=[[0,60000],[108000,160000]])
         self.assertTrue(60000<=points[0]<=84000)
         self.assertTrue(all(abs(a-b)>=12000 for i,a in enumerate(points) for b in points[i+1:]))
+
+    def test_restart_without_transcript_and_interlude_guard(self):
+        item=dict(start=0,end=400000,song='旧识曲',matches=[dict(song='旧识曲')],
+                  original='旧资料',probe_count=3,quality_base=[0,400000])
+        def review(middle,quiet,**kw):
+            return refine_intervals([item],[],quiet,400000,frames=[VOICE]*48+middle+[VOICE]*48,**kw)
+        quiet=[(195000,201000)]
+        for mid in ([BGM]*4,[VOICE]*4):
+            self.assertEqual(len(review(mid,quiet)),1)
+        self.assertEqual(len(review([SILENT]*4,quiet,protected={(0,400000)})),1)
+        parts=review([SILENT]*4,quiet)
+        self.assertEqual(len(parts),2)
+        self.assertLess(parts[0]['end'],parts[1]['start'])
+        for s in parts:
+            self.assertFalse(s['song'])
+            self.assertFalse({'original','matches','probe_count','quality_base'} & s.keys())
+            self.assertEqual(s['raw_span'],[0,400000])
+        self.assertEqual(len(review([TALK]*4,[])),1)
+        self.assertEqual(len(review([TALK]*4,[(190000,190800),(211000,211800)])),2)
 
     def test_device_fallback_and_verified_download(self):
         with patch.dict("sys.modules",{"torch":None}):

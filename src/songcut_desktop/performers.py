@@ -198,7 +198,7 @@ class Manager(QDialog):
         basic=card(heading('基本资料'),form(('显示名称',self.name),
                  ('视频形式',row((self.mode,1),label('人物画面','muted'),(self.matte,1))),('封面方式',self.policy),
                  ('自主规划',self.agent_art),('授权参考图',row((self.agent_ref,1),self.ref_button))),
-                 hint('仅影响 Agent。生图前仍会列出服务、张数和参考图，请确认有权使用该形象。'))
+                 hint('仅影响 Agent。开启付费免确认后可自动生图，请确认有权使用该形象。'))
         local=card(row(heading('本地素材'),1,label('选填 · 不影响作品保存位置','muted')),
                    form(('人物图库',folder(self.pictures)),('歌切目录',folder(self.projects))))
         for box in (basic,self.post_card,local):

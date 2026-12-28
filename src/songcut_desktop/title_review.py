@@ -6,6 +6,102 @@ from . import agent, autocut, core as c, providers, recognition, selection
 from .design import ask
 
 
+def review_group(host,numbers):
+    """Recheck only explicit targets, even previously confident machine guesses."""
+    from . import candidate_commands, polish
+    root=host.t
+    parts=root['candidates']
+    selection.ensure_source(root)
+    token=polish.signature(root)
+    existing=host.existing()
+    indices=[n-1 for n in numbers if c.interval(parts[n-1]) not in existing]
+    omitted=[n for n in numbers if n-1 not in indices]
+    if not indices:
+        host.reply='所选歌曲均已建项目。未更改歌名或发起识曲。'
+        return
+    chosen=[parts[i] for i in indices]
+    try:
+        rows=c.subtitles(root['transcript']) if root.get('transcript') else []
+    except (ValueError,OSError):
+        rows=[]
+    groups=selection.evidence(chosen,rows,context_ms=0)
+    deep=bool(groups and autocut.deep_enabled(host))
+    tools=recognition.fingerprint_tools(host.cfg)
+    label='第 '+candidate_commands.format_numbers([i+1 for i in indices])+' 首'
+    if not (tools or deep or (groups and any(p.get('song') for p in chosen))):
+        host.reply=f'{label} 缺少可用识曲工具或字幕，原歌名已保留。'
+        return
+    detail=(f'只重查{label}。向网易云发送每首最多 5 个音频指纹，不发送原声或视频。'
+            '有字幕时按歌名查询歌词。新证据一致时更新机器识别的歌名，手填资料和切点保留。')
+    if deep:
+        detail+=f'向 DeepSeek 发送所选片段的字幕、时间和匹配信息，最多 {len(groups)} 次，可能计费。'
+    if not c.auto_services(host) and not ask(host,'重新识别指定歌曲',detail):
+        host.reply='已取消，未联网，歌名保持不变。'
+        return
+    host.chat.append('assistant',f'正在重新识别{label}，共 {len(indices)} 首。')
+    def done(value):
+        selection.ensure_source(root)
+        if (host.t is not root or root['locked'] or token!=polish.signature(root)
+                or existing.keys()!=host.existing().keys()):
+            raise ValueError('候选、切点或已建项目发生变化，未写入本次识曲结果。')
+        checked,issues=value
+        revised=list(parts)
+        lines=[]
+        updated=0
+        for i,item in zip(indices,checked,strict=True):
+            old=parts[i]
+            if c.interval(item)!=c.interval(old):
+                raise ValueError('识曲区间已变化，未更新歌名。')
+            a,b=c.interval(old)
+            manual=(old.get('song_edited') or old.get('original_edited') or old.get('original_url')
+                    or f'{a}-{b}' in root.get('song_edits',{})
+                    or old.get('recognition','').startswith(('手动','已核实','已有资料')))
+            previous=old['song'] or '待识曲'
+            hits=list(dict.fromkeys(m['song'] for m in item.get('matches',())))
+            if not recognition.title_verified(item) or len(set(map(recognition.normalized,hits)))>1:
+                host.scope_unresolved.append(i+1)
+                clue='、'.join(hits)
+                detail=('不同位置结果冲突' if len(hits)>1 else '证据不足')+(' · '+clue if clue else '')+'，保留原记录'
+            elif manual:
+                if recognition.normalized(item['song'])!=recognition.normalized(old['song']):
+                    host.scope_unresolved.append(i+1)
+                detail=f"新线索《{item['song']}》，保留手动或已核实资料"
+            else:
+                changed=recognition.normalized(old['song'])!=recognition.normalized(item['song'])
+                result=dict(old,recognition=item['recognition'],probe_count=item.get('probe_count',0))
+                result.pop('matches',None)
+                if item.get('matches'):
+                    result['matches']=item['matches']
+                if changed:
+                    result['song']=item['song']
+                    c.clear_credit(result)
+                    updated+=1
+                if not result.get('original'):
+                    result.update(c.inherit_credit(result['song'],item))
+                revised[i]=result
+                detail=(f"→ {item['song']} · " if changed else '仍为原歌名 · ')+result['recognition']
+            lines.append(f'{i+1:02}  {previous}  {detail}')
+        if omitted:
+            lines.append('已跳过已建项目的第 '+candidate_commands.format_numbers(omitted)+' 首。')
+        summary=f'仅复核{label}，更新了 {updated} 个歌名。切点保持不变。'
+        if host.scope_unresolved:
+            summary+='本次仍待核的编号为 '+candidate_commands.format_numbers(host.scope_unresolved)+'。'
+        if revised!=parts:
+            data=dict(root,candidates=revised)
+            if root.get('music')==parts:
+                data['music']=revised
+            # Reuse the candidate editor's undo and selection bookkeeping.
+            polish.commit(host,data,summary,automatic=autocut.awaiting_pick(root))
+            host.retry_picks=host.scope_checked
+        host.plan_saved=True
+        host.scope_ok=not issues and not (host.scope_unresolved and host.scope_queue
+                                         and host.scope_queue[0] in ('build','preview'))
+        host.reply='\n'.join([summary,*lines,*issues])
+        host.show_candidates=True
+    host.run('只重查'+label+'…',lambda report:recognition.retry_titles(
+        root,indices,groups,host.cfg,report,deep,tools,focused=True),done,cancellable=True)
+
+
 def reference(root, number):
     if not root or root['kind']!='recording' or not 1<=number<=len(root['candidates']):
         return None
@@ -138,7 +234,7 @@ def review(host, number, intent, title):
         notes.append('向 DeepSeek 发送该段字幕、时间、说话提示和指纹结果，可能计费。')
     if groups:
         notes.append('按候选歌名查询 LRCLIB，在本地核对歌词。')
-    if not ask(host,f'只重查第 {number} 首','\n\n'.join(notes)+'\n\n确认联网复核？'):
+    if not c.auto_services(host) and not ask(host,f'只重查第 {number} 首','\n\n'.join(notes)+'\n\n确认联网复核？'):
         host.reply=label+'\n已取消，未联网，保留原歌名。'
         return
     current()

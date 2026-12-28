@@ -130,7 +130,7 @@ def suggestions(t):
         return general
     if t['kind']=='recording':
         actions=['自动歌切','候选歌曲','试听第1首','调整第1首','第1首开头提前2秒','查看疑点','AI复听','复听第1、2首',
-                 '合并勾选片段','重查这首','勾选推荐','清空勾选','建立项目','选1、3建项目',
+                 '勾选的歌名重新识别','勾选的先识曲再复听','查看勾选的歌曲','合并勾选片段','重查这首','勾选推荐','清空勾选','建立项目','选1、3建项目',
                  '复听推荐','查看复听结果','全部候选','复核待定歌名','撤销调整','撤销合并',
                  '本地分段','精修分段','智能精修','自动选曲','录播选曲']
     elif t['locked']:
@@ -139,7 +139,7 @@ def suggestions(t):
         actions=['标题与封面','生成标题','选择封面','生成封面','换个封面','查看封面','创作声明',
                  '选择成片','播放成片','投稿资料','投稿预检','投稿核验','另存投稿包','继续制作','发布视频']
         if t['kind']=='clip':
-            actions=['自动歌切','自主制作歌切','切点与正片','核对歌词时间轴','一键对歌词','处理插话',
+            actions=['自动歌切','自主制作歌切','切点与正片','成片设置','核对歌词时间轴','一键对歌词','处理插话',
                      '查看歌切方案','规划歌切形式','查看分镜','补画分镜','生成背景','自动判断精彩前置',
                      '调整精彩前置','关闭精彩前置','制作小样','播放小样','导出正片','返回录播']+actions
     return actions+['打开目录','项目进度']+general
@@ -309,6 +309,7 @@ class SongPicker(QFrame):
         self.host = h = chat.host
         self.chat = chat
         self.parts = h.t['candidates']
+        self.intervals=tuple(c.interval(part) for part in self.parts)
         existing = h.existing()
         self.flags = flags or {}
         self.visible_numbers = visible = set(planning.matching(h.t, existing, self.flags))
@@ -359,7 +360,7 @@ class SongPicker(QFrame):
         self.status.hide()
         layout.addWidget(self.status)
         if visible:
-            hint = caption('双击调整歌名和切点  ·  勾选后输入“AI 复听”“合并勾选片段”或“建立项目”')
+            hint = caption('双击调整歌名和切点  ·  勾选后可说“重查勾选的歌名”“AI 复听”或“建立项目”')
             hint.setWordWrap(True)
             layout.addWidget(hint)
         tree.currentItemChanged.connect(self.focus_song)
@@ -397,8 +398,9 @@ class SongPicker(QFrame):
     def update_count(self):
         numbers=self.selected()
         self.selection_count.setText(f'已选 {len(numbers)} 首' if numbers else '可多选')
+        self.selection_count.setToolTip('已勾选原编号 '+ '、'.join(map(str,numbers)) if numbers else '点编号旁的方框勾选，多选时保留原编号。')
         if numbers:
-            self.chat.input.setPlaceholderText(f'已勾选 {len(numbers)} 首，输入“建立项目”或“AI 复听”…')
+            self.chat.input.setPlaceholderText(f'已勾选 {len(numbers)} 首，可说“勾选的歌名重新识别”或“建立项目”…')
         else:
             self.chat.input.setPlaceholderText('试试“试听第2首”“第二首重新识别歌名”或“查看疑点”…')
 
@@ -553,12 +555,13 @@ class Chat(ProjectsMixin, QFrame):
         self.input.submitted.connect(self.send)
         box.addWidget(self.input)
         self.cloud_allowed = False
+        self.planning_revoked = False
         self.goals = {}
         self.planning_badge = QPushButton()
         self.planning_badge.setObjectName('planner')
         self.planning_badge.setCursor(Qt.PointingHandCursor)
         self.planning_badge.setAccessibleName('选择对话模型')
-        self.planning_badge.setToolTip('切换并保存对话模型。常用指令在本机处理，首次云端规划前会询问。')
+        self.planning_badge.setToolTip('切换并保存对话模型。常用指令在本机处理。')
         menu = QMenu(self.planning_badge)
         self.planning_badge.setMenu(menu)
         menu.aboutToShow.connect(self.model_menu)
@@ -569,7 +572,9 @@ class Chat(ProjectsMixin, QFrame):
         self.send_btn.setFixedSize(36,36)
         self.input.textChanged.connect(self.compose_state)
         self.compose_state()
-        box.addLayout(row(self.planning_badge,self.commands,1,
+        self.fee_status=caption('付费免确认','sub')
+        self.fee_status.setToolTip('已允许按需自动调用付费服务。发送“恢复逐次确认”即可关闭。')
+        box.addLayout(row(self.planning_badge,self.commands,self.fee_status,1,
                           caption('Enter 发送   ·   Shift + Enter 换行','sub'),self.send_btn))
         body.addWidget(self.composer)
 
@@ -633,10 +638,12 @@ class Chat(ProjectsMixin, QFrame):
             self.cloud_allowed=False
             self.host.reply='复杂对话需要在「模型与路径设置」中配置 DeepSeek。现在可以直接说“自动歌切”“第二首重新识别歌名”或“帮助”。'
             return False
+        if c.auto_services(self.host) and not self.planning_revoked:
+            return True
         if not self.cloud_allowed:
             self.cloud_allowed=ask(self.host,'使用 DeepSeek 自主规划',
                 '本次运行中，复杂请求会把当前消息、同项目最近 3 条发给规划模型的请求、项目状态和工具摘要发给 DeepSeek，每个目标最多 6 次规划请求，可能计费。请勿输入密钥。\n\n'
-                '常用操作在本机理解。联网识曲、音频复听、生图、导出和上传另行确认。发送“停止云端规划”可撤回本次授权。继续？')
+                '常用操作在本机理解。导出和上传另行确认。发送“停止云端规划”可撤回本次授权。继续？')
         if not self.cloud_allowed:
             self.host.reply='未发送给 DeepSeek。仍可直接说“自动歌切”或“第二首重新识别歌名”。'
         return self.cloud_allowed
@@ -649,9 +656,17 @@ class Chat(ProjectsMixin, QFrame):
         else:
             self.refresh()
 
+    def save_checks(self):
+        if self.picker is not None and self.project:
+            spans={self.picker.intervals[n-1] for n in self.picker.selected()}
+            if spans!=self.history.checked(self.project):
+                self.history.remember_checks(self.project,spans)
+
     def refresh(self, rebuild=True):
         h = self.host
+        self.save_checks()
         self.planning_badge.setText(h.cfg['deep'])
+        self.fee_status.setVisible(c.auto_services(h))
         t = h.t
         key = t['id'] if t else ''
         if self.project != key:
@@ -713,6 +728,12 @@ class Chat(ProjectsMixin, QFrame):
                 self.bubble('assistant','已列出候选歌曲。回复“候选歌曲”可重新查看。')
             else:
                 self.bubble(role,body)
+        saved=self.history.checked(key)
+        if saved and t and t['kind']=='recording' and not h.action:
+            if not self.picker and any(c.interval(p) in saved for p in t['candidates']):
+                self.bubble('picker','')
+            if self.picker:
+                self.picker.restore_selection([n for n,p in enumerate(self.picker.parts,1) if c.interval(p) in saved])
         self.show_stream()
 
     def resizeEvent(self,event):

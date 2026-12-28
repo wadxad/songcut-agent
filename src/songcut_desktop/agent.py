@@ -14,6 +14,24 @@ class History:
             self.conn.execute('create table if not exists agent_chat '
                               '(seq integer primary key, project text, role text, body text)')
             self.conn.execute('create index if not exists chat_project on agent_chat(project, seq)')
+            self.conn.execute('create table if not exists agent_checks (project text primary key, spans text)')
+
+    def remember_checks(self,project,spans):
+        with self.conn:
+            if spans:
+                self.conn.execute('insert or replace into agent_checks values(?,?)',(project,c.encode(sorted(spans))))
+            else:
+                self.conn.execute('delete from agent_checks where project=?',(project,))
+
+    def checked(self,project):
+        import json
+        row=self.conn.execute('select spans from agent_checks where project=?',(project,)).fetchone()
+        if not row:
+            return set()
+        try:
+            return {(x,y) for x,y in json.loads(row[0]) if type(x) is int and type(y) is int and 0<=x<y}
+        except (ValueError,TypeError):
+            return set()
 
     def add(self, project, role, body):
         with self.conn:
@@ -33,6 +51,7 @@ ACTIONS = {
     '勾选推荐':'mark_recommended','全选推荐':'mark_recommended','清空勾选':'clear_picks',
     '取消勾选':'clear_picks','清空选择':'clear_picks','清空':'clear_picks',
     '停止云端规划':'stop_planning','撤销调整':'undo_polish',
+    '恢复逐次确认':'confirm_services','关闭自动扣费':'confirm_services',
     '复听':'listen','复听勾选片段':'listen_selected','复听勾选的歌曲':'listen_selected',
     '复听选中的':'listen_selected','复听我选的':'listen_selected','复听勾选项':'listen_selected','查看全部候选':'candidates',
     '听这首':'audition','试听':'audition','试听这首':'audition','试听10秒':'audition',
@@ -46,8 +65,9 @@ ACTIONS = {
     '自动歌切':'autocut', '自动切歌':'autocut', '一键歌切':'autocut',
     '精修分段':'refine', '本地精修分段':'refine', '精修切点':'refine',
     '智能精修':'polish', '一键智能精修':'polish', '自主精修':'polish', '复听并精修':'polish',
-    '撤销智能精修':'undo_polish', '撤销合并':'undo_polish', '合并勾选片段':'join_parts',
+    '撤销智能精修':'undo_polish', '撤销合并':'undo_polish', '撤销拆分':'undo_polish', '合并勾选片段':'join_parts',
     '处理插话':'repair_speech', '去除插话':'repair_speech', '消除中途说话':'repair_speech',
+    '成片设置':'production_settings',
     '去除说话声':'repair_speech', '剪掉中间聊天':'repair_speech',
     'CED 分段':'refine', 'CED分段':'refine', 'ced分段':'refine', 'CED 复查':'refine',
     '重新识别未核实歌名片段': 'retry_titles', '复核待定歌名': 'retry_titles',
@@ -125,7 +145,7 @@ def title_request(text, *, follow=False):
     scope=(number,'clarify','')
     if len(targets)>1 or re.search(rf'{INDEX}\s*[、,，和及]\s*第?\s*{INDEX}',s):
         return (None,'multiple','') if re.search('识别|歌名|识曲|重查|复核',compact) else None
-    if re.search(r'不要|别再|别重|别查|先别|取消|不用|无需|先不|不想|暂不|算了|停止|是否|能否|如何|为什么|怎么|[？?]|吗$',s):
+    if re.search(r'不要|(?<!识)别(?:再|重|查|识别|复核)|先别|取消|不用|无需|先不|不想|暂不|不重新|不识别|算了|停止|是否|能否|如何|为什么|怎么|[？?]|吗$',s):
         if re.search('识别|歌名|识曲|复核|重查|改成|改为|更正',compact):
             return (number,'info','')
         return None
@@ -197,6 +217,10 @@ def parse(text):
     specific=candidate_action(s)
     if specific:
         return specific
+    from . import candidate_commands
+    scoped=candidate_commands.parse(s)
+    if scoped:
+        return 'candidate_scope',scoped
     target = title_request(s)
     if target:
         return 'title_target',target
@@ -297,7 +321,8 @@ HELP = """导入录播后可以说
 第二首重新识别歌名　·　第2首改成《正确歌名》
 重新识别未核实歌名片段
 试听第2首　·　双击候选或说“调整第2首”　·　第2首开头提前2秒　·　撤销调整
-勾选推荐　·　清空勾选　·　勾选后发送“建立项目”
+勾选推荐　·　勾选第2、4首　·　清空勾选　·　勾选后发送“建立项目”
+勾选的歌名重新识别　·　勾选的先识曲再复听　·　查看刚才那几首
 AI 复听　·　复听第2、4首　·　查看疑点　·　复听推荐
 合并勾选片段　·　全部候选　·　录播选曲
 自动选曲　·　本地分段　·　精修分段　·　第 1 首并导出
@@ -306,7 +331,7 @@ AI 复听　·　复听第2、4首　·　查看疑点　·　复听推荐
 
 单曲可以说
 切点与正片　·　标题与封面　·　投稿核验
-处理插话（先对比试听，再另建副本）
+成片设置（制作时默认自动去除停唱插话）　·　处理插话（手动对比试听，另建副本）
 自主制作歌切　·　规划歌切形式　·　查看分镜　·　补画分镜
 自动判断精彩前置　·　开启精彩前置　·　关闭精彩前置　·　调整精彩前置
 换个封面　·　核对歌词时间轴
@@ -316,7 +341,8 @@ AI 复听　·　复听第2、4首　·　查看疑点　·　复听推荐
 
 准备发布时可以说
 创作声明　·　投稿预检　·　发布视频
-上传会先请你确认，最后由你在 B 站网页发布。"""
+上传会先请你确认，最后由你在 B 站网页发布。
+在「设置」中可允许自动调用付费服务。发送「恢复逐次确认」即可关闭。"""
 
 
 def suggest(cfg, t, text, previous):

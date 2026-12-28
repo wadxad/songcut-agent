@@ -11,6 +11,7 @@ from . import agent_direction as direction
 from . import agent_intro
 from . import audio_review
 from . import autocut
+from . import candidate_commands
 from . import core as c
 from . import performers
 from . import providers
@@ -42,6 +43,7 @@ class AgentStudio(PlannerMixin, ToolHost):
     def closeEvent(self, event):
         super().closeEvent(event)
         if event.isAccepted():
+            self.chat.save_checks()
             self.mcp.timer.stop()
             self.workflow.close()
 
@@ -155,6 +157,9 @@ class AgentStudio(PlannerMixin, ToolHost):
         if self.busy or self.action:
             return
         self.action = 'request'
+        self.scope_queue=[]
+        self.scope_results=[]
+        self.scope_ok=False
         self.automatic_plan = False
         self.focus_number = None
         self.auto_queue = []
@@ -170,13 +175,23 @@ class AgentStudio(PlannerMixin, ToolHost):
         self.picker_flags = {}
         self.retry_picks = ()
         picker = self.chat.picker
-        self.checked_spans = {c.interval(picker.parts[n-1]) for n in picker.selected()} if picker else set()
+        self.checked_spans = {picker.intervals[n-1] for n in picker.selected()} if picker else set()
+        self.previous_focus_span=None
+        if picker and picker.songs.currentItem():
+            index=picker.songs.indexOfTopLevelItem(picker.songs.currentItem())
+            if 0<=index<len(picker.parts):
+                self.previous_focus_span=c.interval(picker.parts[index])
         self.pause_preview()
         self.say('')
         try:
             if len(text) > 2000:
                 raise ValueError('请将消息缩短到 2000 字以内。')
             command = approved or agent.parse(text)
+            if (not approved and command and command[0]=='title_target' and command[1][1]=='retry'
+                    and c.re.search(candidate_commands.CHECKED,text)):
+                command=('scope_help',None)
+            if not command and self.t and self.t['kind']=='recording':
+                command=candidate_commands.contextual(self,text)
             if not approved and self.t and self.t['kind']=='recording' and (not command or command[0]=='set' and command[1][0]=='song'):
                 command = title_review.follow_up(self,text) or command
             self.title_focus = None
@@ -218,6 +233,13 @@ class AgentStudio(PlannerMixin, ToolHost):
         if not self.action:
             return
         self.mcp.finish(error)
+        if getattr(self,'scope_queue',None) or getattr(self,'scope_results',None):
+            try:
+                if candidate_commands.resume(self,error):
+                    return
+            except Exception as exc:
+                self.scope_queue=[]
+                error=str(exc)
         if self.plan_loop:
             try:
                 if self.observe_plan(error):
@@ -275,8 +297,13 @@ class AgentStudio(PlannerMixin, ToolHost):
             msg = '已生成带声小样。\n'+t['sample']
             if t.get('intro_enabled'):
                 msg += '\n'+agent_intro.describe(t)
+        if not error and t and action in ('sample','export','raw','produce'):
+            from .speech_edit import render_summary
+            path,old=(t.get('sample'),self.previous_sample) if action=='sample' else (t.get('video'),self.previous_video)
+            if path and path!=old and (summary:=render_summary(path)):
+                msg += '\n'+summary
         if self.show_candidates and not error:
-            if action in ('refine','scan','pick','choose_after_scan') and self.checked_spans and not self.retry_picks:
+            if action in ('refine','scan','pick','choose_after_scan','local_scan') and self.checked_spans and not self.retry_picks:
                 self.retry_picks = [i for i,s in enumerate(t['candidates'],1) if c.interval(s) in self.checked_spans]
             if msg:
                 self.chat.append('assistant',msg)
@@ -286,6 +313,10 @@ class AgentStudio(PlannerMixin, ToolHost):
                 self.chat.append('picker' if t['candidates'] else 'assistant',agent.candidates(t))
             if self.chat.picker and self.retry_picks:
                 self.chat.picker.restore_selection(self.retry_picks)
+            self.chat.save_checks()
+            if self.chat.picker and not self.focus_number and self.previous_focus_span:
+                self.focus_number=next((n for n in self.chat.picker.visible_numbers
+                    if c.interval(self.chat.picker.parts[n-1])==self.previous_focus_span),None)
             if self.chat.picker and self.focus_number:
                 self.restoring_picks=True
                 try:
@@ -293,6 +324,11 @@ class AgentStudio(PlannerMixin, ToolHost):
                 finally:
                     self.restoring_picks=False
             return
+        if self.checked_spans and t and t['kind']=='recording' and self.chat.project==t['id'] and not self.chat.picker:
+            preserved=[n for n,p in enumerate(t['candidates'],1) if c.interval(p) in self.checked_spans]
+            if preserved and action not in ('build','batch','candidate','join_parts','undo_polish','clear_picks'):
+                self.chat.bubble('picker','')
+                self.chat.picker.restore_selection(preserved)
         if not msg:
             msg = self.status.toolTip() or '已取消，未继续执行。'
         self.chat.append('assistant',msg)
@@ -348,7 +384,7 @@ class AgentStudio(PlannerMixin, ToolHost):
                 self.plan_unavailable = '无可用识曲线索，保留原歌名'
             self.reply = f'找到 {len(indices)} 段待核歌名，暂时没有可用的识曲线索。请运行Songcut.cmd 准备 Node，或发送“录播选曲”转写、导入原片字幕并配置 DeepSeek。未联网识曲。'
             return
-        if not ask(self,'重新识别未核实歌名','\n\n'.join(notes)+'\n\n确认联网复核？'):
+        if not c.auto_services(self) and not ask(self,'重新识别未核实歌名','\n\n'.join(notes)+'\n\n确认联网复核？'):
             self.reply = '已取消，未联网识曲，原有歌名和切点已保留。'
             return
 
@@ -374,7 +410,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         self.run('正在复核待定歌名…',lambda p:recognition.retry_titles(
             root,indices,groups,self.cfg,p,deep,tools),done,cancellable=True)
 
-    def build_selected(self, numbers):
+    def build_selected(self, numbers, *, production=None):
         t = self.t
         self.show_candidates = True
         if not numbers:
@@ -407,7 +443,8 @@ class AgentStudio(PlannerMixin, ToolHost):
         if len(created)<len(numbers):
             self.reply += '\n已跳过重复片段。'
         self.reply += '\n点左侧歌名就能继续制作。其他候选仍可在“候选歌曲”里选择。'
-        autocut.continue_after_pick(self,t,created)
+        if production is not False:
+            autocut.continue_after_pick(self,t,created,explicit=production is True)
 
     def choose_artist(self):
         if self.t['artist']:
@@ -646,8 +683,18 @@ class AgentStudio(PlannerMixin, ToolHost):
                   'settings':lambda:self.editor(3), 'editor':self.editor, 'folder':self.open_dir}
         if action in common:
             return common[action]()
+        if action=='confirm_services':
+            cfg=dict(self.cfg,auto_services=False)
+            self.store.save('settings',cfg)
+            self.cfg=cfg
+            self.auto_services_box.setChecked(False)
+            self.chat.cloud_allowed=False
+            self.chat.goals.clear()
+            self.reply='已恢复逐次确认。新任务联网和调用付费服务前会先询问。'
+            return
         if action=='stop_planning':
             self.chat.cloud_allowed=False
+            self.chat.planning_revoked=True
             self.chat.goals.clear()
             self.reply='已撤回本次云端规划授权并清除临时上下文，下一次需要使用时会重新询问。'
             return
@@ -692,6 +739,18 @@ class AgentStudio(PlannerMixin, ToolHost):
         if action=='artist':
             self.reply = '在右上角选择主播，或回复“主播：名字”。'
             return
+        if action=='candidate_scope':
+            return candidate_commands.start(self,arg)
+        if action=='understand_scope':
+            return candidate_commands.understand(self,arg)
+        if action=='scope_help':
+            self.show_candidates=bool(t['candidates'])
+            picker=self.chat.picker
+            self.retry_picks=picker.selected() if picker else []
+            self.picker_flags=picker.flags if picker else {}
+            count=len(self.retry_picks)
+            self.reply=f'已勾选 {count} 首。未发起识曲、复听或建项。可以说“查看勾选的歌曲”或“只重查勾选的歌名”。'
+            return
         if action=='autocut':
             if t['kind']=='recording':
                 if not self.choose_artist():
@@ -725,6 +784,7 @@ class AgentStudio(PlannerMixin, ToolHost):
                     self.reply='还没有勾选歌曲。也可以直接说“复听第2、4首”。'
                     return
                 self.action='listen'
+                candidate_commands.remember(self,self.retry_picks)
                 return audio_review.review(self,approved_numbers=self.retry_picks)
             if action in ('mark_recommended','clear_picks'):
                 self.retry_picks=[]
@@ -750,6 +810,8 @@ class AgentStudio(PlannerMixin, ToolHost):
             except (ValueError,OSError) as exc:
                 self.reply='未调整候选。'+str(exc)
         if action=='title_target':
+            if t['kind']=='recording' and arg[1]=='retry' and arg[0] and 1<=arg[0]<=len(t['candidates']):
+                candidate_commands.remember(self,[arg[0]])
             return title_review.review(self,*arg)
         if action=='retry_titles':
             return self.retry_titles()
@@ -779,6 +841,8 @@ class AgentStudio(PlannerMixin, ToolHost):
                 self.show_candidates=t['kind']=='recording'
                 return
             self.action = 'listen'
+            if arg:
+                candidate_commands.remember(self,arg)
             return audio_review.review(self, attention_only=action=='listen_issues', approved_numbers=arg)
         if action=='make':
             action = self.action = {'recording':'scan','clip':'export','product':'check'}[t['kind']]
@@ -823,6 +887,15 @@ class AgentStudio(PlannerMixin, ToolHost):
             self.reply = '请先从录播里选一首歌。\n'+agent.candidates(t)
             return
         if t['kind']=='clip':
+            if action=='production_settings':
+                self.production_settings()
+                if t.get('speech'):
+                    self.reply='制作时使用手填插话区间。'
+                elif t.get('auto_speech',True) and not t.get('repair_parent'):
+                    self.reply='制作时自动复查停唱插话，疑似与歌声重叠的区间会保留。'
+                else:
+                    self.reply='自动去插话已关闭。'
+                return
             if action=='auto_clip':
                 if not self.chat.authorize_planning():
                     return

@@ -46,10 +46,10 @@ class DesktopTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.folder=Path(tmp.name)
 
-    def video(self):
+    def video(self,audio="anullsrc=r=48000:cl=stereo"):
         path=self.folder/"fixture.mkv"
         subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=s=320x240:r=5:d=4",
-                        "-f","lavfi","-i","anullsrc=r=48000:cl=stereo","-t","4","-c:v","libx264",
+                        "-f","lavfi","-i",audio,"-t","4","-c:v","libx264",
                         "-c:a","flac",str(path)],check=True,timeout=30)
         return path
 
@@ -270,6 +270,36 @@ class DesktopTests(unittest.TestCase):
             finally:
                 providers.save_key("deep","")
 
+    def test_auto_services_persist_revoke_and_exclude_upload_and_external_jobs(self):
+        from songcut_desktop import providers,studio,agent_ui,kling
+        w=self.window()
+        self.assertFalse(self.core.auto_services(w))
+        w.auto_services_box.setChecked(True)
+        self.assertTrue(w.save_settings())
+        w.close()
+        w=self.window()
+        self.assertTrue(w.auto_services_box.isChecked())
+        self.assertTrue(self.core.auto_services(w))
+        self.assertFalse(w.chat.fee_status.isHidden())
+        with patch.object(studio,'ask',return_value=False) as prompt:
+            self.assertFalse(studio.ToolHost.confirm_upload(w,'上传'))
+            prompt.assert_called_once()
+        with self.assertRaises(ValueError):
+            kling.guard(dict(w.cfg,image_service=kling.ASK))
+        with patch.object(providers,'key',return_value='dummy'),patch.object(agent_ui,'ask',return_value=False) as ask:
+            self.assertTrue(w.chat.authorize_planning())
+            ask.assert_not_called()
+            w.mcp.job={'action':'listen'}
+            self.assertFalse(self.core.auto_services(w))
+            w.mcp.job=None
+            w.request('停止云端规划')
+            self.assertFalse(w.chat.authorize_planning())
+            ask.assert_called_once()
+        w.request('恢复逐次确认')
+        self.assertFalse(self.core.auto_services(w))
+        self.assertFalse(w.auto_services_box.isChecked())
+        self.assertFalse(w.store.load()[0]['auto_services'])
+
     def test_composer_model_changes_only_saved_model_and_preserves_drafts(self):
         w=self.window()
         chat=w.chat
@@ -382,6 +412,185 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(w.action)
         return w.reply
 
+    def test_checked_retry_actual_wording_and_undo(self):
+        from songcut_desktop import recognition,autocut,polish,title_review
+        w,t,parts=self.dispute()
+        w.cfg['auto_services']=True
+        t['auto_pick']=autocut.pick_token(t)
+        self.submit_wait(w,"候选歌曲")
+        w.chat.picker.restore_selection([2,4])
+        with patch.object(title_review,'ask',side_effect=AssertionError("prompt")), \
+             patch.object(recognition,'fingerprint',return_value=dict(song="新歌",artist="")) as fp:
+            answer=self.submit_wait(w,'勾选的歌名重新识别')
+        self.assertIn('仅复核第 2、4 首',answer)
+        self.assertEqual(fp.call_count,10)
+        for call in fp.call_args_list:
+            self.assertTrue(any(parts[i]['start']<=call.args[1]<=parts[i]['end']-12000 for i in (1,3)))
+        self.assertEqual(w.chat.picker.selected(),[2,4])
+        self.assertEqual([i+1 for i,(x,y) in enumerate(zip(t['candidates'],parts)) if x!=y],[2,4])
+        self.assertTrue(autocut.awaiting_pick(t))
+        self.submit_wait(w,'项目进度')
+        self.assertEqual(w.chat.picker.selected(),[2,4])
+        self.assertIn('第 2、4 首',self.submit_wait(w,'查看刚才那几首'))
+        with patch.object(polish,'ask',return_value=True):
+            self.submit_wait(w,"撤销调整")
+        self.assertEqual(parts,t["candidates"])
+
+    def test_checkboxes_empty_negated_filtered_and_manual_titles(self):
+        from songcut_desktop import recognition
+        w,t,parts=self.dispute()
+        w.cfg['auto_services']=True
+        parts[1]['song_edited']=True
+        self.submit_wait(w,'候选歌曲')
+        with patch.object(recognition,'fingerprint',return_value=dict(song="异名",artist="")) as fp:
+            self.assertIn('没有勾选',self.submit_wait(w,'勾选的歌名重新识别'))
+            self.submit_wait(w,'勾选第2、4首')
+            self.assertEqual(w.chat.picker.selected(),[2,4])
+            self.submit_wait(w,'不要重新识别勾选的歌名')
+            self.submit_wait(w,'为什么没识别勾选的歌名？')
+            self.assertEqual(w.chat.picker.selected(),[2,4])
+            self.assertIn('找不到',self.submit_wait(w,'第2、88首重新识别歌名'))
+            fp.assert_not_called()
+            self.submit_wait(w,'勾选的只重查未核实的歌名')
+            self.assertEqual(fp.call_count,5)
+            self.assertTrue(all(1800000<=c.args[1]<2332000 for c in fp.call_args_list))
+            self.submit_wait(w,'取消勾选第4首')
+            self.assertEqual(w.chat.picker.selected(),[2])
+            self.assertIn('保留手动',self.submit_wait(w,'把我勾选的歌名都重新识别一下'))
+            self.assertEqual(t['candidates'][1],parts[1])
+
+    def test_multi_step_scoped_recognition_and_audio(self):
+        from songcut_desktop import audio_review,recognition
+        w,t,parts=self.dispute()
+        w.cfg['auto_services']=True
+        self.submit_wait(w,'候选歌曲')
+        w.chat.picker.restore_selection([4,14])
+        review=dict(voice='有演唱',integrity='疑似完整',talk='未见明显',sound='清晰',cue_sec=3)
+        with patch.object(recognition,'fingerprint',return_value=dict(song="重查结果",artist="")), \
+             patch.object(audio_review,'available',return_value=True), \
+             patch.object(audio_review,'listen',return_value=review) as listen:
+            result=self.submit_wait(w,"勾选的先识别歌名再复听，然后显示结果")
+        self.assertEqual([c.args[1]['start'] for c in listen.call_args_list],[1800000,7800000])
+        self.assertEqual(w.chat.picker.selected(),[4,14])
+        self.assertIn('仅复核第 4、14 首',result)
+        self.assertIn('已复听',result)
+        self.assertEqual(len(t['audio_notes']),2)
+        self.assertEqual(len(w.tasks),1)
+
+    def test_scoped_language_and_followup_never_retarget_after_renumbering(self):
+        from songcut_desktop import agent,candidate_commands
+        for text in ('勾选的歌名重新识别','重查勾选的歌名','帮我把已选歌曲重新识别一下',
+                     '选中的歌名再查一下','我勾选的这几首歌都重新识别一下，其他别动',
+                     '把打勾的歌重新识别一下','只重新识别我选中的歌名'):
+            self.assertEqual(agent.parse(text)[1].steps,('retry',),text)
+        self.assertEqual(candidate_commands.numbers('第2到4首、8和第十首',10),[2,3,4,8,10])
+        w,t,parts=self.dispute()
+        self.submit_wait(w,'候选歌曲')
+        self.submit_wait(w,'勾选第2到4首')
+        self.assertEqual(w.chat.picker.selected(),[2,3,4])
+        self.assertIn("第 2 首",self.submit_wait(w,'查看《旧歌名》'))
+        self.assertIn('多次演唱',self.submit_wait(w,'重查《测试》'))
+        parts[1]['start']+=1
+        self.assertIn('切点已变化',self.submit_wait(w,'再查一遍刚才那几首'))
+
+    def test_checked_retry_followup_only_unresolved_and_no_change_on_conflict(self):
+        from songcut_desktop import recognition,audio_review
+        w,t,parts=self.dispute()
+        w.cfg['auto_services']=True
+        self.submit_wait(w,'候选歌曲')
+        self.submit_wait(w,'勾选第2、4首')
+        def hit(_,at,tools):
+            song='确认曲' if at>=1800000 else ('甲' if at<1200000 else '乙')
+            return dict(song=song,artist='')
+        review=dict(voice='有演唱',integrity='疑似完整',talk='未见明显',sound='清晰',cue_sec=None)
+        with patch.object(recognition,'fingerprint',side_effect=hit) as fp, \
+             patch.object(audio_review,'available',return_value=True), \
+             patch.object(audio_review,'listen',return_value=review) as listen:
+            self.submit_wait(w,'勾选的重查一下，没认出来的再复听')
+            self.assertEqual(fp.call_count,10)
+            self.assertEqual(listen.call_count,1)
+            self.assertEqual(listen.call_args.args[1]['start'],950000)
+        self.assertEqual(t['candidates'][1],parts[1])
+        self.assertEqual(t['candidates'][3]['song'],'确认曲')
+        self.assertEqual(w.chat.picker.selected(),[2,4])
+
+    def test_scoped_cloud_can_classify_but_not_choose_ids_or_expand_scope(self):
+        from songcut_desktop import recognition,providers,planning
+        w,t,parts=self.dispute()
+        w.cfg['auto_services']=True
+        self.submit_wait(w,'候选歌曲')
+        self.submit_wait(w,'勾选第4、14首')
+        with patch.object(w.chat,'authorize_planning',return_value=True), \
+             patch.object(providers,'chat',return_value={'steps':['retry']}) as model, \
+             patch.object(recognition,'fingerprint',return_value=None) as fp:
+            self.submit_wait(w,'圈选的曲名请换个地方帮忙辨认')
+            self.assertEqual(model.call_args.args[2]['目标编号'],[4,14])
+            self.assertEqual(fp.call_count,10)
+            for call in fp.call_args_list:
+                self.assertTrue(any(parts[i]['start']<=call.args[1]<parts[i]['end'] for i in (3,13)))
+            model.return_value={'steps':['scan','build']}
+            self.submit_wait(w,'圈选的曲名请换个地方帮忙辨认')
+            self.assertEqual(fp.call_count,10)
+            self.assertEqual(len(w.tasks),1)
+        ctx,_=planning.snapshot(t,w.tasks,w.existing(),[4,14],w.cfg)
+        self.assertEqual(ctx['已勾选编号'],[4,14])
+        self.assertNotIn(t['source'],str(ctx))
+
+    def test_scoped_build_only_and_count_mismatch(self):
+        from songcut_desktop import autocut,recognition
+        w,t,parts=self.dispute()
+        t['artist']='示例主播'
+        w.cfg['auto_services']=True
+        t['auto_pick']=autocut.pick_token(t)
+        self.submit_wait(w,'候选歌曲')
+        self.submit_wait(w,'勾选第2、4首')
+        with patch.object(autocut,'continue_after_pick',side_effect=AssertionError("preview")), \
+             patch.object(recognition,'fingerprint',side_effect=AssertionError('extra lookup')):
+            self.assertIn('请核对勾选',self.submit_wait(w,'这三首重新识别歌名'))
+            result=self.submit_wait(w,'勾选的只建项目')
+            self.assertIn('新建 2 个',result)
+            self.assertEqual([x['number'] for x in w.tasks[1:]],[2,4])
+
+    def test_checked_spans_survive_reopen_without_retargeting(self):
+        w,t,parts=self.dispute()
+        self.submit_wait(w,'候选歌曲')
+        w.chat.picker.restore_selection([2,4])
+        w.close()
+        w=self.window()
+        w.select_project(t['id'])
+        w.chat.refresh()
+        self.assertEqual(w.chat.picker.selected(),[2,4])
+        w.t['candidates'][1]['end']-=250
+        w.chat.refresh()
+        self.assertEqual(w.chat.picker.selected(),[4])
+        self.submit_wait(w,'清空勾选')
+        self.assertEqual(w.chat.history.checked(t['id']),set())
+
+    def test_selection_language_filters_and_chain_before_build(self):
+        from songcut_desktop import agent
+        for phrase,actions in [
+                ('选中的先识别再复听，最后建项目',('retry','listen','build')),
+                ('勾选的歌名重新识别，再把没识别出来的列出来',('retry','pending_show')),
+                ('勾选第2、4首然后识别歌名',('mark','retry')),
+                ('把我勾选的单曲生成小样',('preview',)),
+                ('推荐的建立项目',('build',)),
+                ('勾选的做歌切',('preview',)),
+                ('只把没认出来的列给我',('show',)),
+                ('帮我把完整没插话的勾上',('mark',)),
+                ('只重查勾选的歌曲，先别建项目',('retry',))]:
+            self.assertEqual(agent.parse(phrase)[1].steps,actions,phrase)
+
+    def test_check_then_retry_is_one_request(self):
+        from songcut_desktop import recognition
+        w,t,parts=self.dispute()
+        w.cfg['auto_services']=True
+        self.submit_wait(w,'候选歌曲')
+        with patch.object(recognition,'fingerprint',return_value=dict(song='新歌名',artist='')) as fp:
+            self.submit_wait(w,'勾选第2、4首然后识别歌名')
+            self.assertEqual(fp.call_count,10)
+            self.assertEqual(w.chat.picker.selected(),[2,4])
+            self.assertEqual([n+1 for n,p in enumerate(t['candidates']) if p['song']=='新歌名'],[2,4])
+
     def test_single_high_confidence_recheck_and_confirm(self):
         from songcut_desktop import recognition,title_review,autocut
         w,t,parts=self.dispute()
@@ -443,7 +652,7 @@ class DesktopTests(unittest.TestCase):
         for text in ("第二首歌名识别错了","第二首重新识别歌名","请帮我重新识别第 2 段的歌名","重查编号2"):
             self.assertEqual(agent.parse(text),("title_target",(2,"retry","")))
         self.assertEqual(agent.parse("第十七首再识别一下歌名")[1][0],17)
-        self.assertEqual(agent.parse("第2、4首重新识别歌名")[1][1],"multiple")
+        self.assertEqual(agent.parse("第2、4首重新识别歌名")[1].scope,"第2、4首")
         self.assertEqual(agent.parse("第2首不是旧歌名，是新歌名")[1],(2,"correct","新歌名"))
         self.assertEqual(agent.parse("复核待定歌名"),("retry_titles",None))
         self.assertEqual(agent.parse("第2首")[0],"candidate")
@@ -692,6 +901,19 @@ class DesktopTests(unittest.TestCase):
         pos=dialog.cursor
         QTest.keyClick(bar,Qt.Key_Right)
         self.assertEqual(dialog.cursor,pos+100)
+        self.assertFalse(dialog.player.isPlaying())
+        dialog.audition(False)
+        self.assertTrue(dialog.player.isPlaying())
+        changes=[]
+        dialog.player.playbackStateChanged.connect(changes.append)
+        QTest.mouseClick(bar,Qt.LeftButton,pos=QPoint(bar.x_at(800),32))
+        self.assertIsNone(dialog.limit)
+        self.assertAlmostEqual(dialog.cursor,800,delta=10)
+        drag(800,1600,32)
+        self.assertTrue(dialog.player.isPlaying())
+        self.assertEqual(changes,[])
+        drag(600,650,12)
+        self.assertFalse(dialog.player.isPlaying())
         dialog.end.setText('3.500')
         self.assertFalse(dialog.save_btn.isEnabled())
         self.assertIsNone(bar.region)
@@ -700,6 +922,70 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(dialog.save_btn.isEnabled())
         self.assertEqual(audio_review.note_for(root,parts[1]),note)
         self.assertEqual(self.core.interval(parts[1]),(1000,2900))
+
+    def test_main_timeline_seeks_without_pause_or_restart(self):
+        from PySide6.QtCore import Qt,QPoint
+        from PySide6.QtTest import QTest
+        w=self.window()
+        source=self.video()
+        w.new(self.core.task(kind='recording',source=str(source),identity=self.core.stamp(source),
+                             duration=4000,end=4000))
+        w.play_preview()
+        for _ in range(100):
+            if w.player.isPlaying():break
+            QTest.qWait(20)
+        self.assertTrue(w.player.isPlaying())
+        changes=[]
+        w.player.playbackStateChanged.connect(changes.append)
+        w.limit=500
+        w.slider.setRange(0,4000)
+        w.slider.resize(500,30)
+        QTest.mouseClick(w.slider,Qt.LeftButton,pos=QPoint(250,12))
+        self.assertIsNone(w.limit)
+        self.assertAlmostEqual(w.player.position(),2000,delta=100)
+        self.assertEqual(changes,[])
+        w.pause_preview()
+        QTest.mouseClick(w.slider,Qt.LeftButton,pos=QPoint(160,12))
+        self.assertFalse(w.player.isPlaying())
+
+    def test_local_change_detection_on_continuous_audio(self):
+        import wave
+        import numpy as np
+        from songcut_desktop.cut_review import sound_change
+        path=self.folder/'transition.wav'
+        def tone(hz,seconds):
+            return (10000*np.sin(2*np.pi*hz*np.arange(8000*seconds)/8000)).astype('<i2')
+        for freq in (250,1800):
+            with wave.open(str(path),'wb') as file:
+                file.setparams((1,2,8000,0,'NONE','NONE'))
+                file.writeframes(tone(250,21).tobytes()+tone(freq,27).tobytes())
+            point=sound_change(str(path),2000,46000)
+            if freq==250:
+                self.assertIsNone(point)
+            else:
+                self.assertAlmostEqual(point,21000,delta=500)
+
+    def test_reopen_170_fingerprint_split_without_review(self):
+        from songcut_desktop import autocut,selection
+        w=self.window()
+        source=self.video()
+        parts=[dict(start=i*2000,end=(i+1)*2000,song=name,raw_span=[0,4000],
+                    refinement='连唱拆分 · 不同歌名指纹与停顿',verdict='待核',reason='试听交界处')
+               for i,name in enumerate(('甲','乙'))]
+        parts[1]['talk']='短句'
+        root=self.core.task(kind='recording',artist='示例',source=str(source),
+                            identity=self.core.stamp(source),duration=4000,end=4000,
+                            candidates=parts,music=parts)
+        root['auto_pick']=autocut.pick_token(root)
+        w.new(root)
+        w.load()
+        self.assertEqual(w.segments.count(),2)
+        self.assertIn('结构 待核',w.segments.item(0).toolTip())
+        self.assertIn('插话 待核',w.segments.item(0).toolTip())
+        self.assertIn('插话 短句',w.segments.item(1).toolTip())
+        self.assertTrue(autocut.awaiting_pick(root))
+        self.assertNotIn('integrity',parts[0])
+        self.assertIn('请试听核实',selection.describe(dict(verdict='待核')))
 
     def test_candidate_bounds_and_preview(self):
         from songcut_desktop import candidate_editor
@@ -714,6 +1000,23 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(w.chat.picker.songs.currentItem().text(0),"02")
         self.assertEqual(t["candidates"][1]["song"],"旧歌名")
         self.assertEqual(len(w.tasks),1)
+
+    def test_local_scan_splits_ina_without_sending_audio(self):
+        from songcut_desktop import selection,cut_review,ced_runtime
+        w=self.window()
+        source=self.video()
+        w.new(self.core.task(kind='recording',artist='示例',source=str(source),identity=self.core.stamp(source),
+                             duration=400000,end=400000))
+        w.conversation()
+        music=[dict(origin='INA 音乐分段',start=0,end=400000,song='',reason='')]
+        frames=[[.5,.9,0]]*49+[[0,.01,0]]*2+[[.5,.9,0]]*49
+        with patch.object(selection,'local_segments',return_value=music), \
+             patch.object(cut_review,'quiet_spans',return_value=[(197000,203000)]), \
+             patch.object(ced_runtime,'analyze',return_value=(frames,'')), \
+             patch('requests.sessions.Session.request',side_effect=AssertionError("network")):
+            self.submit_wait(w,"本地分段")
+        self.assertEqual(len(w.t['candidates']),2)
+        self.assertEqual(w.t['music'],w.t['candidates'])
 
     def test_chat_selection_and_reload(self):
         from songcut_desktop import selection
@@ -743,9 +1046,58 @@ class DesktopTests(unittest.TestCase):
         w.close()
         self.assertEqual(len(self.window().tasks),2)
 
+    def test_render_removes_only_confirmed_speech_and_retimes_lyrics(self):
+        from songcut_desktop import core, stage, sound, speech_edit, ced_runtime
+        import numpy as np
+        # Two test pulses. Only the first lies inside the detected interruption.
+        source=self.video("aevalsrc='0.2*sin(2*PI*440*t)*(between(t,1.4,2.0)+between(t,3.0,3.3))':s=48000")
+        def peak(path,start):
+            data=subprocess.check_output(["ffmpeg","-v","error","-ss",str(start),"-i",str(path),
+                                          "-t","0.1","-ac","1","-f","f32le","pipe:1"])
+            return np.abs(np.frombuffer(data,dtype="<f4")).max()
+        self.assertGreater(peak(source,1.5),.1)
+        part=dict(start=0,end=4000,speech=[[1200,2200]],ced=dict(
+            vocals=[[0,800],[2600,4000]],speech=[[1000,2400]],overlap=[]))
+        subtitle=self.folder/"words.srt"
+        speech_edit.save_rows(subtitle,[(200,700,"开头"),(2700,3600,"结尾")])
+        t=core.task(kind="clip",artist="测试",song="演示",source=str(source),identity=core.stamp(source),
+                    duration=4000,end=4000,video_mode=core.LIVE,suggested=part,subtitle=str(subtitle))
+        cfg=dict(output=str(self.folder),ced_mode=ced_runtime.AUTO)
+        with patch.object(sound,"SEPARATOR",self.folder/"absent"):
+            for preview,intro,portrait in [(0,False,False),(None,False,False),(None,True,False),
+                                           (0,True,True),(1100,False,False)]:
+                job=dict(t,burn=preview is not None,intro_enabled=intro,intro_range=[2400,3400],portrait=portrait)
+                path=Path(stage.render(job,cfg,lambda _:None,preview))
+                self.assertAlmostEqual(core.probe(path)["duration"],3000+(1000 if intro else 0)-(preview or 0),delta=100)
+                work=path.parent/"工程"
+                self.assertTrue((work/"自动去插话.json").is_file())
+                self.assertIn("已自动处理 1 处插话",speech_edit.render_summary(path))
+                if preview is None:
+                    self.assertLess(peak(path,1.5+(1 if intro else 0)),.01)
+                    self.assertGreater(peak(path,2.1+(1 if intro else 0)),.1)
+                if preview is not None:
+                    shift=(1000 if intro else 0)-preview
+                    self.assertEqual(core.subtitles(work/"lyrics.srt")[-1][:2],[1700+shift,2600+shift])
+                self.assertFalse(job.get("speech"))
+            for opts in (dict(auto_speech=False),dict(repair_parent="first"),dict(speech="1-2"),
+                         dict(intro_enabled=True,intro_range=[1000,2000])):
+                self.assertIsNone(speech_edit.automatic(dict(t,**opts),cfg,lambda _:None,[])[2])
+            bed,cuts,record=speech_edit.automatic(dict(t,instrumental="bed.wav"),cfg,lambda _:None,[])
+            self.assertEqual(sound.intervals(dict(bed,instrumental=str(source))),[(1200,2200)])
+            self.assertFalse(cuts)
+            self.assertEqual(record["method"],"同场伴奏替换")
+            silent=self.folder/"silence.wav"
+            subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","anullsrc=r=48000:cl=mono",
+                            "-t","4",str(silent)],check=True)
+            full=Path(stage.render(dict(t,instrumental=str(silent)),cfg,lambda _:None))
+            self.assertAlmostEqual(core.probe(full)["duration"],4000,delta=100)
+            self.assertLess(peak(full,1.5),.01)
+            self.assertGreater(peak(full,3.1),.1)
+
     def test_automatic_recording_waits_for_pick_and_renders_local_preview(self):
         from songcut_desktop import selection, autocut, recognition, ced_runtime, providers, core
         w=self.window()
+        w.cfg['auto_services']=True
         w.cfg["output"]=str(self.folder)
         source=self.video()
         t=core.task(kind="recording",artist="测试主播",source=str(source),identity=core.stamp(source),
@@ -765,7 +1117,7 @@ class DesktopTests(unittest.TestCase):
                 patch.object(ced_runtime,"analyze",return_value=([],"")), \
                 patch.object(recognition,"fingerprint",side_effect=AssertionError("verified title")), \
                 patch.object(providers,"chat",side_effect=AssertionError("no cloud")), \
-                patch.object(autocut,"ask",return_value=True),patch.object(w,"open_file"), \
+                patch.object(autocut,"ask",side_effect=AssertionError("continue prompt")),patch.object(w,"open_file"), \
                 patch.object(w,"export") as export, patch.object(w,"send") as upload:
             send("自动歌切")
             self.assertEqual(len(w.tasks),1)
