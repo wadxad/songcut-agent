@@ -2,9 +2,9 @@
 from PySide6.QtCore import Qt, Signal, QTimer, QPointF
 from PySide6.QtGui import QColor, QPainter, QPen, QLinearGradient
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QFrame, QSizePolicy,
+    QWidget, QVBoxLayout, QHBoxLayout, QFrame, QSizePolicy, QPushButton,
     QPlainTextEdit, QComboBox, QTreeWidgetItem, QLabel, QScrollArea, QStackedWidget,
-    QListWidget, QProgressBar, QGraphicsDropShadowEffect, QTreeWidget, QHeaderView,
+    QListWidget, QProgressBar, QGraphicsDropShadowEffect, QTreeWidget, QHeaderView, QMenu,
 )
 
 import json
@@ -42,11 +42,24 @@ QPushButton#new {background:#7655ea;border:none;color:white;font-size:15px;font-
 QPushButton#new:hover, QPushButton#send:hover {background:#8769f4;}
 QPushButton#plain {background:transparent;color:#d4d9ed;text-align:left;border:none;padding:7px 8px;}
 QPushButton#plain:hover {background:#303650;}
-QLabel#planner {font-size:13px;font-weight:600;color:#6952c5;}
+QPushButton#planner, QPushButton#prompt, QPushButton#commands {
+    background:#f2efff;color:#5941ba;border:1px solid #e8e3fc;border-radius:10px;
+    padding:6px 11px;font-size:13px;font-weight:600;
+}
+QPushButton#planner {padding-right:24px;}
+QPushButton#planner::menu-indicator {subcontrol-position:right center;right:8px;}
+QPushButton#prompt, QPushButton#commands {background:white;color:#535a76;border-color:#dee0ef;}
+QPushButton#planner:hover, QPushButton#prompt:hover, QPushButton#commands:hover {
+    background:#ebe6ff;border-color:#b5a8ec;color:#5139b4;
+}
+QMenu {background:white;border:1px solid #dcdeec;padding:5px;}
+QMenu::item {padding:7px 18px 7px 28px;border-radius:6px;}
+QMenu::item:selected {background:#f0edff;color:#5139b4;}
 QListWidget#hints {border:1px solid #e1def6;border-radius:12px;background:white;padding:5px;outline:0;}
 QListWidget#hints::item {padding:6px 10px;border-radius:7px;color:#49446a;}
 QListWidget#hints::item:selected {color:#5537bf;background:#f1eeff;}
 QPushButton#send {background:#6946df;border:0;border-radius:18px;color:white;font-weight:600;font-size:21px;padding:0;}
+QPushButton#send:disabled {background:#e6e6f1;color:#9092ab;}
 QComboBox {background:#f6f6fb;border:0;font-size:13px;padding:7px 23px 7px 11px;color:#535a76;}
 QComboBox:hover {background:#efecff;}
 QTreeWidget#tasks::item {padding:10px 2px;}
@@ -131,6 +144,13 @@ class Input(QPlainTextEdit):
         super().__init__()
         self.chat=chat
         self.textChanged.connect(self.hints)
+        self.document().documentLayout().documentSizeChanged.connect(self.fit_lines)
+
+    def fit_lines(self):
+        lines = self.document().lineCount()
+        height = self.fontMetrics().lineSpacing() * min(6, max(2, lines)) + 14
+        if height != self.height():
+            self.setFixedHeight(height)
 
     def hints(self):
         text=self.toPlainText()
@@ -393,9 +413,19 @@ class Chat(ProjectsMixin, QFrame):
         self.intro.setWordWrap(True)
         hero.addWidget(self.hello)
         hero.addWidget(self.intro)
-        self.examples=caption('','sub',True)
-        self.examples.setWordWrap(True)
-        hero.addWidget(self.examples)
+        self.prompts = []
+        actions = QHBoxLayout()
+        actions.addStretch()
+        for _ in range(3):
+            prompt = QPushButton()
+            prompt.setObjectName('prompt')
+            prompt.setCursor(Qt.PointingHandCursor)
+            prompt.clicked.connect(lambda checked=False, btn=prompt: self.fill_prompt(btn.text()))
+            self.prompts.append(prompt)
+            actions.addWidget(prompt)
+        actions.addStretch()
+        hero.addSpacing(6)
+        hero.addLayout(actions)
         hero.addStretch(5)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -407,7 +437,8 @@ class Chat(ProjectsMixin, QFrame):
         self.stream.setSpacing(22)
         self.stream.setAlignment(Qt.AlignTop)
         self.scroll.setWidget(messages)
-        self.scroll.verticalScrollBar().rangeChanged.connect(self.bottom)
+        self.scroll.verticalScrollBar().rangeChanged.connect(self.follow_bottom)
+        self.last_maximum = 0
         self.pages.addWidget(self.scroll)
         self.working = QWidget()
         work = QVBoxLayout(self.working)
@@ -439,19 +470,70 @@ class Chat(ProjectsMixin, QFrame):
         self.input = Input(self)
         self.hints.itemClicked.connect(self.input.fill)
         self.input.setObjectName('message')
-        self.input.setFixedHeight(62)
+        self.input.fit_lines()
         self.input.submitted.connect(self.send)
         box.addWidget(self.input)
         self.cloud_allowed = False
         self.goals = {}
-        self.planning_badge = caption('自主规划','planner')
-        self.planning_badge.setToolTip('复杂目标首次使用 DeepSeek 前会询问。输入“停止云端规划”可撤回授权。')
-        send = button('↑', self.send, 'send')
-        send.setToolTip('发送 (Enter)')
-        send.setFixedSize(36,36)
-        box.addLayout(row(self.planning_badge,1,send))
+        self.planning_badge = QPushButton()
+        self.planning_badge.setObjectName('planner')
+        self.planning_badge.setCursor(Qt.PointingHandCursor)
+        self.planning_badge.setAccessibleName('选择对话模型')
+        self.planning_badge.setToolTip('切换并保存对话模型。常用指令在本机处理，首次云端规划前会询问。')
+        menu = QMenu(self.planning_badge)
+        self.planning_badge.setMenu(menu)
+        menu.aboutToShow.connect(self.model_menu)
+        self.commands = button('/  常用指令',lambda:self.fill_prompt('/'),'commands')
+        self.send_btn = button('↑', self.send, 'send')
+        self.send_btn.setAccessibleName('发送')
+        self.send_btn.setToolTip('发送 (Enter)')
+        self.send_btn.setFixedSize(36,36)
+        self.input.textChanged.connect(self.compose_state)
+        self.compose_state()
+        box.addLayout(row(self.planning_badge,self.commands,1,
+                          caption('Enter 发送   ·   Shift + Enter 换行','sub'),self.send_btn))
         body.addWidget(self.composer)
-        body.addWidget(caption('输入 / 查看常用说法    ·    Enter 发送    ·    Shift + Enter 换行','sub',True))
+
+    def compose_state(self):
+        filled = bool(self.input.toPlainText().strip())
+        self.send_btn.setEnabled(filled)
+        self.commands.setVisible(not filled)
+        for prompt in self.prompts:
+            prompt.setEnabled(not filled)
+
+    def fill_prompt(self, text):
+        if not self.host.busy and not self.input.toPlainText().strip():
+            self.input.setPlainText(text)
+            self.input.moveCursor(self.input.textCursor().MoveOperation.End)
+            self.input.setFocus()
+
+    def model_menu(self):
+        menu = self.planning_badge.menu()
+        menu.clear()
+        for i in range(self.host.deep.count()):
+            model = self.host.deep.itemText(i)
+            action = menu.addAction(model)
+            action.setCheckable(True)
+            action.setChecked(model == self.host.cfg['deep'])
+            action.triggered.connect(lambda checked, name=model: self.select_model(name))
+        menu.addSeparator()
+        menu.addAction('模型与路径设置…',lambda:self.host.editor(3))
+
+    def select_model(self, model):
+        h = self.host
+        if h.busy or model == h.cfg['deep']:
+            return
+        # Only persist the selected model, never unsaved fields or credentials.
+        cfg = dict(h.cfg, deep=model)
+        try:
+            h.store.save('settings',cfg)
+        except Exception as exc:
+            h.warn(str(exc))
+            return
+        h.cfg = cfg
+        h.deep.setCurrentText(model)
+        self.planning_badge.setText(model)
+        self.input.setFocus()
 
     def tool(self, text, icon, command):
         obj = button(text,lambda: self.submit(command),'plain')
@@ -490,6 +572,7 @@ class Chat(ProjectsMixin, QFrame):
 
     def refresh(self, rebuild=True):
         h = self.host
+        self.planning_badge.setText(h.cfg['deep'])
         t = h.t
         key = t['id'] if t else ''
         if self.project != key:
@@ -512,7 +595,7 @@ class Chat(ProjectsMixin, QFrame):
             self.artist.setEnabled(not t['locked'])
             self.tag.setText('录播' if t['kind']=='recording' else t['state'])
         if not t:
-            title, intro = '今天想剪哪首歌？', '本地剪辑无需密钥。想让 Agent 自主规划，可在设置中填写自己的 DeepSeek Key。'
+            title, intro = '今天想剪哪首歌？', '导入录播后可以挑歌和调整切点，也可以直接导入成品准备投稿。'
             placeholder = '输入“导入录播”开始，或问我能做什么…'
         elif t['kind']=='recording':
             title, intro = '从这场录播里选一首歌', agent.summary(t).splitlines()[0]
@@ -524,16 +607,21 @@ class Chat(ProjectsMixin, QFrame):
             title, intro = '检查投稿进度' if t['locked'] else '准备发布这首歌切', agent.summary(t).splitlines()[-1]
             placeholder = '输入“项目进度”查看当前状态…' if t['locked'] else '试试“生成标题”“投稿预检”或“发布视频”…'
         if not t:
-            example='直接输入“导入录播”开始，也可以从左侧新建项目。'
+            prompts = ('导入录播','导入成品','帮助')
         elif t['kind']=='recording':
-            example='说“自动歌切”开始挑歌，双击候选可调整歌名和切点。'
+            prompts = ('自动歌切','本地分段','自动选曲')
             if t['candidates']:
+                prompts = ('候选歌曲','查看疑点','试听第1首')
                 placeholder='说“候选歌曲”查看列表，或“调整第2首”…'
         elif t['locked']:
-            example='输入“投稿核验”查看进度，最后由你在 B 站发布。'
+            prompts = ('项目进度','投稿核验','播放成片')
+        elif t['kind']=='clip' and not t['video']:
+            prompts = ('自主制作歌切','切点与正片','核对歌词时间轴')
         else:
-            example='双击左侧项目调整细节，或输入“标题与封面”“投稿核验”。'
-        self.examples.setText(example)
+            prompts = ('播放成片','标题与封面','投稿预检')
+        for prompt, text in zip(self.prompts,prompts):
+            prompt.setText(text)
+            prompt.setToolTip('填入输入框，按 Enter 发送')
         self.input.setPlaceholderText(placeholder)
         self.input.hints()
         self.hello.setText(title)
@@ -557,6 +645,12 @@ class Chat(ProjectsMixin, QFrame):
     def bottom(self):
         bar = self.scroll.verticalScrollBar()
         bar.setValue(bar.maximum())
+
+    def follow_bottom(self, minimum, maximum):
+        bar = self.scroll.verticalScrollBar()
+        if bar.value() >= self.last_maximum - 2:
+            self.bottom()
+        self.last_maximum = maximum
 
     def bubble(self, role, text):
         if role in ('picker','filtered') and self.host.t and self.host.t['candidates']:

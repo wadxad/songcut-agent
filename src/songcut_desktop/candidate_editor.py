@@ -6,7 +6,34 @@ from PySide6.QtWidgets import QDialog, QLabel, QHBoxLayout, QVBoxLayout, QSizePo
 
 from songcut_agent import quality
 from . import audio_review, autocut, core as c, polish, selection
-from .design import TimelineSlider, button, card, heading, hint, label, line, row
+from .cut_timeline import CutTimeline
+from .design import button, card, heading, hint, label, line, row
+
+
+def review_cue(part,note):
+    cue=part.get('cue',part.get('ced',{}).get('cue'))
+    if note and note.get('cue_sec') is not None:
+        cue=part['start']+round(note['cue_sec']*1000)
+    if isinstance(cue,int) and part['start']<=cue<=part['end']:
+        return cue
+
+
+def cue_window(part,cue):
+    start=part['start'] if cue is None else max(part['start'],min(cue-4000,part['end']-10000))
+    return start,min(start+10000,part['end'])
+
+
+def check_interval(root,index,start,end):
+    parts=root['candidates']
+    a,b=c.interval(parts[index])
+    if not 0<=start<end<=root['duration'] or end-start<500:
+        raise ValueError('切点需在录播内，终点至少比起点晚 0.5 秒。')
+    if end<=a or start>=b:
+        raise ValueError('调整的区间要和原候选有重叠。选另一首歌时，请先返回列表。')
+    if index and start<parts[index-1]['end']:
+        raise ValueError('起点早于上一段的终点 '+c.clock(parts[index-1]['end']))
+    if index+1<len(parts) and end>parts[index+1]['start']:
+        raise ValueError('终点晚于下一段的起点 '+c.clock(parts[index+1]['start']))
 
 
 def revise(root, index, name, start, end):
@@ -17,14 +44,7 @@ def revise(root, index, name, start, end):
     name=name.strip()
     if name and (len(name)>80 or '\n' in name):
         raise ValueError('请将歌名控制在 80 个字以内。')
-    if not 0<=start<end<=root['duration'] or end-start<500:
-        raise ValueError('切点需在录播内，终点至少比起点晚 0.5 秒。')
-    if end<=a or start>=b:
-        raise ValueError('调整的区间要和原候选有重叠。选另一首歌时，请先返回列表。')
-    if index and start<parts[index-1]['end']:
-        raise ValueError('起点早于上一段的终点 '+c.clock(parts[index-1]['end']))
-    if index+1<len(parts) and end>parts[index+1]['start']:
-        raise ValueError('终点晚于下一段的起点 '+c.clock(parts[index+1]['start']))
+    check_interval(root,index,start,end)
     item=dict(before,start=start,end=end,song=name)
     edits=dict(root.get('song_edits',{}))
     if (a,b)!=(start,end):
@@ -61,13 +81,32 @@ class CandidateEditor(QDialog):
         self.limit=None
         self.data=None
         self.setWindowTitle(f'调整第 {index+1} 首 · 声帧 Agent')
-        self.setMinimumWidth(720)
-        self.resize(960,540)
+        self.setMinimumWidth(780)
+        self.resize(1020,620)
         self.setWindowFlag(Qt.WindowMaximizeButtonHint)
         layout=QVBoxLayout(self)
         layout.setContentsMargins(20,16,20,16)
         layout.setSpacing(14)
         layout.addLayout(row(heading(f'调整第 {index+1} 首'),1,label('原区间    '+c.clock(self.a)+' – '+c.clock(self.b),'muted')))
+        note=audio_review.note_for(self.root,self.part)
+        issues=audio_review.concerns(self.part,note)
+        summary=('原段复听   '+audio_review.describe(note) if note else
+                 '原段初筛   '+(self.part.get('reason') or '暂无初筛意见'))
+        self.review=label(summary,'muted')
+        self.review.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        self.review.setToolTip(summary)
+        self.cue=review_cue(self.part,note)
+        self.listen_cue=button('听标记处',self.audition_cue,'audition')
+        self.listen_cue.setVisible(self.cue is not None)
+        if self.cue is not None:
+            self.listen_cue.setText('听标记处  '+c.clock(self.cue))
+            self.listen_cue.setToolTip('试听原段标记附近 10 秒 · '+c.clock(self.cue))
+        flag=label('、'.join(issues) if issues else '未标记疑点','muted')
+        flag.setToolTip(flag.text())
+        flag.setMaximumWidth(250)
+        if issues:
+            flag.setStyleSheet('color:#9c5017')
+        layout.addLayout(row((self.review,1),flag,self.listen_cue))
         columns=QHBoxLayout()
         columns.setSpacing(16)
         layout.addLayout(columns,1)
@@ -81,22 +120,18 @@ class CandidateEditor(QDialog):
         self.video.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Expanding)
         self.video.setStyleSheet('background:#171b30;color:#ebe8fc;border-radius:10px')
         screen.addWidget(self.video,1)
-        self.slider=TimelineSlider(Qt.Horizontal)
-        self.slider.setAccessibleName('预览位置')
-        self.slider.setRange(max(0,self.a-30000),min(self.duration,self.b+30000))
-        self.slider.setValue(self.a)
-        self.slider.sliderMoved.connect(self.seek)
-        self.slider.sliderReleased.connect(lambda:self.seek(self.slider.value()))
-        self.slider.actionTriggered.connect(lambda _:self.seek(self.slider.sliderPosition())
-                                            if not self.slider.isSliderDown() else None)
+        self.slider=CutTimeline(self,self.root['source'],self.a,self.b,self.duration,self.cue)
+        self.slider.seeked.connect(self.seek)
+        self.slider.trimmed.connect(self.trim)
+        self.slider.sliderPressed.connect(self.pause_for_drag)
         self.time=label(c.clock(self.a),'muted')
         self.play=button('播放',self.toggle,'playback',icon='play')
         self.play.setToolTip('播放或暂停预览')
         screen.addWidget(self.slider)
-        screen.addLayout(row(self.play,self.time,1,
-            button('听开头',lambda:self.audition(False),'audition'),
-            button('听结尾',lambda:self.audition(True),'audition')))
-        self.info=hint('拖动进度条定位，或在右侧输入录播中的时间。')
+        self.listen_start=button('听开头',lambda:self.audition(False),'audition')
+        self.listen_end=button('听结尾',lambda:self.audition(True),'audition')
+        screen.addLayout(row(self.play,self.time,1,self.listen_start,self.listen_end))
+        self.info=hint('点击时间轴定位，拖动绿色起点或紫色终点调整范围。左右键微调播放位置。')
         self.info.setWordWrap(True)
         screen.addWidget(self.info)
         self.song=line('可留空，之后再识别')
@@ -111,9 +146,12 @@ class CandidateEditor(QDialog):
             return row(button('−0.5 秒',lambda:self.nudge(field,-500)),
                        button('+0.5 秒',lambda:self.nudge(field,500)),1,
                        button('用当前位置',lambda:field.setText(c.clock(self.cursor)),'outline'))
-        panel=card(heading('歌名'),self.song,label('起点'),self.start,controls(self.start),
-                   label('终点'),self.end,controls(self.end),self.length,1)
-        panel.setFixedWidth(316)
+        start_label,end_label=label('起点'),label('终点')
+        start_label.setStyleSheet('color:#08796e;font-weight:600')
+        end_label.setStyleSheet('color:#5736c3;font-weight:600')
+        panel=card(heading('歌名'),self.song,start_label,self.start,controls(self.start),
+                   end_label,self.end,controls(self.end),self.length,1)
+        panel.setFixedWidth(342)
         columns.addWidget(panel)
         self.notice=hint('保存仅更新本地候选，原录播保留。')
         self.save_btn=button('保存调整',self.accept,'primary')
@@ -133,7 +171,30 @@ class CandidateEditor(QDialog):
         self.player.errorOccurred.connect(self.failed)
         self.finished.connect(self.shutdown)
         self.player.setSource(QUrl.fromLocalFile(self.root['source']))
-        self.play.setEnabled(self.ready)
+        self.enable_playback(self.ready)
+
+    def enable_playback(self,ready):
+        self.play.setEnabled(ready)
+        self.listen_cue.setEnabled(ready)
+        for btn in (self.listen_start,self.listen_end):
+            btn.setEnabled(ready and self.slider.region is not None)
+
+    def pause_for_drag(self):
+        self.player.pause()
+        self.limit=None
+
+    def trim(self,tail,pos):
+        a,b=self.interval()
+        parts=self.root['candidates']
+        if tail:
+            upper=parts[self.index+1]['start'] if self.index+1<len(parts) else self.duration
+            pos=max(a+500,self.a+1,min(upper,pos))
+        else:
+            lower=parts[self.index-1]['end'] if self.index else 0
+            pos=min(b-500,self.b-1,max(lower,pos))
+        field=self.end if tail else self.start
+        field.setText(c.clock(pos))
+        self.seek(pos)
 
     def reset(self):
         self.song.setText(self.part['song'])
@@ -142,6 +203,7 @@ class CandidateEditor(QDialog):
         if hasattr(self,'player'):
             self.player.pause()
             self.seek(self.a)
+            self.slider.setRange(max(0,self.a-30000),min(self.duration,self.b+30000))
 
     def show_frame(self,frame):
         if frame.isValid():
@@ -156,7 +218,7 @@ class CandidateEditor(QDialog):
     def loaded(self,status):
         if not self.ready and status in (QMediaPlayer.LoadedMedia,QMediaPlayer.BufferedMedia):
             self.ready=True
-            self.play.setEnabled(True)
+            self.enable_playback(True)
             if not self.player.hasVideo():
                 self.video.setText('音频录播')
             self.player.pause()
@@ -194,9 +256,15 @@ class CandidateEditor(QDialog):
 
     def interval(self):
         a,b=c.parse_time(self.start.text()),c.parse_time(self.end.text())
-        if not 0<=a<b<=self.duration:
-            raise ValueError('请核对起点、终点和录播时长。')
+        check_interval(self.root,self.index,a,b)
         return a,b
+
+    def audition_cue(self):
+        if self.ready and self.cue is not None:
+            start,end=cue_window(self.part,self.cue)
+            self.seek(start)
+            self.limit=end
+            self.player.play()
 
     def audition(self,tail):
         if not self.ready:
@@ -223,10 +291,15 @@ class CandidateEditor(QDialog):
     def update_length(self):
         try:
             a,b=self.interval()
+            self.slider.set_region((a,b))
             self.length.setText('时长    '+c.clock(b-a))
             self.notice.setText('切点变化后需按新区间复听。' if (a,b)!=(self.a,self.b) else '原录播保留，不会自动建项目。')
-        except ValueError:
+        except ValueError as exc:
+            self.slider.set_region(None)
             self.length.setText('等待有效的起止时间')
+            self.notice.setText(str(exc))
+        self.save_btn.setEnabled(self.slider.region is not None)
+        self.enable_playback(self.ready)
 
     def accept(self):
         try:
@@ -242,11 +315,14 @@ class CandidateEditor(QDialog):
         super().accept()
 
     def failed(self,*_):
+        self.ready=False
+        self.enable_playback(False)
         self.video.setText('预览不可用')
         self.info.setText('预览加载失败，请检查原录播和本机解码支持。')
 
     def shutdown(self,*_):
         self.ready=False
+        self.slider.shutdown()
         self.player.stop()
         self.player.setSource(QUrl())
         self.player.setVideoSink(None)
@@ -256,12 +332,9 @@ def audition(host,number):
     selection.ensure_source(host.t)
     part=host.t['candidates'][number-1]
     note=audio_review.note_for(host.t,part)
-    cue=part.get('cue') or part.get('ced',{}).get('cue') or part['start']+4000
-    if note and note.get('cue_sec') is not None:
-        cue=part['start']+round(note['cue_sec']*1000)
-    start=max(part['start'],min(cue-4000,part['end']-10000))
+    start,end=cue_window(part,review_cue(part,note))
     host.seek(start)
-    host.limit=min(start+10000,part['end'])
+    host.limit=end
     host.play_preview()
     host.reply=f'从 {c.clock(start)} 试听第 {number} 首。发送“停止试听”可提前停止。'
 

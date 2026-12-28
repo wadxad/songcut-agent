@@ -740,8 +740,10 @@ class ToolHost(QMainWindow,Production):
                     ai.save_key(name,w.text().strip())
                     w.clear()
             self.key_hints()
-            self.cfg=cfg
             self.store.save('settings',cfg)
+            self.cfg=cfg
+            if getattr(self,'chat',None):
+                self.chat.planning_badge.setText(cfg['deep'])
             if self.t:self.configure_art()
             self.say('设置已保存。')
             self.summary()

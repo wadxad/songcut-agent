@@ -257,7 +257,7 @@ class DesktopTests(unittest.TestCase):
         with patch("requests.sessions.Session.request",side_effect=AssertionError("network")):
             with patch("songcut_desktop.agent_ui.ask",return_value=False):
                 self.assertFalse(hasattr(w.chat,'mode'))
-                self.assertEqual(w.chat.planning_badge.text(),"自主规划")
+                self.assertEqual(w.chat.planning_badge.text(),w.cfg['deep'])
                 self.assertFalse(w.chat.authorize_planning())
             self.assertTrue(w.save_settings())
             w.keys["deep"].setText("test-only-placeholder")
@@ -269,6 +269,62 @@ class DesktopTests(unittest.TestCase):
                 self.assertFalse(agent_direction.permitted(self.core.task(artist="示例"),w.cfg))
             finally:
                 providers.save_key("deep","")
+
+    def test_composer_model_changes_only_saved_model_and_preserves_drafts(self):
+        w=self.window()
+        chat=w.chat
+        first=w.cfg['deep']
+        second=w.deep.itemText(1)
+        self.assertNotEqual(first,second)
+        chat.input.setPlainText('整理候选，先别导出')
+        w.cfgfields['uid'].setText('1234567')
+        w.deep.setCurrentText(second)
+        chat.refresh()
+        self.assertEqual(chat.planning_badge.text(),first)
+        chat.model_menu()
+        choices=chat.planning_badge.menu().actions()
+        self.assertTrue(choices[0].isChecked())
+        with patch.object(w.store,'save',side_effect=OSError('写入失败')),patch.object(w,'warn') as warn:
+            choices[1].trigger()
+            warn.assert_called_once()
+            self.assertEqual((chat.planning_badge.text(),w.cfg['deep']),(first,first))
+        choices[1].trigger()
+        self.assertEqual(chat.planning_badge.text(),second)
+        self.assertEqual(w.deep.currentText(),second)
+        saved=w.store.load()[0]
+        self.assertEqual((saved['deep'],saved['uid']),(second,''))
+        self.assertEqual(chat.input.toPlainText(),'整理候选，先别导出')
+        self.assertFalse(chat.cloud_allowed)
+        w.close()
+        reopened=self.window()
+        self.assertEqual(reopened.chat.planning_badge.text(),second)
+        reopened.deep.setCurrentText(first)
+        self.assertTrue(reopened.save_settings())
+        self.assertEqual(reopened.chat.planning_badge.text(),first)
+
+    def test_composer_suggestions_fill_only_and_resize(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        w=self.window()
+        chat=w.chat
+        self.assertFalse(chat.send_btn.isEnabled())
+        with patch.object(w,'request') as request:
+            chat.commands.click()
+            self.assertTrue(chat.hints.isVisible())
+            QTest.keyClick(chat.input,Qt.Key_Escape)
+            chat.prompts[0].click()
+            chat.prompts[1].click()
+            self.assertEqual(chat.input.toPlainText(),'导入录播')
+            self.assertTrue(chat.send_btn.isEnabled())
+            request.assert_not_called()
+        before=chat.input.height()
+        chat.input.setPlainText('一行\n'*12)
+        self.app.processEvents()
+        self.assertGreater(chat.input.height(),before)
+        self.assertLess(chat.input.height(),before*4)
+        chat.input.clear()
+        self.app.processEvents()
+        self.assertEqual(chat.input.height(),before)
 
     def test_key_buttons_open_only_official_pages_without_saving(self):
         from PySide6.QtWidgets import QPushButton
@@ -545,6 +601,55 @@ class DesktopTests(unittest.TestCase):
         self.assertIsNotNone(reopened.chat.picker)
         self.assertEqual(len(reopened.chat.picker.parts),17)
         self.assertIs(reopened.chat,reopened.centralWidget())
+
+    def test_waveform_drag_and_original_review(self):
+        from PySide6.QtCore import Qt,QPoint
+        from PySide6.QtTest import QTest
+        from songcut_desktop import candidate_editor,audio_review
+        w=self.window()
+        source=self.video()
+        parts=[dict(start=0,end=600,song="甲",reason=""),dict(start=1000,end=2900,song="乙",reason=""),
+               dict(start=3200,end=4000,song="丙",reason="")]
+        root=self.core.task(kind='recording',source=str(source),identity=self.core.stamp(source),
+                            duration=4000,end=4000,candidates=parts)
+        note=dict(voice='有演唱',integrity='疑似完整',talk='短句',sound='清晰',cue_sec=1)
+        root['audio_notes']={audio_review.note_key(root,parts[1]):note}
+        w.new(root)
+        dialog=candidate_editor.CandidateEditor(w,1)
+        dialog.setAttribute(Qt.WA_DontShowOnScreen,True)
+        dialog.show()
+        self.addCleanup(dialog.reject)
+        bar=dialog.slider
+        for _ in range(150):
+            QTest.qWait(20)
+            if bar.peaks and dialog.ready:
+                break
+        self.assertEqual(len(bar.peaks),200)
+        self.assertIn('短句',dialog.review.text())
+        self.assertEqual(bar.cue,2000)
+        self.assertTrue(dialog.listen_cue.isEnabled())
+        def drag(a,b,y):
+            QTest.mousePress(bar,Qt.LeftButton,pos=QPoint(bar.x_at(a),y))
+            dest=QPoint(bar.x_at(b),y)
+            QTest.mouseMove(bar,dest)
+            QTest.mouseRelease(bar,Qt.LeftButton,pos=dest)
+        drag(1000,0,12)
+        drag(2900,4000,49)
+        self.assertEqual(dialog.interval(),(600,3200))
+        self.assertEqual(bar.region,dialog.interval())
+        QTest.mouseClick(bar,Qt.LeftButton,pos=QPoint(bar.x_at(1500),32))
+        self.assertAlmostEqual(dialog.cursor,1500,delta=10)
+        pos=dialog.cursor
+        QTest.keyClick(bar,Qt.Key_Right)
+        self.assertEqual(dialog.cursor,pos+100)
+        dialog.end.setText('3.500')
+        self.assertFalse(dialog.save_btn.isEnabled())
+        self.assertIsNone(bar.region)
+        dialog.reset()
+        self.assertEqual(bar.region,(1000,2900))
+        self.assertTrue(dialog.save_btn.isEnabled())
+        self.assertEqual(audio_review.note_for(root,parts[1]),note)
+        self.assertEqual(self.core.interval(parts[1]),(1000,2900))
 
     def test_candidate_bounds_and_preview(self):
         from songcut_desktop import candidate_editor
