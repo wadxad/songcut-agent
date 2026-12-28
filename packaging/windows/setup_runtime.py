@@ -23,13 +23,20 @@ HOSTS = {
     "华为云镜像": "https://mirrors.huaweicloud.com/repository/pypi/packages/",
 }
 LOCK = threading.Lock()
+WHISPER_HOSTS = {
+    "Hugging Face": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/",
+    "HF-Mirror": "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/",
+}
+WHISPER_ENTRY = ("19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
+                 539212467, "ggml-medium-q5_0.bin")
 
 
 class Sources:
     """Share failover across workers for this installation only."""
 
-    def __init__(self):
-        self.order = list(HOSTS)
+    def __init__(self, hosts=HOSTS):
+        self.hosts = hosts
+        self.order = list(hosts)
         self.lock = threading.Lock()
 
     def next_source(self, attempted=()):
@@ -56,7 +63,7 @@ def verify(path, expected, size):
         return hashlib.file_digest(stream, "sha256").hexdigest() == expected
 
 
-def fetch(entry, cache, offline=False, sources=None):
+def fetch(entry, cache, offline=False, sources=None, progress=None):
     digest, size, relative = entry
     target = cache / relative.rsplit("/", 1)[-1]
     if verify(target, digest, size):
@@ -65,12 +72,12 @@ def fetch(entry, cache, offline=False, sources=None):
         raise ValueError("离线组件缺失或校验失败 "+target.name)
     sources = sources or Sources()
     attempted = set()
-    while len(attempted) < len(HOSTS):
+    while len(attempted) < len(sources.hosts):
         name = sources.next_source(attempted)
         attempted.add(name)
         tmp = None
         try:
-            with urlopen(HOSTS[name]+relative, timeout=10) as response:
+            with urlopen(sources.hosts[name]+relative, timeout=45 if progress else 10) as response:
                 if not response.geturl().startswith("https://"):
                     raise ValueError("需要 HTTPS 下载地址。")
                 length = response.getheader("Content-Length")
@@ -80,6 +87,8 @@ def fetch(entry, cache, offline=False, sources=None):
                     tmp = Path(stream.name)
                     while data := response.read(512 * 1024):
                         stream.write(data)
+                        if progress and stream.tell() // 8388608 != (stream.tell()-len(data)) // 8388608:
+                            progress(name, stream.tell(), size)
                         if stream.tell() > size:
                             raise ValueError("下载文件超出预期大小。")
             if not verify(tmp, digest, size):
@@ -96,6 +105,25 @@ def fetch(entry, cache, offline=False, sources=None):
                 tmp.unlink(missing_ok=True)
     print("FAILED "+target.name,flush=True)
     raise RuntimeError("官方源及国内镜像均未取得有效的 "+target.name+"，请重试或改用离线版。")
+
+
+def whisper_model(models, bundled=None):
+    folder = models/"whisper"
+    folder.mkdir(parents=True, exist_ok=True)
+    digest, size, filename = WHISPER_ENTRY
+    target = folder/filename
+    report(90, "正在校验 Whisper Medium…")
+    if verify(target, digest, size):
+        return target
+    if bundled is not None:
+        source = fetch(WHISPER_ENTRY, bundled/"whisper", offline=True)
+        source.replace(target)
+        return target
+
+    def progress(name, current, total):
+        report(90+int(4*current/total), f"{name} · Whisper Medium {current/1e6:.0f} / {total/1e6:.0f} MB")
+
+    return fetch(WHISPER_ENTRY, folder, sources=Sources(WHISPER_HOSTS), progress=progress)
 
 
 def entries_from_lock():
@@ -178,7 +206,7 @@ def check():
 
 def models(bundled):
     from songcut_agent.scan import model_dir, weights
-    for device, pct, title in (("ina",89,"INA 音乐分段"),("cpu",94,"CED 歌声分析")):
+    for device, pct, title in (("ina",88,"INA 音乐分段"),("cpu",89,"CED 歌声分析")):
         report(pct, "正在准备 "+title+" 模型…")
         target, _, expected = weights(device, model_dir())
         if target.is_file() and maintenance.digest(target) == expected:
@@ -200,6 +228,10 @@ if __name__ == "__main__":
         check()
     elif action == "models":
         models(Path(sys.argv[2]))
+        weights = whisper_model(HOME/"models", ROOT/"offline" if "--offline" in sys.argv else None)
+        report(95, "正在加载 Whisper Medium，检查本地转写…")
+        from songcut_desktop.lyric_worker import load_builtin
+        load_builtin(weights)
     elif action == "migrate":
         if not (ROOT/"ready").exists():
             if (ROOT/"offline").is_dir():

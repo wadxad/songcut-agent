@@ -49,7 +49,7 @@ def revise(root, index, name, start, end):
     edits=dict(root.get('song_edits',{}))
     if (a,b)!=(start,end):
         item.update(origin='手动调整',reason='切点已调整，请重新试听。',verdict='待核',integrity='待核',talk='待核')
-        for k in ('cue','ced','refinement','raw_span','matches','probe_count'):
+        for k in ('cue','ced','refinement','raw_span','matches','probe_count','probe_log','probe_note','title_detail','title_source'):
             item.pop(k,None)
         if not (before.get('song_edited') or before.get('original_url') or f'{a}-{b}' in edits):
             item['recognition']='切点已调整 · 歌名待核'
@@ -61,6 +61,8 @@ def revise(root, index, name, start, end):
         item.update(song_edited=True,original_edited=False,recognition='手动确认' if name else '手动留空')
         item.pop('matches',None)
         item.pop('probe_count',None)
+        for k in ('probe_log','probe_note','title_detail','title_source'):
+            item.pop(k,None)
         edits[f'{start}-{end}']=name
     revised=quality.apply(parts,[(index,index+1,item)],root['duration'])
     return dict(root,candidates=revised,music=revised,song_edits=edits)

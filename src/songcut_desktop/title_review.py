@@ -4,6 +4,7 @@ import os
 
 from . import agent, autocut, core as c, providers, recognition, selection
 from .design import ask
+from . import song_evidence
 
 
 def review_group(host,numbers):
@@ -28,13 +29,16 @@ def review_group(host,numbers):
     deep=bool(groups and autocut.deep_enabled(host))
     tools=recognition.fingerprint_tools(host.cfg)
     label='第 '+candidate_commands.format_numbers([i+1 for i in indices])+' 首'
-    if not (tools or deep or (groups and any(p.get('song') for p in chosen))):
+    fallback=song_evidence.available(host.cfg)
+    if not (tools or deep or fallback or (groups and any(p.get('song') for p in chosen))):
         host.reply=f'{label} 缺少可用识曲工具或字幕，原歌名已保留。'
         return
-    detail=(f'只重查{label}。向网易云发送每首最多 5 个音频指纹，不发送原声或视频。'
+    detail=(f'只重查{label}。向网易云发送每首最多 5 个音频指纹。'
             '有字幕时按歌名查询歌词。新证据一致时更新机器识别的歌名，手填资料和切点保留。')
     if deep:
         detail+=f'向 DeepSeek 发送所选片段的字幕、时间和匹配信息，最多 {len(groups)} 次，可能计费。'
+    if fallback:
+        detail+='\n'+song_evidence.NOTICE
     if not c.auto_services(host) and not ask(host,'重新识别指定歌曲',detail):
         host.reply='已取消，未联网，歌名保持不变。'
         return
@@ -69,6 +73,9 @@ def review_group(host,numbers):
             else:
                 changed=recognition.normalized(old['song'])!=recognition.normalized(item['song'])
                 result=dict(old,recognition=item['recognition'],probe_count=item.get('probe_count',0))
+                for field in ('probe_note','probe_log','title_detail','title_source'):
+                    result.pop(field,None)
+                    if field in item:result[field]=item[field]
                 result.pop('matches',None)
                 if item.get('matches'):
                     result['matches']=item['matches']
@@ -80,7 +87,8 @@ def review_group(host,numbers):
                     result.update(c.inherit_credit(result['song'],item))
                 revised[i]=result
                 detail=(f"→ {item['song']} · " if changed else '仍为原歌名 · ')+result['recognition']
-            lines.append(f'{i+1:02}  {previous}  {detail}')
+            diagnostic=recognition.diagnostics(item)
+            lines.append(f'{i+1:02}  {previous}  {detail}'+(' · '+diagnostic if diagnostic else ''))
         if omitted:
             lines.append('已跳过已建项目的第 '+candidate_commands.format_numbers(omitted)+' 首。')
         summary=f'仅复核{label}，更新了 {updated} 个歌名。切点保持不变。'
@@ -98,7 +106,7 @@ def review_group(host,numbers):
                                          and host.scope_queue[0] in ('build','preview'))
         host.reply='\n'.join([summary,*lines,*issues])
         host.show_candidates=True
-    host.run('只重查'+label+'…',lambda report:recognition.retry_titles(
+    host.run('只重查'+label+'…',lambda report:song_evidence.recheck(
         root,indices,groups,host.cfg,report,deep,tools,focused=True),done,cancellable=True)
 
 
@@ -174,6 +182,8 @@ def review(host, number, intent, title):
             result.update(recognition='手动确认',song_edited=True)
             result.pop('matches',None)
             result.pop('probe_count',None)
+            for field in ('probe_log','probe_note','title_source','title_detail'):
+                result.pop(field,None)
             if old!=new:
                 c.clear_credit(result)
                 result['original_edited']=False
@@ -224,10 +234,13 @@ def review(host, number, intent, title):
     lines=groups[0][0]['lines'] if groups else []
     deep=bool(groups and ((c.CONFIG/'deep.bin').is_file() or os.getenv(providers.ENV['deep'])))
     points=recognition.spread_starts(seg,lines) if tools else []
-    if not points and not deep and not (old and len(lines)>=2):
+    fallback=song_evidence.available(host.cfg)
+    if not points and not deep and not fallback and not (old and len(lines)>=2):
         host.reply=label+'\n可用的识曲线索不足，未检查其他歌曲。'+instructions
         return
-    notes=[label,'只复核这一段，忽略上次命中次数。不会发送原声或视频。']
+    notes=[label,'只复核这一段，忽略上次命中次数。']
+    if fallback:
+        notes.append(song_evidence.NOTICE)
     if points:
         notes.append(f'分散提取最多 {len(points)} 个 12 秒采样点，向网易云发送音频指纹。首次使用会下载指纹工具。')
     if deep:
@@ -248,8 +261,10 @@ def review(host, number, intent, title):
         report=[label, f"仅复核第 {number} 首，本次采样 {result.get('probe_count',0)} 处。"]
         report.extend(f"{c.clock(h['at']).split('.')[0]}  ·  《{h['song']}》" for h in hits if 'at' in h)
         report.extend(issues)
+        if detail:=recognition.diagnostics(result):
+            report.append(detail)
         protected=(key in root.get('song_edits',{}) or seg.get('song_edited') or seg.get('original_edited')
-                   or seg.get('original_url'))
+                   or seg.get('original_url') or seg.get('title_source')=='history')
         if len(names)>1:
             report.append('不同位置命中了不同歌曲，可能有连唱或背景音乐。请按上面的时间试听，切点未变。')
         elif recognition.title_verified(result):
@@ -265,5 +280,5 @@ def review(host, number, intent, title):
             report.append('新证据不足，暂时无法确认歌名。')
         host.reply='\n'.join(report+[f'保留原记录。听出歌名后，直接说“第{number}首改成《正确歌名》”。'])
 
-    host.run(f'只重查第 {number} 首…',lambda progress:recognition.retry_titles(
+    host.run(f'只重查第 {number} 首…',lambda progress:song_evidence.recheck(
         root,[number-1],groups,host.cfg,progress,deep,tools,focused=True),done,cancellable=True)

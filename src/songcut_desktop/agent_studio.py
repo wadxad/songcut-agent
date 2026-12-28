@@ -12,6 +12,7 @@ from . import agent_intro
 from . import audio_review
 from . import autocut
 from . import candidate_commands
+from . import song_evidence
 from . import core as c
 from . import performers
 from . import providers
@@ -349,6 +350,33 @@ class AgentStudio(PlannerMixin, ToolHost):
         if self.plan_loop and self.plan_step.args.get('skip_existing'):
             existing = self.existing()
             indices = [i for i in indices if c.interval(parts[i]) not in existing]
+        labels=song_evidence.confirmed_titles(self)
+        restored={}
+        if labels and indices:
+            import copy
+            existing=self.existing()
+            for i in indices:
+                part=copy.deepcopy(parts[i])
+                if song_evidence.restore(root,[part],labels,existing):
+                    restored[i]=part
+            if restored:
+                selection.ensure_source(root)
+                merged=[restored.get(i,s) for i,s in enumerate(parts)]
+                payload=dict(root,candidates=merged)
+                if root.get('music')==parts:
+                    payload['music']=merged
+                if autocut.awaiting_pick(root):
+                    payload['auto_pick']=autocut.pick_token(payload)
+                self.store.save(root['id'],payload)
+                root.update(payload)
+                parts=merged
+                self.plan_saved=True
+                indices=[i for i in indices if i not in restored]
+                self.chat.append('assistant','沿用同一录播已确认的歌名 · '+'、'.join(
+                    f"第 {i+1} 首《{s['song']}》" for i,s in restored.items()))
+                if not indices:
+                    self.reply='所需歌名已从本机历史恢复，未调用联网识曲。'
+                    return
         if not indices:
             if self.plan_loop:
                 self.plan_unavailable = '没有符合条件的待核片段'
@@ -368,7 +396,7 @@ class AgentStudio(PlannerMixin, ToolHost):
                                 for i,s in enumerate(targets)) if tools else 0
         number_list = '、'.join(str(i+1) for i in indices)
         notes = [f'本场 {len(parts)} 段，只复核 {len(indices)} 段（编号 {number_list}）。',
-                 '保留切点和选曲建议。仅在歌词或多次指纹提供一致证据时更新歌名，并同步未手改、未制作的单曲。']
+                 '保留切点和选曲建议。仅在多次指纹命中或多种线索一致时更新歌名，并同步未手改、未制作的单曲。']
         if fingerprint_count:
             notes.append(f'改换采样位置，向网易云发送本机提取的音频指纹，每段最多 5 次，共最多 {fingerprint_count} 次。')
         if deep:
@@ -376,10 +404,12 @@ class AgentStudio(PlannerMixin, ToolHost):
         if groups:
             notes.append('向 LRCLIB 查询候选歌名，在本机比对歌词。')
         else:
-            notes.append('没有可用的片段字幕，本次只使用指纹。')
+            notes.append('没有现成的片段字幕。')
+        fallback=song_evidence.available(self.cfg)
+        if fallback:notes.append(song_evidence.NOTICE)
         can_check_lyrics = any(targets[b['id']]['song'] and len(b['lines'])>=2
                                for group in groups for b in group)
-        if not (deep or fingerprint_count or can_check_lyrics):
+        if not (deep or fingerprint_count or can_check_lyrics or fallback):
             if self.plan_loop:
                 self.plan_unavailable = '无可用识曲线索，保留原歌名'
             self.reply = f'找到 {len(indices)} 段待核歌名，暂时没有可用的识曲线索。请运行Songcut.cmd 准备 Node，或发送“录播选曲”转写、导入原片字幕并配置 DeepSeek。未联网识曲。'
@@ -407,7 +437,7 @@ class AgentStudio(PlannerMixin, ToolHost):
             if pending:
                 lines.append('仍待核的编号为 '+'、'.join(pending)+'。已保留原歌名，请试听确认。')
             self.reply = '\n'.join(lines+issues)
-        self.run('正在复核待定歌名…',lambda p:recognition.retry_titles(
+        self.run('正在复核待定歌名…',lambda p:song_evidence.recheck(
             root,indices,groups,self.cfg,p,deep,tools),done,cancellable=True)
 
     def build_selected(self, numbers, *, production=None):

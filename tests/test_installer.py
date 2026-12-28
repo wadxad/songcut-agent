@@ -93,3 +93,32 @@ class InstallerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"模型校验失败"):
                 setup.models(bundled)
             self.assertEqual(target.read_bytes(), b"original")
+
+    def test_whisper_download_fallback_and_cache(self):
+        with patch.object(setup, "WHISPER_ENTRY", (*self.entry[:2],"model.bin")), \
+                patch.object(setup, "urlopen", side_effect=[Response(b"fake"),Response(b"good")]) as request:
+            target=setup.whisper_model(self.cache)
+            self.assertEqual(target.read_bytes(), b"good")
+            self.assertEqual(setup.whisper_model(self.cache),target)
+            self.assertEqual([call.args[0].split("/")[2] for call in request.call_args_list],
+                             ["huggingface.co","hf-mirror.com"])
+
+    def test_whisper_offline_repair_never_downloads(self):
+        package=self.cache/"package"
+        source=package/"whisper"/"model.bin"
+        source.parent.mkdir(parents=True)
+        target=self.cache/"whisper"/"model.bin"
+        target.parent.mkdir()
+        target.write_bytes(b"keep")
+        with patch.object(setup, "WHISPER_ENTRY", (*self.entry[:2],"model.bin")), \
+                patch.object(setup, "urlopen", side_effect=AssertionError("network")):
+            for data in [None,b"fake",b"bad"]:
+                if data:
+                    source.write_bytes(data)
+                with self.assertRaisesRegex(ValueError,"离线组件"):
+                    setup.whisper_model(self.cache,package)
+                self.assertEqual(target.read_bytes(),b"keep")
+            source.write_bytes(b"good")
+            self.assertEqual(setup.whisper_model(self.cache,package).read_bytes(),b"good")
+            self.assertFalse(source.exists())
+            self.assertEqual(setup.whisper_model(self.cache,package),target)

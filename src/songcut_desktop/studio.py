@@ -17,6 +17,7 @@ from . import providers as ai
 from . import kling
 from . import selection
 from . import recognition
+from . import song_evidence
 from . import cut_review
 from . import ced_runtime
 from . import stage
@@ -625,7 +626,8 @@ class ToolHost(QMainWindow,Production):
         grid.addWidget(card(row(section_title('本地分段','record'),1,label('CED'),self.cfgfields['ced_mode'],
                                 button('自检 GPU',self.test_gpu,'outline')),
                             divider(),form(('外部项目',pathrow('segmenter')),('分段 Python',pathrow('gpu_python','file'))),
-                            hint('已内置 INA 音乐分段。上方路径仅供外部 GPU 版和旧草稿使用。'),1),0,1)
+                            hint('已内置 INA 音乐分段。上方路径仅供外部 GPU 版和旧草稿使用。'),
+                            hint(c.whisper_status()),1),0,1)
         grid.addWidget(card(section_title('视频导出与投稿','folder'),divider(),
                             form(('视频编码',self.cfgfields['video_encoder']),('作品根目录',pathrow('output')),('外部脚本（选填）',pathrow('scripts')),
                                  ('投稿 Python',pathrow('python','file')),('预期账号 UID',self.cfgfields['uid'])),
@@ -640,7 +642,7 @@ class ToolHost(QMainWindow,Production):
         self.auto_services_box.setChecked(self.cfg.get('auto_services') is True)
         self.auto_services_box.setToolTip('适用于本机发起的歌切任务，按服务商实际用量计费。关闭并保存可恢复逐次确认。')
         view=page(grid,card(self.auto_services_box,
-                           hint('按需联网识曲、查询歌词、用千问复听原声、用 DeepSeek 规划和写文案、用所选服务生图。可能发送对话、字幕和参考图。'),
+                           hint('按需联网识曲、查询歌词、用千问听原声识曲和复听、用 DeepSeek 核对转写、规划及写文案。可能发送短段原声、对话、字幕和参考图。'),
                            hint('自动歌切会保存可撤销的候选，选歌建项后继续制作小样和封面。导出和上传仍需确认。'),
                            row((hint('密钥通过 Windows 当前用户加密保存。测试仅查询模型列表，不生成内容。'),1),storage,
                                 button('保存设置',self.save_settings,'primary',icon='check'))),1)
@@ -1396,6 +1398,8 @@ class ToolHost(QMainWindow,Production):
             if not items and (not continue_scan or self.t.get('music')):
                 self.say('未提取到符合阈值的音乐段。请用「字幕选曲」检查清唱或短歌。已保留已有结果。')
                 return
+            if not continue_scan:
+                song_evidence.restore(root,items,song_evidence.confirmed_titles(self),protected)
             if not continue_scan or self.t.get('music')!=items:
                 self.update_task(music=items,candidates=self.t['candidates'] if continue_scan and self.t['candidates'] else items,
                     message=f'已得到 {len(items)} 个音乐区间，尚未判断是否实唱。')
@@ -1419,6 +1423,7 @@ class ToolHost(QMainWindow,Production):
         root=self.t
         selection.ensure_source(root)
         children=self.existing()
+        labels=song_evidence.confirmed_titles(self)
         filename=root['transcript']
         try:rows=c.subtitles(filename) if filename and not skip_transcript else []
         except (OSError,ValueError):rows=[]
@@ -1431,6 +1436,9 @@ class ToolHost(QMainWindow,Production):
                 return
             items=recognition.prepare(root,segments,children)
             summary=cut_review.summary(items)+warning
+            recovered=song_evidence.restore(root,items,labels,protected)
+            if recovered:
+                summary+=f'沿用同一录播手动确认的歌名 {len(recovered)} 首。'
             if skip_transcript:
                 summary+='本机转写失败，未使用字幕。'
             if local_only:
@@ -1455,11 +1463,13 @@ class ToolHost(QMainWindow,Production):
         if deep:
             notes.append(f'DeepSeek 初筛并按需复核，最多 {2*len(groups)} 次请求，可能计费。发送区间、语音提示、歌名线索、指纹匹配结果及段内和前后 8 秒字幕。')
         else:
-            notes.append('没有可用字幕或未配置 DeepSeek，跳过模型分析。')
+            notes.append('没有可用字幕或未配置 DeepSeek，跳过整场字幕初筛。')
         if tools:notes.append('网易云仅接收本机提取的音频指纹。缺名或低把握的候选先查最多 3 处，未确认且有字幕时换位置再查最多 2 处，每段共不超过 5 次。')
         else:notes.append('未找到网易云识曲组件，跳过指纹匹配。')
-        notes.append('向 LRCLIB 查询待核对的歌名，在本机比对歌词。不会发送音视频文件。取消则保留本地结果。继续？')
-        if not deep and not tools and not any(i['song'] for i in items):
+        notes.append('向 LRCLIB 查询待核对的歌名，在本机比对歌词。取消则保留本地结果。')
+        fallback=song_evidence.available(self.cfg)
+        if fallback:notes.append(song_evidence.NOTICE)
+        if not deep and not tools and not fallback and not any(i['song'] for i in items):
             self.update_task(candidates=items,message=summary)
             self.say(summary+'未检测到识曲组件，请检查项目路径、Node、字幕和 DeepSeek 设置。')
             return
@@ -1467,7 +1477,11 @@ class ToolHost(QMainWindow,Production):
             self.say('已保留本地结果，没有调用联网服务。')
             return
         def work(p):
-            return recognition.complete(root,items,groups,self.cfg,p,deep,tools,children)
+            parts,issues=recognition.complete(root,items,groups,self.cfg,p,deep,tools,children)
+            if fallback:
+                unresolved=[v for v in parts if c.interval(v) not in children and v.get('verdict')!='不选']
+                song_evidence.recover(root,unresolved,self.cfg,p,rows)
+            return parts,issues
         def done(result):
             segments,issues=result
             if not deep:issues.append('未做模型初筛')

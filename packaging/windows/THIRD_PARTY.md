@@ -7,4 +7,6 @@ Songcut Agent 源码采用 Apache-2.0，见 Songcut-LICENSE.txt。第三方组�
 - PySide6 与 Qt 以动态库形式分发，保留替换这些库和为调试此类修改进行逆向工程的权利。源代码见 [Qt for Python](https://download.qt.io/official_releases/QtForPython/) 和 [Qt](https://download.qt.io/archive/qt/)，请按 wheels.lock 中版本选择。许可见 https://www.gnu.org/licenses/lgpl-3.0.html 及各模块声明。
 - FFmpeg 和 FFprobe 作为独立程序运行。Gyan essentials 构建的许可、说明与程序位于 Lib/site-packages/ffmpeg/binaries。可从 [FFmpeg 对应源码](https://github.com/FFmpeg/FFmpeg/archive/ea3d24bbe3.tar.gz) 和 [构建站点](https://www.gyan.dev/ffmpeg/builds/) 获取源代码和构建信息。参见 https://www.gnu.org/licenses/gpl-3.0.html 。
 - 音乐分段使用 [inaSpeechSegmenter](https://github.com/ina-foss/inaSpeechSegmenter) 的 keras_speech_music_cnn.hdf5，许可见 INA-LICENSE.txt。
-- 歌声分析使用 [mispeech/ced-small](https://huggingface.co/mispeech/ced-small) 的原始 ONNX 权重，Apache-2.0，条款见 Songcut-LICENSE.txt。两个模型的来源和摘要分别见 app/songcut_agent 下的 ina.py、ced_inference.py 与 scan.py。
+- 歌声分析使用 [mispeech/ced-small](https://huggingface.co/mispeech/ced-small) 的原始 ONNX 权重，Apache-2.0，条款见 Songcut-LICENSE.txt。这两个模型的来源和摘要分别见 app/songcut_agent 下的 ina.py、ced_inference.py 与 scan.py。
+
+- 本机转写使用 [OpenAI Whisper](https://github.com/openai/whisper) 的[多语种 Medium Q5_0 权重](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-medium-q5_0.bin) 和 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) / [ggml](https://github.com/ggml-org/ggml)，许可见 WHISPER-LICENSE.txt。[pywhispercpp](https://github.com/absadiki/pywhispercpp) 的许可随对应 wheel 分发。

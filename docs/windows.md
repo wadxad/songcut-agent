@@ -8,15 +8,15 @@
 
 | 安装包后缀 | 下载大小 | 安装时的网络要求 |
 | --- | --- | --- |
-| `win-x64-Offline.exe` | 约 440 MB | 无需联网。内置运行组件、INA 分段模型与 CED-Small，可用 U 盘带到另一台电脑。 |
-| `win-x64-Online.exe` | 约 34 MB | 已内置两个分段模型，首次安装联网下载约 406 MB 组件，支持国内镜像自动切换。 |
+| `win-x64-Offline.exe` | 约 981 MB | 无需联网。内置运行组件、INA、CED-Small 与 Whisper Medium，可用 U 盘带到另一台电脑。 |
+| `win-x64-Online.exe` | 约 34 MB | 已内置两个分段模型，首次安装联网下载约 947 MB（运行组件约 408 MB、Whisper 模型约 539 MB），支持国内镜像自动切换。 |
 
 1. 双击 EXE，在「安装目录」里输入路径，或点击「浏览」。建议选一个只有你能访问的空文件夹，如 `D:\SongcutAgent`。如果选择了已有文件的文件夹，浏览器会建议使用其下的 `SongcutAgent` 子目录。检查显示的完整路径再继续。
-2. 目标盘至少预留 3 GB，另给项目和成片留足空间。支持 Windows 10 / 11 x64，使用系统的 .NET Framework 4.8。安装器内置独立 Python，不改系统 PATH。请使用本地可写目录，避开系统目录、网络盘、目录链接和过长路径。
+2. 目标盘至少预留 4 GB，另给项目和成片留足空间。支持 Windows 10 / 11 x64，使用系统的 .NET Framework 4.8。安装器内置独立 Python，不改系统 PATH。请使用本地可写目录，避开系统目录、网络盘、目录链接和过长路径。
 3. 有旧项目时，先关闭旧 Agent，确认是否勾选「复制原项目、设置和加密密钥」。选择是否创建桌面快捷方式，点击「安装并启动」。完成自检后 Agent 会自动打开。
 4. 以后双击桌面上的 **Songcut Agent** 或安装目录内的 **SongcutAgent.exe**。模型准备完成后，点击「导入录播」，输入主播名并发送「本地分段」，即可离线选歌和剪辑。
 
-本地流程不需要 API Key。可按需在左下角「模型与路径设置」填入自己的密钥。联机识曲、模型复听、生图和投稿需要网络，第三方服务费用由使用者自行承担。安装器不包含账号、API Key、Chrome、CUDA、Whisper 或 Demucs。可直接导入已有 SRT。需要额外转写环境的用户请参考[桌面指南](desktop.md#本地模型和不同电脑)。
+本地流程不需要 API Key。可按需在左下角「模型与路径设置」填入自己的密钥。联机识曲、模型复听、生图和投稿需要网络，第三方服务费用由使用者自行承担。安装器不包含账号、API Key、Chrome、CUDA 或 Demucs。可直接导入已有 SRT。需要使用已有显卡转写环境的用户请参考[桌面指南](desktop.md#本地模型和不同电脑)。
 
 ## 下载与校验
 
@@ -37,18 +37,20 @@ Get-FileHash -Algorithm SHA256 .\Songcut-Agent-*-win-x64-*.exe
 
 当前首选源失败后会排到队尾，后续组件会优先用新的源。进度条上方会显示切换提示，详情保存在安装目录内的 `logs\setup.log`。切换仅影响本次安装，不会修改系统代理或 pip 设置。所有来源都按同一份[依赖清单](../packaging/windows/wheels.lock)核对文件大小和 SHA-256。
 
-从 1.2.2 起，两个 Windows 安装包都内置 INA 和 CED-Small。拿到安装包后，安装过程无需访问 GitHub 或 Hugging Face 下载模型。Agent「检查更新」仍连接 GitHub Releases，首次按需联网识曲会从 npm 下载指纹编码器。
+两个安装包都内置 INA 和 CED-Small。离线版还内置 Whisper Medium 多语种量化模型。在线版安装时从 [Hugging Face](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-medium-q5_0.bin) 下载，失败后切换 HF-Mirror。安装器按 [setup_runtime.py](../packaging/windows/setup_runtime.py) 中固定的大小与 SHA-256 校验。验证通过后会加载模型自检。
+
+两版安装后均可离线转写。Whisper 提供文字和时间线索，识别歌名还需要历史记录、指纹或其他证据。Agent「检查更新」仍连接 GitHub Releases，首次按需联网识曲会从 npm 下载指纹编码器。
 
 ## 排错与修复
 
 - **下载中断**　重新打开 EXE，点击「安装并启动」。安装器会复用已校验的完整文件，损坏或未完成的包会重新下载。如果所有源都不可用，可将离线版复制到本机，选择原安装目录继续。
-- **模型文件损坏或缺失**　关闭 Agent，重新打开安装器并选择原目录。安装器会从内置资源校验、补齐两个分段模型。
+- **模型文件损坏或缺失**　关闭 Agent，重新打开安装器并选择原目录。安装器会校验并补齐分段和 Whisper 模型。在线版修复 Whisper 模型时需要联网。
 - **Agent 启动失败**　先关闭 Agent，在安装包所在目录打开 PowerShell，按下载版本运行下列命令之一，点击「修复并启动」。修复会重新准备依赖。建议保留创建快捷方式的勾选，让桌面入口指向新环境。
 - **排查安装日志**　在选定目录里打开 `logs\setup.log`。对外反馈前请遮盖用户名、目录等个人信息。
 
 ```powershell
-.\Songcut-Agent-1.8.0-win-x64-Online.exe --repair
-.\Songcut-Agent-1.8.0-win-x64-Offline.exe --repair
+.\Songcut-Agent-1.10.0-win-x64-Online.exe --repair
+.\Songcut-Agent-1.10.0-win-x64-Offline.exe --repair
 ```
 
 ## 下载到哪里了
@@ -58,7 +60,7 @@ Get-FileHash -Algorithm SHA256 .\Songcut-Agent-*-win-x64-*.exe
 | 子目录 | 保存内容 |
 | --- | --- |
 | `runtime` | 独立 Python、界面、FFmpeg、推理组件及程序代码 |
-| `models` | INA、CED-Small 和按需准备的本地模型 |
+| `models` | INA、CED-Small 和 `whisper/ggml-medium-q5_0.bin` 等本地模型 |
 | `projects` | 项目、对话、工作流状态、MCP 请求和本机转写字幕 |
 | `config` | 设置、Windows 当前用户加密的密钥、投稿浏览器资料 |
 | `cache` | `downloads` 中的依赖包、`temp` 中的临时文件、分段和歌词分析结果 |
@@ -86,6 +88,6 @@ Get-FileHash -Algorithm SHA256 .\Songcut-Agent-*-win-x64-*.exe
 .\.venv\Scripts\python.exe -B -X utf8 packaging\windows\build.py
 ```
 
-构建时同步更新 pyproject.toml 和 src/songcut_desktop/__init__.py 的版本。脚本准备离线依赖与两个模型，输出两个 EXE 和 SHA256SUMS.txt。保留脚本生成的文件名，使用 `v主版本.次版本.补丁号` 标签发布正式版。两个 EXE 均须提供 SHA-256 摘要。请在草稿中上传并核对两个 EXE 和 SHA256SUMS.txt 后再公开发布。
+构建时同步更新 pyproject.toml 和 src/songcut_desktop/__init__.py 的版本。脚本准备离线依赖与三个模型，输出两个 EXE 和 SHA256SUMS.txt。保留脚本生成的文件名，使用 `v主版本.次版本.补丁号` 标签发布正式版。两个 EXE 均须提供 SHA-256 摘要。请在草稿中上传并核对两个 EXE 和 SHA256SUMS.txt 后再公开发布。
 
-安装器的 `--check` 参数会在上次使用的目录或 `--dir` 指定的目录实际安装或校验运行环境（带 `--import` 时复制旧数据），准备模型并用空白临时工作区启动自检，不创建快捷方式。退出码 0 表示自检及模型准备完成，1 表示安装或自检失败。上面的修复命令请按实际下载的版本和文件名替换。
+安装器的 `--check` 参数会在上次使用的目录或 `--dir` 指定的目录实际安装或校验运行环境（带 `--import` 时复制旧数据），准备模型并用空白临时工作区启动自检，不创建快捷方式。独立测试时加上 `--isolated` 并用 `--dir` 指定尚不存在的新目录，避免复用原安装或修改上次安装路径。退出码 0 表示自检及模型准备完成，1 表示安装或自检失败。上面的修复命令请按实际下载的版本和文件名替换。

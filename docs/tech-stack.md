@@ -31,7 +31,8 @@ LangGraph 可在录播项目调用 `polish`，在单曲调用 `repair_speech`。
 | 数据 | SQLite、LangGraph SQLite 检查点 | 本机项目、聊天和工作流进度。单轮规划循环使用内存检查点 |
 | 外部工具 | MCP Python SDK、FastMCP、stdio | 查询项目、提交待用户确认的操作请求 |
 | 视频与封面 | FFmpeg、FFprobe、OpenCV、Pillow | 剪辑、字幕和画面合成、封面排版。H.264 编码可用 NVENC 或 CPU 的 libx264 |
-| 可选音频工具 | Whisper、Demucs、PyTorch | 本地转写与人声分离，需另备模型和环境。也可直接导入 SRT |
+| 本机转写 | Whisper Medium、whisper.cpp、pywhispercpp | Windows 安装版含 CPU 推理和量化模型。可另配 PyTorch / CUDA 环境或导入 SRT |
+| 可选人声分离 | Demucs、PyTorch | 需另备模型和环境 |
 | 可选云服务 | DeepSeek、千问 Omni、千问图像、可灵 | 自主规划、音频复听和授权生图，使用者自行配置账号和密钥 |
 | 投稿 | Playwright、Google Chrome | 连接用户登录的 B 站投稿页，用户确认上传并完成最终发布 |
 | Windows 发行 | C#、WinForms、嵌入式 CPython、GitHub Releases | 在线和离线安装均可自选目录。固定启动器读取 `runtime/active.txt`，按 SHA-256 校验依赖、模型和更新包 |

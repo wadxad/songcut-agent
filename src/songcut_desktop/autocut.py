@@ -10,6 +10,7 @@ from songcut_agent.autocut import recording_loop
 from songcut_agent.listening import concerns
 from . import agent_direction, audio_review, core as c, cut_review, kling, polish, providers, recognition, selection
 from .design import ask
+from . import song_evidence
 
 
 def pick_token(root):
@@ -155,6 +156,7 @@ class AutoRun(polish.QualityRun):
         super().__init__(host,(3,True,q.Budget(4 if available else 0,900),True))
         self.loop = recording_loop()
         self.session = recognition.LookupSession()
+        self.history_titles=song_evidence.confirmed_titles(host)
         self.deep = deep_enabled(host)
         self.online = False
         self.tools = None
@@ -163,27 +165,16 @@ class AutoRun(polish.QualityRun):
     def start(self):
         self.guard()
         self.step = self.loop.start("自动歌切", {})
-        notice=("将按设置自动识曲、复听疑点并保存候选，可撤销。复听最多 4 次、共 15 分钟，可能计费。"
+        notice=("按设置自动识曲并保存候选，可撤销。指纹不足时每首最多发送 24 秒原声辅助识曲。另有疑点复听最多 4 次、共 15 分钟，可能计费。"
                 if c.auto_services(self.host) else "联网识曲和音频复听会先征求确认。")
         self.host.chat.append("assistant","正在检查首尾和漏歌，拆分连唱、合并同次演唱片段。"+notice+"选歌后才建项目。")
         super().start()
-
-    def inspect(self, report):
-        if (not self.data.get("transcript") and c.WHISPER.is_file() and c.WHISPER_MODEL.is_file()):
-            try:
-                report("正在本地转写录播…")
-                self.data["transcript"] = c.transcribe(self.data,report)
-            except (OSError, ValueError, RuntimeError) as exc:
-                if "已停止" in str(exc):
-                    raise
-                self.logs.append("转写不可用，继续检查音轨。")
-        super().inspect(report)
 
     def pending(self):
         pending=set(recognition.retry_indices(self.data,[],()))
         for i,s in enumerate(self.data['candidates']):
             a,b=q.span(s)
-            if (q.intersects((a,b),self.fixed) or s.get('pieces') or q.note(self.data,s)):
+            if (q.intersects((a,b),self.fixed) or s.get('pieces') or q.note(self.data,s) or s.get('title_source')=='history'):
                 continue
             # A legacy high-confidence title can describe only half of a long
             # performance. Check both ends once if it has an internal break.
@@ -222,6 +213,7 @@ class AutoRun(polish.QualityRun):
         parts = self.data["candidates"]
         q.apply(parts,[],self.data["duration"])
         self.fixed |= q.protected(self.data,self.children)
+        self.restore_history()
         targets = self.pending()
         if targets:
             self.tools = recognition.fingerprint_tools(self.cfg)
@@ -234,8 +226,11 @@ class AutoRun(polish.QualityRun):
                 notes.append("按歌名向 LRCLIB 查询歌词，在本机与字幕比对。")
             if self.deep:
                 notes.append(f"向 DeepSeek 发送候选区间、段内字幕、说话提示、歌名及匹配线索，最多 {2*len(groups)} 次请求，可能计费。")
-            if self.tools or self.deep or (groups and any(parts[i].get("song") for i in targets)):
-                notes.append("本步不发送原声和视频。取消则仅做本地复核，不再请求联网复听。")
+            fallback=song_evidence.available(self.cfg)
+            if fallback:
+                notes.append(song_evidence.NOTICE)
+            if self.tools or self.deep or fallback or (groups and any(parts[i].get("song") for i in targets)):
+                notes.append("取消则仅做本地复核，不再请求联网复听。")
                 self.online = c.auto_services(self.host) or ask(self.host,"自动歌切 · 确认联网识曲","\n\n".join(notes))
                 if not self.online:
                     self.budget.calls = 0
@@ -243,6 +238,24 @@ class AutoRun(polish.QualityRun):
             else:
                 self.logs.append("没有可用识曲工具或歌名线索，保留待核。")
         self.advance()
+
+    def restore_history(self):
+        found=song_evidence.restore(self.data,self.data['candidates'],self.history_titles,self.fixed)
+        if found:
+            self.fixed.update(q.span(self.data['candidates'][i-1]) for i in found)
+            self.logs.append('沿用同一录播手动确认的歌名 · 第 '+'、'.join(map(str,found))+' 首。')
+
+    def crosscheck(self,_=None):
+        self.guard()
+        self.restore_history()
+        parts=self.data['candidates']
+        targets=[parts[i] for i in self.pending() if not recognition.title_verified(parts[i])]
+        if not (self.online and targets and song_evidence.available(self.cfg)):
+            return self.verify()
+        def work(report):
+            song_evidence.recover(self.data,targets,self.cfg,report,self.rows,cache=self.session.lyrics)
+            self.logs.append(f'补查 {len(targets)} 段，交叉核实 {sum(map(recognition.title_verified,targets))} 个歌名。')
+        self.host.run("正在用实唱片段交叉识曲…",work,self.verify,cancellable=True)
 
     def advance(self, _=None):
         self.guard()
@@ -261,8 +274,8 @@ class AutoRun(polish.QualityRun):
         if action == "review":
             self.host.chat.append("assistant", f"正在复核 {len(parts)} 段，检查同曲碎片、缺失首尾和插话。")
             if any(recognition.different_songs(p) for p in parts):
-                return self.host.run("正在检查连唱分界…",self.split_songs,self.verify,cancellable=True)
-            return self.verify()
+                return self.host.run("正在检查连唱分界…",self.split_songs,self.crosscheck,cancellable=True)
+            return self.crosscheck()
         if action not in ("identify","retry_titles"):
             raise ValueError("自动歌切已停止，原候选未修改。")
         retry = action == "retry_titles"

@@ -12,6 +12,7 @@ from . import agent
 from .projects import ProjectsMixin
 from . import updates, __version__
 from . import audio_review
+from . import recognition
 from . import cut_review
 from . import planning
 from . import core as c
@@ -296,7 +297,9 @@ class SongReview(QFrame):
             self.set_row('ced','','')
         probes = part.get('probe_count',0)
         checked = f'已换位置复核，共 {probes} 处' if probes>3 else ''
-        self.set_row('recognition','歌名识别','  ·  '.join(filter(None,(part.get('recognition'),checked))))
+        self.set_row('recognition','歌名识别','  ·  '.join(filter(None,(part.get('recognition'),checked,recognition.diagnostics(part)))))
+        log=part.get('probe_log',[])
+        self.rows['recognition'][1].setToolTip('\n'.join(f"{c.clock(v['at'])}  {v['status']}" for v in log))
         self.set_row('cut','切点调整',cut_review.detail(part))
 
 

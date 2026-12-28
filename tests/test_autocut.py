@@ -132,6 +132,28 @@ class AutoRecordingTests(unittest.TestCase):
         self.assertEqual(len(self.root["candidates"]),3)
         self.assertTrue(self.host.show_candidates)
 
+    def test_auto_history_before_remote_and_fallback_once(self):
+        evidence=self.auto.song_evidence
+        with patch.object(evidence,'confirmed_titles',return_value=[(0,180000,'旧项目手填')]), \
+             patch.object(evidence,'available',return_value=True), \
+             patch.object(evidence,'recover') as recover, \
+             patch.object(self.auto.recognition,'fingerprint',return_value=None) as probe:
+            self.auto.AutoRun(self.host).start()
+        self.assertEqual(self.root['candidates'][0]['song'],'旧项目手填')
+        self.assertEqual(self.root['candidates'][0]['title_source'],'history')
+        self.assertTrue(all(200000<=v.args[1]<380000 for v in probe.call_args_list))
+        recover.assert_called_once()
+        self.assertEqual([s['start'] for s in recover.call_args.args[1]],[200000])
+
+    def test_cancel_skips_all_extra_services(self):
+        self.ask.return_value=False
+        evidence=self.auto.song_evidence
+        with patch.object(evidence,'available',return_value=True), \
+             patch.object(evidence,'recover',side_effect=AssertionError("cloud")), \
+             patch.object(self.auto.recognition,'fingerprint',side_effect=AssertionError('network')):
+            self.auto.AutoRun(self.host).start()
+        self.assertIn('24 秒',self.ask.call_args.args[2])
+
     def test_preapproved_services_identify_listen_save_and_stop_for_selection(self):
         self.host.cfg['auto_services']=True
         self.root['candidates']=[dict(s) for s in self.parts]

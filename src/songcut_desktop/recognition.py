@@ -48,6 +48,26 @@ def performance_starts(seg, lines=()):
                                vocals=vocals,talking=events.get('speech',()))
         if options:
             points.append(options[0])
+    return prefer_singing(seg,points)
+
+
+def prefer_singing(seg,points):
+    """Move speech-heavy probes to a nearby unused vocal window where possible."""
+    a,b=c.interval(seg)
+    events=seg.get('ced',{})
+    vocals=events.get('vocals',[])
+    speech=[*events.get('speech',[]),*events.get('overlap',[]),*seg.get('speech',[])]
+    if not vocals or not speech:
+        return points
+    def overlap(p,spans):
+        return sum(max(0,min(p+12000,y)-max(p,x)) for x,y in spans)
+    for i,point in enumerate(points):
+        if not overlap(point,speech) and overlap(point,vocals)>=8000:
+            continue
+        radius=min(30000,(b-a)//6)
+        options=[p for p in range(max(a,point-radius),min(b-12000,point+radius)+1,500)
+                 if all(i==j or abs(p-q)>=12000 for j,q in enumerate(points))]
+        points[i]=max([point,*options],key=lambda p:overlap(p,vocals)-2*overlap(p,speech)-.13*abs(point-p))
     return points
 
 
@@ -167,7 +187,8 @@ def prepare(root,items,children):
         for k in ('picked','recognition','matches','song_edited','original_edited'):
             if k in prev:seg[k]=prev[k]
         if key in old:
-            for k in ('verdict','integrity','talk','cue','reason','probe_count'):
+            for k in ('verdict','integrity','talk','cue','reason','probe_count',
+                      'probe_log','probe_note','title_detail','title_source'):
                 if k in prev:seg[k]=prev[k]
         if f'{key[0]}-{key[1]}' in edits:
             seg['song_edited']=True
@@ -243,6 +264,7 @@ class LookupSession:
     """Share evidence only within one approved pass and its targeted retry."""
     def __init__(self):
         self.samples = {}
+        self.logs = {}
         self.lyrics = {}
         self.failures = 0
 
@@ -279,6 +301,9 @@ def complete(root,items,groups,cfg,progress,deep,tools,children,*,session=None):
         if seg.get('ced',{}).get('risk') and seg.get('verdict')=='优先试听':
             seg['verdict']='待核'
             seg['reason']='CED 提示复听，'+seg['reason']
+        if item.get('title_source')=='history':
+            seg.update(song=item['song'],recognition=item['recognition'],title_source='history')
+            c.clear_credit(seg)
         if item.get('song_edited') or item.get('original_edited'):
             seg['song']=item['song']
             c.clear_credit(seg)
@@ -297,6 +322,7 @@ def spread_starts(seg,lines=()):
     # likely locations as an avoidance hint, never as proof of the old title.
     previous=set(sample_starts(seg,lines)+sample_starts(seg,lines,retry=True))
     previous.update(h['at'] for h in seg.get('matches',()) if isinstance(h.get('at'),int))
+    previous.update(h['at'] for h in seg.get('probe_log',()) if isinstance(h.get('at'),int))
     for j in range(n):
         lo,hi=a+(b-a)*j//n,a+(b-a)*(j+1)//n
         def clipped(windows):
@@ -308,7 +334,7 @@ def spread_starts(seg,lines=()):
             return (all(abs(p-prev)>=12000 for prev in previous)
                     and (not vocals or any(x<p+12000 and y>p for x,y in vocals)))
         starts.append(next((p for p in options if fresh(p)),options[0]))
-    return starts
+    return prefer_singing(seg,starts)
 
 
 def retry_titles(root,indices,groups,cfg,progress,deep,tools,*,session=None,focused=False):
@@ -318,6 +344,8 @@ def retry_titles(root,indices,groups,cfg,progress,deep,tools,*,session=None,focu
     results=copy.deepcopy(items)
     for seg in results:
         seg.pop('matches',None)
+        for field in ('probe_log','title_detail','title_source'):
+            seg.pop(field,None)
         if focused:
             for key in ('recognition','song_edited','original_edited','probe_count'):
                 seg.pop(key,None)
@@ -343,7 +371,14 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
     failures=session.failures if session else 0
     for n,i in enumerate(targets,1):
         seg=results[i]
-        if (not recheck and not can_verify(i)) or not tools or failures>=2:continue
+        if not recheck and not can_verify(i):continue
+        for field in ('title_detail','title_source','probe_note','probe_log','probe_count','matches'):
+            seg.pop(field,None)
+        if not tools or failures>=2:
+            seg['probe_note']='指纹工具不可用' if not tools else '连续请求失败，暂停指纹识曲'
+            continue
+        log=session.logs.setdefault(c.interval(seg),[]) if session else []
+        seg['probe_log']=log
         used=session.samples.setdefault(c.interval(seg),{}) if session else {}
         hits=[v for v in used.values() if v]
         lines=blocks.get(i,{}).get('lines',[])
@@ -363,10 +398,17 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
             try:
                 hit=fingerprint(root['source'],start,tools)
                 failures=0
-            except (ValueError,OSError,IndexError):
+            except (ValueError,OSError,IndexError) as exc:
+                if '已停止' in str(exc):raise
                 failures+=1
-                if '指纹识曲部分失败' not in issues:issues.append('指纹识曲部分失败')
+                status=('指纹提取失败' if '提取' in str(exc) or '采样过短' in str(exc) else
+                        '请求超时' if isinstance(exc,TimeoutError) else '指纹服务异常')
+                if getattr(exc,'code',None):
+                    status+=f' HTTP {exc.code}'
+                log.append(dict(at=start,status=status))
+                issues.append(f'{c.clock(start)} · {status}')
                 break
+            log.append(dict(at=start,status='命中' if hit else '无匹配'))
             if hit and selection.clean_title(hit['song']):
                 if focused or session:hit=dict(hit,at=start)
                 hits.append(hit)
@@ -375,6 +417,7 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
             if not focused and len(hits)>=2 and len({normalized(v['song']) for v in hits})==1:
                 if recheck or not seg['song'] or normalized(seg['song'])==normalized(hits[0]['song']):
                     break
+        if not used and not starts:seg['probe_note']='没有独立的 12 秒采样区间'
         if hits:seg['matches']=hits
         elif starts:seg.pop('matches',None)
     if session:
@@ -436,7 +479,6 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
             # Never let a previous guess count as new evidence. Conflicts stay pending.
             strong_names=set(verified+agreed)
             if len(strong_names)!=1 or (focused and len(set(counts)|set(verified))>1):
-                if not focused and not hits and items[i].get('matches'):seg['matches']=items[i]['matches']
                 seg['recognition']='待核 · '+(' / '.join(choices.values()) or '暂无线索')
                 continue
             pick=next(iter(strong_names))
@@ -464,3 +506,12 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
             seg['recognition']='已有资料' if seg.get('original_url') else '歌名待核'
     selection.ensure_source(root)
     return results,issues
+
+
+def diagnostics(part):
+    log=part.get('probe_log',[])
+    counts=Counter(entry['status'] for entry in log if entry['status']!='命中')
+    detail='、'.join(f'{status} {n} 次' for status,n in counts.items())
+    names={song_key(h['song']) for h in part.get('matches',[])}
+    reason='不同位置歌名冲突' if len(names)>1 else ''
+    return ' · '.join(filter(None,[part.get('probe_note'),detail,reason,part.get('title_detail')]))

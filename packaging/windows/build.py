@@ -36,12 +36,15 @@ def archive(name, source):
     return ZipFile(path)
 
 
-def offline_archive(cache):
+def offline_archive(cache, models):
     from setup_runtime import Sources, entries_from_lock, fetch
+    from setup_runtime import whisper_model
+    model = whisper_model(models)
     sources = Sources()
     cache.mkdir(parents=True, exist_ok=True)
     archive_path = OUT/"offline.zip"
     with ZipFile(archive_path,"w") as out:
+        out.write(model, "whisper/"+model.name)
         with ThreadPoolExecutor(max_workers=6) as pool:
             for wheel in pool.map(lambda entry: fetch(entry, cache, sources=sources), entries_from_lock()):
                 out.write(wheel, "wheels/"+wheel.name)
@@ -97,11 +100,11 @@ def build():
         for path in files:
             if path.endswith(".py") or path=="src/songcut_desktop/assets/down.svg":
                 out.write(ROOT/path,"app/"+path.removeprefix("src/"))
-        for name in ("setup_runtime.py","maintenance.py","wheels.lock","THIRD_PARTY.md","INA-LICENSE.txt"):
+        for name in ("setup_runtime.py","maintenance.py","wheels.lock","THIRD_PARTY.md","INA-LICENSE.txt","WHISPER-LICENSE.txt"):
             out.write(HERE/name,name)
         out.write(ROOT/"LICENSE","Songcut-LICENSE.txt")
         out.write(icon,"Songcut.ico")
-    offline = offline_archive(args.wheels)
+    offline = offline_archive(args.wheels, args.models)
     models = model_archive(args.models)
     sums = []
     for edition in ("Online","Offline"):

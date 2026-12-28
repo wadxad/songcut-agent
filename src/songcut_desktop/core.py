@@ -386,16 +386,67 @@ def draft(path, t):
     return items
 
 
+def local_model():
+    # Local paths are deliberately outside project files. The bundled build can
+    # use a separately installed Python with Whisper and its own CUDA runtime.
+    config=CONFIG/'whisper-local.json'
+    if config.is_file():
+        try:
+            data=json.loads(config.read_text('utf-8-sig'))
+            exe,model=Path(data['python']),Path(data['model'])
+            if exe.is_absolute() and model.is_absolute() and exe.is_file() and model.is_file():
+                return exe,model
+        except (ValueError,KeyError,TypeError,OSError):
+            pass
+    if WHISPER.is_file() and WHISPER_MODEL.is_file():
+        return WHISPER,WHISPER_MODEL
+    return builtin_model()
+
+
+def builtin_model():
+    weights=MODELS/'whisper'/'ggml-medium-q5_0.bin'
+    if weights.is_file():
+        return PYTHON,weights
+
+
+def whisper_status():
+    model=local_model()
+    if not model:
+        return '未找到 Whisper，请修复安装或导入 SRT'
+    builtin=builtin_model()
+    if model==builtin:
+        return '内置 Whisper Medium · CPU · 可离线转写'
+    return '本机 Whisper · '+model[1].stem+(' · 内置 Medium 备用' if builtin else '')
+
+
+def run_whisper(model,audio,output,*,manifest=None,progress=None,timeout=300):
+    def invoke(pair):
+        exe,weights=pair
+        args=[exe,'-I','-B','-X','utf8',Path(__file__).with_name('lyric_worker.py'),audio,weights]
+        if manifest is not None:
+            args.append(manifest)
+        run([*args,output],progress=progress,timeout=timeout)
+    try:
+        invoke(model)
+    except (OSError,ValueError) as exc:
+        fallback=builtin_model()
+        if not fallback or model==fallback or output.exists() or '已停止' in str(exc):
+            raise
+        if progress:
+            progress('本机外部 Whisper 不可用，改用内置 Medium 转写…')
+        invoke(fallback)
+
+
 def transcribe(t, progress):
-    if not WHISPER.is_file() or not WHISPER_MODEL.is_file():
-        raise ValueError('未安装可选的 Whisper 及模型。可导入 SRT 字幕或运行 Whisper.cmd。')
+    model=local_model()
+    if not model:
+        raise ValueError('未找到 Whisper，请修复安装、运行源码版 Whisper.cmd 或导入 SRT。')
     if stamp(t['source'])!=t['identity']:
         raise ValueError('录播已改变，请重新导入。')
     folder=HOME/'transcripts'
     folder.mkdir(exist_ok=True,parents=True)
     output=folder/(uuid.uuid4().hex+'.srt')
-    run([WHISPER,'-X','utf8','-B',Path(__file__).with_name('lyric_worker.py'),
-         t['source'],WHISPER_MODEL,output],progress=progress)
+    run_whisper(model,t['source'],output,progress=progress)
     if not output.is_file() or stamp(t['source'])!=t['identity']:
         raise ValueError('未能取得匹配本录播的字幕。')
     return str(output)

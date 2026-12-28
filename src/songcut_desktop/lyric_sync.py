@@ -325,9 +325,9 @@ def direction(ms):
 
 def analyze(t,length,report,need_words):
     # Store only word positions and vocal activity. Discard decoded tracks after analysis.
-    weights=c.WHISPER_MODEL
+    model=c.local_model() if need_words else None
     separate=sound.SEPARATOR.is_file() and sound.WEIGHT.is_file()
-    transcribe=need_words and c.WHISPER.is_file() and weights.is_file()
+    transcribe=model is not None
     if not (separate or transcribe):return [],[]
     folder=c.CACHE/'lyrics-timing'
     folder.mkdir(exist_ok=True,parents=True)
@@ -366,13 +366,12 @@ def analyze(t,length,report,need_words):
             wave=base/'mono.wav'
             result=base/'times.json'
             extract(wave,16000,1)
-            c.run([c.WHISPER,'-B','-X','utf8',Path(__file__).with_name('lyric_worker.py'),
-                   wave,weights,result],timeout=300)
+            c.run_whisper(model,wave,result,progress=report)
             return json.loads(result.read_text(encoding='utf8'))
         timed,spans=[],[]
         if transcribe:
             report('在本机识别本曲的逐词时间…')
-            timed=cached('words',words)
+            timed=cached('words-'+hashlib.sha256(str(model[1]).encode()).hexdigest()[:12],words)
         if separate:
             report('正在定位本场人声的起唱和停顿…')
             spans=cached('phrases',vocals)

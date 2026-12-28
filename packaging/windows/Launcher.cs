@@ -16,19 +16,19 @@ using System.Windows.Forms;
 class Launcher : Form {
 #if OFFLINE
     const string Edition = "离线版";
-    const string HelpText = "已内置 Python、音视频工具和分段模型，安装无需联网。\n请预留 3 GB 空间。安装完成后自动打开 Agent。";
+    const string HelpText = "内置运行组件、分段模型和 Whisper Medium，安装无需联网。\n请预留 4 GB 空间。安装完成后自动打开 Agent。";
     const string Failure = "离线安装或自检失败。请检查剩余空间并核对安装包的 SHA-256。";
     const bool Offline = true;
 #else
     const string Edition = "在线版";
-    const string HelpText = "已内置 Python 和分段模型，首次安装约需下载 406 MB 组件。\n官方源不可用时自动切换国内镜像。请预留 3 GB 空间。";
+    const string HelpText = "首次安装下载约 947 MB，含 Whisper Medium 和运行组件。\n官方源不可用时自动切换国内镜像。请预留 4 GB 空间。";
     const string Failure = "组件准备或自检失败。请检查网络连接和剩余空间，重新运行可复用已校验的下载。";
     const bool Offline = false;
 #endif
     static readonly string Legacy = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "SongcutAgent");
     static readonly string Locator = Path.Combine(Legacy,"install.path");
     static string Home, Previous;
-    static bool Import;
+    static bool Import, Isolated;
     static string Versions {get{return Path.Combine(Home,"runtime");}}
     static string Pointer {get{return Path.Combine(Versions,"active.txt");}}
     static string Entry {get{return Path.Combine(Home,"SongcutAgent.exe");}}
@@ -83,7 +83,7 @@ class Launcher : Form {
         } else if (Directory.Exists(path) && Directory.GetFileSystemEntries(path).Length>0 && !legacy) {
             throw new Exception("请选择空文件夹或已有的声帧安装目录，不会覆盖其他文件。");
         }
-        foreach(string part in new[]{"runtime","models","config","projects","updates","cache","logs","output","cache\\temp","cache\\downloads","models\\ina","models\\ced-small","logs\\setup.log","runtime\\active.txt"}) {
+        foreach(string part in new[]{"runtime","models","config","projects","updates","cache","logs","output","cache\\temp","cache\\downloads","models\\whisper","models\\ina","models\\ced-small","logs\\setup.log","runtime\\active.txt"}) {
             string dir=Path.Combine(path,part);
             if ((File.Exists(dir) || Directory.Exists(dir)) && (File.GetAttributes(dir) & FileAttributes.ReparsePoint)!=0)
                 throw new Exception("安装目录内有链接，请换用空目录。");
@@ -154,7 +154,7 @@ class Launcher : Form {
             update(87,"正在解压内置分段模型…");
             using (var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("models.zip"))
             using (var zip=new ZipArchive(data,ZipArchiveMode.Read)) zip.ExtractToDirectory(temp);
-            Run(folder,"setup_runtime.py models \""+temp+"\"",update);
+            Run(folder,"setup_runtime.py models \""+temp+"\""+(Offline?" --offline":""),update);
         } finally {
             try {Directory.Delete(temp,true);} catch(IOException) {} catch(UnauthorizedAccessException) {}
         }
@@ -176,8 +176,8 @@ class Launcher : Form {
               File.Exists(Path.Combine(Previous,"studio.lock")))))
             throw new Exception("请先关闭正在运行的 Agent，再安装或迁移。");
         bool rebuild=!Ready() || repair || Offline;
-        if (rebuild && new DriveInfo(Path.GetPathRoot(Home)).AvailableFreeSpace<3L*1024*1024*1024)
-            throw new Exception("目标磁盘剩余空间不足 3 GB。");
+        if (rebuild && new DriveInfo(Path.GetPathRoot(Home)).AvailableFreeSpace<4L*1024*1024*1024)
+            throw new Exception("目标磁盘剩余空间不足 4 GB。");
         Directory.CreateDirectory(Home);
         Save(Path.Combine(Home,".songcut-root"),"songcut-v2");
         foreach(string part in new[]{"runtime","models","cache\\temp","cache\\downloads","logs","updates","output"})
@@ -222,8 +222,10 @@ class Launcher : Form {
             Run(Target,"setup_runtime.py migrate",update);
             InstallStarter();
         }
-        Directory.CreateDirectory(Legacy);
-        Save(Locator,Home);
+        if (!Isolated) {
+            Directory.CreateDirectory(Legacy);
+            Save(Locator,Home);
+        }
         try {Run(Target,"setup_runtime.py cleanup",update);} catch (Exception e) {WriteLog(e.Message);}
         update(100,"Agent 已就绪");
     }
@@ -376,6 +378,12 @@ class Launcher : Form {
             int index=Array.IndexOf(args,"--dir");
             Home=index<0 ? Previous : args[index+1];
             Import=Array.IndexOf(args,"--import")>=0;
+            Isolated=Array.IndexOf(args,"--isolated")>=0;
+            if (Isolated) {
+                if (!test || index<0 || Import || Directory.Exists(Home))
+                    throw new Exception("独立自检需要 --check 和全新安装目录。");
+                Previous=Home;
+            }
             using (var mutex=new Mutex(false,@"Local\SongcutAgentSetup")) {
                 bool acquired;
                 try { acquired=mutex.WaitOne(0); } catch(AbandonedMutexException){ acquired=true; }

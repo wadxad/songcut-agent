@@ -208,7 +208,7 @@ def refine_intervals(items, transcript, quiet, duration, *, protected=(), recove
                                   if x < left and y > start]
                 if splits:
                     for k in ("original","original_url","recognition","matches","cue","verdict","integrity","talk",
-                              "probe_count","quality_base","pieces"):
+                              "probe_count","quality_base","pieces","probe_log","probe_note","title_detail","title_source"):
                         part.pop(k,None)
                     part["song"] = ""
                     part["reason"] = "已按换歌位置拆分，请分别试听首尾并核对歌名。"

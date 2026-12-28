@@ -61,24 +61,27 @@ def extract(root, part):
         return path.read_bytes()
 
 
-def listen(root, part, cfg, report):
+def listen(root, part, cfg, report, *, identify=False):
     endpoint = providers.base('image', cfg).removesuffix('/api/v1') + '/compatible-mode/v1/chat/completions'
     auth = {'Authorization':'Bearer '+providers.key('image')}
-    payload = audio_request(extract(root, part))
+    if identify and part['end']-part['start']>24000:
+        raise ValueError('识曲片段不能超过 24 秒。')
+    payload = audio_request(extract(root, part),identify=identify)
     selection.ensure_source(root)
-    report('正在发送已确认的音频片段…')
+    purpose='识曲' if identify else '复听'
+    report(f'正在发送千问{purpose}片段…')
     try:
         with requests.post(endpoint, headers=auth, json=payload, stream=True,
                            timeout=(12, 180), allow_redirects=False) as response:
             if response.status_code != 200:
-                raise ValueError(f'千问复听返回 HTTP {response.status_code}。请检查百炼地域、密钥及模型权限。')
+                raise ValueError(f'千问{purpose}返回 HTTP {response.status_code}。请检查百炼地域、密钥及模型权限。')
             def events():
                 for line in response.iter_lines():
-                    report('千问正在复听，等待结果…')
+                    report(f'千问正在{purpose}，等待结果…')
                     yield line
-            return read_review(events(), part['end']-part['start'])
+            return read_review(events(), part['end']-part['start'],identify=identify)
     except requests.RequestException:
-        raise ValueError('千问复听请求中断，请先检查服务商用量。不会自动重试。') from None
+        raise ValueError(f'千问{purpose}请求中断，请先检查服务商用量。不会自动重试。') from None
 
 
 def review(host, attention_only=False, approved_numbers=None):
