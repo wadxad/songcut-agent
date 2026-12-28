@@ -105,7 +105,7 @@ def manual_join(host, numbers):
     if ask(host,"合并为同一首歌",f"第 {lo+1} 至 {hi} 段  {merged['song'] or '待核歌名'}\n"
             f"{c.clock(merged['start'])} – {c.clock(merged['end'])}\n将保留中间原声和画面。请确认是同一次演唱。"):
         revised = q.apply(parts,[(lo,hi,merged)],t["duration"])
-        commit(host,dict(t,candidates=revised,music=revised),"已合并。制作时默认自动检查停唱插话，也可用「处理插话」手动试听。")
+        commit(host,dict(t,candidates=revised,music=revised),"已合并。制作时默认自动检查停唱插话，也可用「消除说话声」自动处理。")
 
 
 def choose_changes(host, proposals, turn):

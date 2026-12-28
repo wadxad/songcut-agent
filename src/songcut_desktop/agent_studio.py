@@ -301,7 +301,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         if not msg and action=='review_lyrics':
             msg = ('已保存校对后的单曲字幕。原文件保留，已导出的歌切需重新导出才能更新歌词。'
                    if t.get('subtitle') and t['subtitle']!=self.previous_subtitle else '未保存新的时间轴，原字幕保留。')
-        if not msg and action in ('import','product','rename','people','folder','play','play_sample','view_cover'):
+        if not msg and action in ('import','product','rename','people','folder','play','play_sample','play_speech','view_cover'):
             return
         if not msg and action in ('scan','local_scan','refine','choose_after_scan','pick'):
             self.show_candidates = True
@@ -777,6 +777,17 @@ class AgentStudio(PlannerMixin, ToolHost):
             self.go_parent()
             self.reply = agent.summary(self.t)
             return
+        if action=='play_speech':
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            result=t.get('speech_result',{})
+            path=Path(result.get('path',''))
+            if (not path.is_file() or path.suffix.lower()!='.wav' or
+                    (result.get('start'),result.get('end'))!=c.interval(t) or result.get('identity')!=t.get('identity')):
+                self.reply='当前切点还没有修复音轨。可以发送「消除说话声」。'
+            elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+                self.reply='未能启动播放器。音轨已保存在 '+str(path)
+            return
         if action in ('play','play_sample','view_cover'):
             return self.open_file({'play':'video','play_sample':'sample','view_cover':'cover'}[action])
         if action=='account':
@@ -893,7 +904,7 @@ class AgentStudio(PlannerMixin, ToolHost):
             from . import polish, speech_edit
             if action=='repair_speech':
                 if t['kind']!='clip':
-                    self.reply = '先打开单曲项目，再发送「处理插话」。录播可先用「智能精修」查找插话。'
+                    self.reply = '单曲制作时默认自动消除停唱插话。打开单曲后也可以直接发送「消除说话声」生成处理后的音轨。'
                     return
                 return speech_edit.start(self)
             if t['kind']!='recording':

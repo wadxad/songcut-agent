@@ -78,7 +78,8 @@ def snapshot(t, tasks, existing, picks, cfg=None):
     if t['kind']=='clip':
         details, tools = direction.clip_status(t,cfg or {})
         context.update(details)
-        tools.append('repair_speech')
+        if not t.get('repair_parent'):
+            tools.append('repair_speech')
     if t['song'] and not t['title'] and not t.get('titles'):
         tools.append('titles')
     if t['cover']:
@@ -275,7 +276,7 @@ class PlannerMixin:
             return True
         success = {
             'polish': self.plan_saved,
-            'repair_speech': False,
+            'repair_speech': self.plan_saved,
             'scan': self.plan_saved,
             'local_scan': bool(t['candidates']),
             'refine': self.plan_saved,
@@ -325,5 +326,7 @@ class PlannerMixin:
         elif name == 'local_scan':
             detail = f"找到 {len(t['candidates'])} 个音乐区间。"
         self.chat.append('assistant', LABELS[name]+'已完成。\n'+detail)
+        if name=='repair_speech':
+            context['本次处理插话数']=self.speech_count
         self.next_plan({'已完成':name, '结果':context})
         return True

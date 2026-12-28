@@ -1894,7 +1894,7 @@ class ToolHost(QMainWindow,Production):
         if t.get('intro_enabled'):description+='\n精彩前置 · '+highlight.describe(t)+'，随后从头播放完整正片。'
         if t.get('speech'):description+='\n将处理插话区间 '+t['speech']
         elif t.get('auto_speech',True) and not t.get('repair_parent'):
-            description+='\n自动检查停唱插话，优先保留伴奏，无伴奏时同步剪除音画。'
+            description+='\n自动检查停唱插话，只在可靠区间替换为同场伴奏，保留原时长。'
         if stage.needs_lyrics(t):description+='\n烧录 · '+(t.get('lyric_origin') or '单曲字幕')
         if not t.get('sample'):description+='\n还没有生成小样，建议先核对。'
         if not ask(self,'确认导出',f"{c.byline(t)}  ·  {c.clip_name(t)}  ·  {mode}\n{c.clock(t['start'])} — {c.clock(t['end'])}\n{description}\n确认导出？"):return

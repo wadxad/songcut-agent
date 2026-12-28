@@ -1364,7 +1364,7 @@ class DesktopTests(unittest.TestCase):
         w.close()
         self.assertEqual(len(self.window().tasks),2)
 
-    def test_render_removes_only_confirmed_speech_and_retimes_lyrics(self):
+    def test_render_removes_only_confirmed_speech_and_preserves_timing(self):
         from songcut_desktop import core, stage, sound, speech_edit, ced_runtime
         import numpy as np
         # Two test pulses. Only the first lies inside the detected interruption.
@@ -1382,35 +1382,63 @@ class DesktopTests(unittest.TestCase):
                     duration=4000,end=4000,video_mode=core.LIVE,suggested=part,subtitle=str(subtitle))
         cfg=dict(output=str(self.folder),ced_mode=ced_runtime.AUTO)
         with patch.object(sound,"SEPARATOR",self.folder/"absent"):
+            silent=self.folder/"silence.wav"
+            subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","anullsrc=r=48000:cl=mono",
+                            "-t","4",str(silent)],check=True)
+            no_bed=Path(stage.render(t,cfg,lambda _:None))
+            self.assertAlmostEqual(core.probe(no_bed)["duration"],4000,delta=100)
+            self.assertGreater(peak(no_bed,1.5),.1)
+            self.assertIn("保留原声",speech_edit.render_summary(no_bed))
             for preview,intro,portrait in [(0,False,False),(None,False,False),(None,True,False),
                                            (0,True,True),(1100,False,False)]:
-                job=dict(t,burn=preview is not None,intro_enabled=intro,intro_range=[2400,3400],portrait=portrait)
+                job=dict(t,burn=preview is not None,intro_enabled=intro,intro_range=[2400,3400],
+                         portrait=portrait,instrumental=str(silent))
                 path=Path(stage.render(job,cfg,lambda _:None,preview))
-                self.assertAlmostEqual(core.probe(path)["duration"],3000+(1000 if intro else 0)-(preview or 0),delta=100)
+                self.assertAlmostEqual(core.probe(path)["duration"],4000+(1000 if intro else 0)-(preview or 0),delta=100)
                 work=path.parent/"工程"
                 self.assertTrue((work/"自动去插话.json").is_file())
                 self.assertIn("已自动处理 1 处插话",speech_edit.render_summary(path))
                 if preview is None:
                     self.assertLess(peak(path,1.5+(1 if intro else 0)),.01)
-                    self.assertGreater(peak(path,2.1+(1 if intro else 0)),.1)
+                    self.assertGreater(peak(path,3.1+(1 if intro else 0)),.1)
                 if preview is not None:
                     shift=(1000 if intro else 0)-preview
-                    self.assertEqual(core.subtitles(work/"lyrics.srt")[-1][:2],[1700+shift,2600+shift])
+                    self.assertEqual(core.subtitles(work/"lyrics.srt")[-1][:2],[2700+shift,3600+shift])
                 self.assertFalse(job.get("speech"))
             for opts in (dict(auto_speech=False),dict(repair_parent="first"),dict(speech="1-2"),
                          dict(intro_enabled=True,intro_range=[1000,2000])):
-                self.assertIsNone(speech_edit.automatic(dict(t,**opts),cfg,lambda _:None,[])[2])
-            bed,cuts,record=speech_edit.automatic(dict(t,instrumental="bed.wav"),cfg,lambda _:None,[])
-            self.assertEqual(sound.intervals(dict(bed,instrumental=str(source))),[(1200,2200)])
-            self.assertFalse(cuts)
+                self.assertIsNone(speech_edit.automatic(dict(t,**opts),cfg,lambda _:None,[])[1])
+            bed,record=speech_edit.automatic(dict(t,instrumental=str(silent)),cfg,lambda _:None,[])
+            self.assertEqual(sound.intervals(bed),[(1200,2200)])
             self.assertEqual(record["method"],"同场伴奏替换")
-            silent=self.folder/"silence.wav"
-            subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","anullsrc=r=48000:cl=mono",
-                            "-t","4",str(silent)],check=True)
-            full=Path(stage.render(dict(t,instrumental=str(silent)),cfg,lambda _:None))
-            self.assertAlmostEqual(core.probe(full)["duration"],4000,delta=100)
-            self.assertLess(peak(full,1.5),.01)
-            self.assertGreater(peak(full,3.1),.1)
+
+    def test_automatic_speech_command_creates_track_in_place(self):
+        from songcut_desktop import speech_edit, providers
+        w=self.window()
+        source=self.video()
+        w.cfg["output"]=str(self.folder)
+        t=self.core.task(kind="clip",artist="测试",song="演示",source=str(source),identity=self.core.stamp(source),
+            duration=4000,end=4000,video_mode=self.core.LIVE,instrumental=str(source),auto_speech=False,
+            suggested=dict(start=0,end=4000,speech=[[1200,2200]],ced=dict(
+                vocals=[[0,800],[2600,4000]],speech=[[1000,2400]],overlap=[])))
+        w.new(t)
+        w.conversation()
+        with patch.object(providers,'chat',side_effect=AssertionError('no planner')), \
+             patch('PySide6.QtWidgets.QDialog.exec',side_effect=AssertionError('no dialog')):
+            self.submit_wait(w,"消除说话声")
+        self.assertIs(w.t,t)
+        self.assertTrue(t['auto_speech'])
+        self.assertTrue(Path(t['speech_result']['path']).is_file())
+        with patch("PySide6.QtGui.QDesktopServices.openUrl",return_value=True) as play:
+            self.submit_wait(w,"播放修复音轨")
+            self.assertEqual(Path(play.call_args.args[0].toLocalFile()),Path(t['speech_result']['path']))
+            t['start']+=100
+            self.submit_wait(w,"播放修复音轨")
+            play.assert_called_once()
+        self.assertEqual(t['speech_result']['spans'],[[1200,2200]])
+        self.assertFalse(t.get('speech'))
+        self.assertEqual(t['source'],str(source))
+        self.assertEqual(len(w.tasks),1)
 
     def test_automatic_recording_waits_for_pick_and_renders_local_preview(self):
         from songcut_desktop import selection, autocut, recognition, ced_runtime, providers, core

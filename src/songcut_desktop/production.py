@@ -273,12 +273,8 @@ class Production:
         aspect=selected(combo(['横屏 16∶9','竖屏 9∶16']),'竖屏 9∶16' if t.get('portrait') else '横屏 16∶9')
         style=selected(combo(['清晰白','暖金宋体','青碧楷体']),t.get('lyric_style','清晰白'))
         audio=selected(combo(sound.MODES),sound.choice(t))
-        bed=line('留空时本机分离人声，也可导入与单曲等长的同场伴奏')
-        bed.setText(t.get('instrumental',''))
-        def pick():
-            path=QFileDialog.getOpenFileName(d,'选择已对齐的同场伴奏','','音频 (*.wav *.flac *.m4a *.aac *.mp3)')[0]
-            if path:bed.setText(path)
-        ranges=line('单曲内秒数，例如 12.30-14.60, 68.20-70.00')
+        # Preserve specified intervals in legacy projects without asking for a file.
+        ranges=line('已有手填时间，清空后改用自动处理')
         ranges.setText(t.get('speech',''))
         front=line('可选透明 PNG，与背景分层运动')
         front.setText(t.get('foreground',''))
@@ -294,15 +290,15 @@ class Production:
         auto_speech.setChecked(t.get('auto_speech',True) and not t.get('repair_parent'))
         auto_speech.setEnabled(not t.get('repair_parent'))
         lay.addWidget(auto_speech)
-        lay.addLayout(row((bed,1),button('选择伴奏',pick)))
-        lay.addWidget(ranges)
-        lay.addWidget(hint('手填时间优先。自动处理优先用同场伴奏或本机 Demucs，没有伴奏时同步剪掉对应音画。疑似叠唱会保留，请核对小样。'))
+        if t.get('speech'):
+            lay.addWidget(ranges)
+        lay.addWidget(hint('自动定位停唱插话，保留伴奏、画面和时长。歌声重叠或把握不足时保留原声。已有手填时间优先。'))
         lay.addStretch()
         lay.addLayout(row(1,button('取消',d.reject),button('保存设置',d.accept,'primary')))
         while d.exec()==QDialog.Accepted:
             fields=dict(foreground=front.text(),portrait=aspect.currentIndex()==1,lyric_style=style.currentText(),sound=audio.currentText(),
                         auto_speech=auto_speech.isChecked(),speech=ranges.text().strip(),
-                        instrumental=bed.text(),separate=bool(ranges.text().strip() and not bed.text()))
+                        separate=bool(ranges.text().strip() and not t.get('instrumental')))
             try:sound.intervals(dict(t,**fields))
             except ValueError as e:
                 self.warn(str(e))

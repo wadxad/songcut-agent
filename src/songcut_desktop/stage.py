@@ -298,27 +298,18 @@ def render(t,cfg,progress,preview=None):
     if burn and not rows:raise ValueError('没有可用歌词，请检查字幕。')
     if burn and not any(y-x>=20 and s.strip() for x,y,s in rows):raise ValueError('没有有效字幕。')
     protected=rows
-    if not burn and t.get('subtitle') and Path(t['subtitle']).is_file():
+    if not burn and t.get('subtitle'):
         try:
             protected=lyrics(t)
         except (ValueError,OSError):
             protected=[(0,b-a,'字幕不可用')]
-    t,cuts,repair=speech_edit.automatic(t,cfg,progress,protected)
+    t,repair=speech_edit.automatic(t,cfg,progress,protected)
     if (not t.get('intro_enabled') and preview is None and t['video_mode']==c.LIVE and not t['burn'] and not t.get('portrait')
-            and not cuts and not t.get('speech') and sound.choice(t)==sound.RAW):
+            and not repair and not t.get('speech') and sound.choice(t)==sound.RAW):
         return c.export_cut(t,cfg,progress)
     sample=preview is not None
     offset=0 if t.get('intro_enabled') else (preview or 0)
-    if cuts:
-        offset=offset//100*100
-        offset=next((y for x,y in cuts if x<=offset<y),offset)
     body=min(5000 if t.get('intro_enabled') else 8000,b-a-offset) if sample else b-a
-    # Extend the source window so a removed interruption does not truncate a preview.
-    selected=[]
-    for x,y in cuts:
-        if offset<=x<offset+body:
-            selected.append((x-offset,y-offset))
-            body=min(body+y-x,b-a-offset)
     name=c.safe_name(c.clip_name(t))
     folder=Path(cfg['output']).resolve()/c.safe_name(t['artist'])/name
     if sample:folder=folder/'预览'
@@ -333,14 +324,10 @@ def render(t,cfg,progress,preview=None):
         shutil.copyfile(scene(t),image)
         bg=read_background(image,w,h)
     track,env,attack=sound.arrange(t,work,progress,sample)
-    intro=highlight.choose(t,rows,env,attack,cuts=cuts)
+    intro=highlight.choose(t,rows,env,attack)
     lead=intro.length if intro else 0
-    removed=[(x+lead,y+lead) for x,y in selected]
-    video_cut,audio_cut=speech_edit.cut_filters(removed)
-    duration=body+lead-sum(y-x for x,y in removed)
+    duration=body+lead
     visible=highlight.captions(rows,offset,body,intro)
-    if removed:
-        visible=speech_edit.retime(visible,speech_edit.kept(body+lead,removed,minimum=1))
     if repair:
         (work/'自动去插话.json').write_text(c.encode(dict(repair,start=a,offset=offset,body=body)),encoding='utf8')
     write_lyrics(work,visible,t)
@@ -363,17 +350,17 @@ def render(t,cfg,progress,preview=None):
     audio=['-c:a','aac','-b:a','192k'] if sample else ['-c:a','flac','-sample_fmt','s32']
     use_recording=t['video_mode'] not in scenes.MINIMUM
     direct=t['video_mode'] in (c.LIVE,c.CONCERT) and not t.get('portrait')
-    vf=video_cut+('ass=lyrics.ass' if burn and visible else 'null')
+    vf=('ass=lyrics.ass' if burn and visible else 'null')
     audio_input=['-ss',f'{offset/1000:.3f}','-i',str(track)]
     mapping=['-map','0:v:0','-map','1:a:0','-t',f'{duration/1000:.3f}']
     lead_frames=lead*fps//1000
     if intro:
         audio_input=['-ss',f'{intro.start/1000:.3f}','-t',f'{lead/1000:.3f}','-i',str(track),'-i',str(track)]
-        mapping=['-filter_complex',highlight.audio_graph(intro,body,post=audio_cut),'-map','0:v:0','-map','[sound]','-t',f'{duration/1000:.3f}']
+        mapping=['-filter_complex',highlight.audio_graph(intro,body),'-map','0:v:0','-map','[sound]','-t',f'{duration/1000:.3f}']
         if use_recording:
             # Decode only the requested excerpt, then restart from the original cut.
             native=direct and not sample and not burn and sound.choice(t)==sound.RAW and not t.get('speech')
-            fit=('fps=30' if removed else 'null') if native else scale
+            fit='null' if native else scale
             trim=f'duration={lead/1000:.3f}' if native else f'end_frame={lead_frames}'
             fade=f',fade=t=out:st={(lead-180)/1000:.3f}:d=0.18' if direct else ''
             join=(f'[0:v:0]{fit},trim={trim},setpts=PTS-STARTPTS{fade}[first];'
@@ -381,10 +368,6 @@ def render(t,cfg,progress,preview=None):
             inputs=['-ss',f'{(a+intro.start)/1000:.3f}','-t',f'{lead/1000+.25:.3f}','-i',t['source'],*seek]
             dec=[*common,*inputs,'-an',
                  '-filter_complex',join,'-map','[frames]','-frames:v',str(count),'-fps_mode','passthrough',*raw,'pipe:1']
-    elif audio_cut:
-        mapping+=['-af',audio_cut]
-        if direct and not sample and not burn and sound.choice(t)==sound.RAW:
-            scale='fps=30'
     opts=dict(cwd=work,creationflags=subprocess.CREATE_NO_WINDOW)
     log_path=work/'ffmpeg.log'
     def write(codec,label):
@@ -392,7 +375,7 @@ def render(t,cfg,progress,preview=None):
         if direct:
             # Landscape original footage with subtitles requires no Python round trip.
             if intro:
-                graph=join+';[frames]'+vf+'[picture];'+highlight.audio_graph(intro,body,2,post=audio_cut)
+                graph=join+';[frames]'+vf+'[picture];'+highlight.audio_graph(intro,body,2)
                 return c.run([*common,'-progress','pipe:1',*inputs,*audio_input,'-filter_complex',graph,
                               '-map','[picture]','-map','[sound]','-fps_mode','vfr','-t',f'{duration/1000:.3f}',
                               *output],cwd=work,progress=lambda s:progress(label+' · '+s))

@@ -68,7 +68,7 @@ ACTIONS = {
     '撤销智能精修':'undo_polish', '撤销合并':'undo_polish', '撤销拆分':'undo_polish', '合并勾选片段':'join_parts',
     '处理插话':'repair_speech', '去除插话':'repair_speech', '消除中途说话':'repair_speech',
     '成片设置':'production_settings',
-    '去除说话声':'repair_speech', '剪掉中间聊天':'repair_speech',
+    '消除说话声':'repair_speech', '去除说话声':'repair_speech', '剪掉中间聊天':'repair_speech',
     'CED 分段':'refine', 'CED分段':'refine', 'ced分段':'refine', 'CED 复查':'refine',
     '重新识别未核实歌名片段': 'retry_titles', '复核待定歌名': 'retry_titles',
     'AI 复听': 'listen', 'AI复听': 'listen', '复听候选': 'listen', '复听疑点': 'listen_issues',
@@ -77,7 +77,7 @@ ACTIONS = {
     '自动挑歌': 'pick', '智能选歌': 'pick', '帮我选歌': 'pick',
     '本地分段': 'local_scan', '候选歌曲': 'candidates', '查看候选': 'candidates',
     '一键建曲': 'batch', '建立项目': 'batch', '确认建曲': 'batch', '返回录播': 'parent', '选择主播': 'artist',
-    '制作小样': 'sample', '生成小样': 'sample', '播放小样': 'play_sample',
+    '制作小样': 'sample', '生成小样': 'sample', '播放小样': 'play_sample', '播放修复音轨':'play_speech', '试听修复音轨':'play_speech',
     '导出正片': 'export', '导出视频': 'export', '导出': 'export', '制作歌切': 'make',
     '做歌切': 'make', '原画导出': 'raw', '播放成片': 'play', '预览成片': 'play',
     '生成背景': 'background', '一键对歌词': 'lyrics', '对歌词': 'lyrics',
@@ -234,6 +234,11 @@ def parse(text):
         return ACTIONS[s.rstrip('。！!')], None
     if re.fullmatch(r'(?:原唱|主播|演唱者|歌名|标题)(?:是|叫)?(?:谁|什么)[？?]?', s):
         return 'status', None
+    speech = r'(?:(?:这首歌|歌曲|唱歌|演唱|歌唱|歌|曲)(?:的)?(?:过程中|中间|中途|中|里)?|中间|中途)?的?(?:说话(?:的声音|声音|声)?|聊天(?:声)?|插话|讲话声?)'
+    verb = r'(?:消除|消掉|去掉|去除|清除|处理|移除|清理|删掉)(?:一下)?'
+    if re.fullmatch(rf'(?:要|给我|麻烦)?(?:自动)?(?:{verb}{speech}|把?{speech}(?:自动)?{verb})(?:吧|掉)?',
+                    re.sub(r'\s+', '', s).rstrip('。！!')):
+        return 'repair_speech', None
     specific=candidate_action(s)
     if specific:
         return specific
@@ -351,7 +356,7 @@ HELP = """导入录播后可以说
 
 单曲可以说
 切点与正片　·　标题与封面　·　投稿核验
-成片设置（制作时默认自动去除停唱插话）　·　处理插话（手动对比试听，另建副本）
+消除说话声　·　播放修复音轨（原录播保留）　·　成片设置
 自主制作歌切　·　规划歌切形式　·　查看分镜　·　补画分镜
 自动判断精彩前置　·　开启精彩前置　·　关闭精彩前置　·　调整精彩前置
 换个封面　·　自动对词

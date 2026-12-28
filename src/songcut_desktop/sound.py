@@ -109,7 +109,7 @@ def prepare(t,work,report):
     source=original
     clips=intervals(t)
     if clips:
-        report('仅在确认的插话区间交叉淡入同场伴奏…')
+        report('仅在插话区间交叉淡入同场伴奏…')
         inst=t['instrumental']
         if not inst:
             report('正在本机分离所选区间的人声…')

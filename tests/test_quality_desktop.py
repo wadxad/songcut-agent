@@ -73,13 +73,42 @@ class DesktopQuality(unittest.TestCase):
             self.assertEqual(len(self.host.t["candidates"]),1)
             self.assertEqual(self.host.t["candidates"][0]["song"],"user edit")
 
-    def test_cut_ranges_and_subtitle_sync(self):
-        s = self.speech
-        spans = s.parse("9-21, 00:28-00:29",32000)
-        remaining = s.kept(32000,spans)
-        result = s.retime([(2000,5500,"a"),(9200,12900,"b"),(23000,27000,"c"),
-                           (30000,31000,"d")],remaining)
-        self.assertEqual(result,[(2000,5500,"a"),(11000,15000,"c"),(17000,18000,"d")])
-        for bad in ("0-40","5-7, 6-8","1-1.01","10-9",""):
+    def test_speech_command_phrasing(self):
+        for text in ("消除说话声","要自动消除唱歌过程中的说话","把中间的聊天去掉","请帮我自动去掉插话"):
+            self.assertEqual(self.agent.parse(text),("repair_speech",None))
+        for text in ("不要消除说话声","怎么去除说话声？","会自动消除说话声吗"):
+            self.assertIsNone(self.agent.parse(text))
+
+    def test_speech_recheck_protects_singing_and_manual_intro(self):
+        from songcut_desktop import speech_scan as scan
+        p=dict(start=120000,end=150000,ced=dict(speech=[[125000,140000]],overlap=[],
+                                             vocals=[[120000,124000],[140000,150000]]))
+        slots,_=scan.cues(p,[],[(6000,8500,"谢谢你")],(10000,14000))
+        self.assertEqual(slots,[(4120,5820),(8680,10000),(14000,19880)])
+        p["ced"].update(speech=[],overlap=[[126000,131000]])
+        self.assertEqual(scan.cues(p,[],[],None)[0],[])
+        self.assertEqual(scan.confident_runs([(300,1000),(1100,1400),(1500,2100)],
+            [(0,.01,.75),(500,.01,.8),(1000,.25,.63),(1500,.01,.65),(2000,.01,.61)]),
+            [(300,1000),(1500,2100)])
+        self.assertFalse(scan.confident_runs([(0,1200)],[(0,.01,.9),(500,.01,.8),(1000,.08,.9)]))
+
+    def test_model_unavailable_offline_or_bad_digest(self):
+        from songcut_desktop import accompaniment as m
+        import io
+        root=Path(self.host.t["source"]).parent
+        with patch.object(m.urllib.request,"urlopen",return_value=io.BytesIO(b"broken")) as fetch:
+            self.assertIsNone(m.prepare(root,False,lambda _:None))
+            fetch.assert_not_called()
             with self.assertRaises(ValueError):
-                s.parse(bad,32000)
+                m.prepare(root,True,lambda _:None)
+            self.assertFalse((root/"mdx"/m.NAME).exists())
+
+    def test_speech_result_discarded_on_project_change(self):
+        t=self.host.t
+        t.update(kind="clip",start=0,end=60000,suggested={},subtitle="")
+        def changed(*args):
+            t["end"]-=100
+            return t,None
+        with patch.object(self.speech,"automatic",side_effect=changed),self.assertRaisesRegex(ValueError,"有变化"):
+            self.speech.start(self.host)
+        self.assertNotIn("speech_result",t)
