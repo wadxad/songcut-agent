@@ -133,6 +133,20 @@ class PlannerMixin:
                 c.re.search('识别|歌名|重查|复核|识曲',self.plan_goal)):
             # A per-song request must never fall through to a recording-wide tool.
             tools=[name for name in tools if name in ('show_candidates','count_candidates')]
+        if self.t['kind']=='recording':
+            from . import song_intent
+            goal=self.plan_goal
+            if song_intent.QUESTION.search(goal) or song_intent.DENY.search(goal):
+                tools=[name for name in tools if name=='count_candidates']
+            elif self.t.get('candidates'):
+                # Name lookups must never introduce segmentation or change IDs.
+                if (song_intent.LOOKUP.search(goal) or candidate_commands.RECHECK_HINT.search(goal)):
+                    tools=[name for name in tools if name in ('show_candidates','count_candidates','retry_titles')]
+                if (c.re.search(r'\d',goal) or song_intent.SCOPE.search(goal)
+                        or not c.re.search('分段|精修|合并|补齐|切点|漏歌|连唱|自动歌切|切歌|选曲|拆分|边界',goal)):
+                    tools=[name for name in tools if name not in ('scan','local_scan','refine','polish')]
+                if not c.re.search('整场|全场|所有|全部|待核|待定|未核实|没识别|未识别|未确认',goal) or not song_intent.LOOKUP.search(goal):
+                    tools=[name for name in tools if name!='retry_titles']
         if self.clip_creation:
             allowed = {'plan_video','draw_board','cover','review_lyrics','sample','background','auto_intro'}
             tools = [name for name in tools if name in allowed]
@@ -152,7 +166,7 @@ class PlannerMixin:
     def next_plan(self, result=None):
         context, available = self.plan_state()
         tools = [k for k in available if k not in self.plan_used]
-        if 'polish' in self.plan_used:
+        if self.plan_used & {'polish','retry_titles'}:
             tools = [k for k in tools if k in ('show_candidates','count_candidates')]
         if self.plan_used & {'scan','refine'}:
             tools = [k for k in tools if k not in ('scan','refine','local_scan')]

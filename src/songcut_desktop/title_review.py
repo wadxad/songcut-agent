@@ -101,6 +101,12 @@ def review_group(host,numbers):
             # Reuse the candidate editor's undo and selection bookkeeping.
             polish.commit(host,data,summary,automatic=autocut.awaiting_pick(root))
             host.retry_picks=host.scope_checked
+        if root['candidates']!=revised or any(
+                c.interval(before)!=c.interval(after) or (i not in indices and before!=after)
+                for i,(before,after) in enumerate(zip(parts,revised,strict=True))):
+            raise ValueError('识曲结果与选定范围不一致，已停止后续操作。')
+        host.scope_reviewed=[i+1 for i in indices]
+        candidate_commands.remember_lookup(host,host.scope_reviewed,host.scope_unresolved)
         host.plan_saved=True
         host.scope_ok=not issues and not (host.scope_unresolved and host.scope_queue
                                          and host.scope_queue[0] in ('build','preview'))
@@ -253,9 +259,12 @@ def review(host, number, intent, title):
     current()
 
     def done(value):
+        from . import candidate_commands
         current()
         checked,issues=value
         result,=checked
+        if c.interval(result)!=c.interval(snapshot):
+            raise ValueError('识曲返回的区间不匹配，未更改任何歌名。')
         hits=result.get('matches',[])
         names={recognition.normalized(h['song']) for h in hits}
         report=[label, f"仅复核第 {number} 首，本次采样 {result.get('probe_count',0)} 处。"]
@@ -272,12 +281,18 @@ def review(host, number, intent, title):
                 report.append(f"新线索指向《{result['song']}》 · {result['recognition']}")
                 if not protected:
                     host.reply='\n'.join(report)
-                    return apply(result,False)
+                    apply(result,False)
+                    accepted=root['candidates'][number-1]['song']==result['song']
+                    candidate_commands.remember_lookup(host,[number],[] if accepted else [number])
+                    return
                 report.append('已有手动确认或原唱资料，重查不会覆盖。')
             else:
                 report.append('新证据仍指向原歌名，不能排除伴奏或连唱误判。')
         else:
             report.append('新证据不足，暂时无法确认歌名。')
+        confirmed=(len(names)<=1 and recognition.title_verified(result)
+                   and recognition.normalized(result['song'])==recognition.normalized(old))
+        candidate_commands.remember_lookup(host,[number],[] if confirmed else [number])
         host.reply='\n'.join(report+[f'保留原记录。听出歌名后，直接说“第{number}首改成《正确歌名》”。'])
 
     host.run(f'只重查第 {number} 首…',lambda progress:song_evidence.recheck(

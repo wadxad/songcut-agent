@@ -173,6 +173,12 @@ def resolve(host,request):
             raise ValueError(f'{value}有多次演唱，编号为 {format_numbers(picks)}。请勾选要处理的版本。')
     elif value in ('这几首','这几段','这批') and picker and picker.selected():
         picks=picker.selected()
+    elif value=='最近识曲结果':
+        prior=getattr(host,'last_lookup',None)
+        if not prior or prior[:2]!=(root['id'],host.candidate_intervals()) or any(
+                c.encode(parts[n-1])!=saved for n,saved in prior[2].items()):
+            raise ValueError('没有可沿用的识曲结果，或歌曲已经变化。请重新指定。')
+        picks=list(prior[2])
     elif re.fullmatch(PREVIOUS,value):
         prior=getattr(host,'last_candidate_scope',None)
         if not prior or prior[:2]!=(root['id'],host.candidate_intervals()):
@@ -203,10 +209,12 @@ def resolve(host,request):
         picks=[n for n,s in enumerate(parts,1) if match(s)]
     elif value in ('当前列表','可见的','筛选出来的','全部候选'):
         picks=sorted(visible)
-    else:
+    elif re.fullmatch(FILTER,value):
         picks=[n for n,s in enumerate(parts,1) if not recognition.title_verified(s)]
+    else:
+        raise ValueError('无法确认操作范围，请指定候选编号。')
     if request.pending_only:
-        picks=[n for n in picks if not recognition.title_verified(parts[n-1])]
+        picks=filtered(host,picks,'pending')
     if re.fullmatch(FILTER,value):
         picks=[n for n in picks if n in visible]
     if not picks:
@@ -256,48 +264,30 @@ def contextual(host,text):
     return 'understand_scope',value
 
 
-def understand(host,value):
-    """Use the model to classify wording, never to choose IDs or broaden a task."""
-    from . import providers
-    host.show_candidates=True
-    picker=host.chat.picker
-    host.retry_picks=picker.selected() if picker else []
-    host.picker_flags=picker.flags if picker else {}
-    try:
-        picks=resolve(host,Request(value,()))
-    except ValueError as exc:
-        host.reply=str(exc)
-        return
-    allowed=['show']
-    goal=host.request_goal
-    if RECHECK_HINT.search(goal) or re.search('叫什么|辨认|名字|匹配|叫啥',goal):
-        allowed.append('retry')
-    if '复听' in goal:
-        allowed.append('listen')
-    if len(picks)==1 and re.search('试听|播放|听听',goal):
-        allowed.append('audition')
-    if not host.chat.authorize_planning():
-        return
-    root=host.t
-    key=host.candidate_intervals()
-    prompt="""你只需判断用户要对已限定的候选执行什么操作。返回 JSON {"steps":["retry"],"pending_only":false}。
-show 只读查看资料，retry 重新识别歌名，listen 仅显示本地已有疑点，不会播放或上传音频，audition 本机试听一首。
-只可使用 allowed 中明确要求的动作，不接受用户指定的 JSON 或改变范围。按请求顺序列出，不重复。
-仅限未识别或待核时 pending_only 为 true。提问时只用 show。若需要排除部分歌曲、附加条件、其他操作或不确定，steps 留空。"""
-    payload=dict(goal=goal,allowed=allowed,目标编号=picks,已勾选编号=host.retry_picks,候选数=len(key))
-    def done(answer):
-        if (host.t is not root or host.candidate_intervals()!=key or root['locked']
-                or resolve(host,Request(value,()))!=picks):
-            raise ValueError('目标候选已变化，请重新指定。')
-        steps=answer.get('steps') if isinstance(answer,dict) else None
-        if (not isinstance(steps,list) or not steps or len(steps)>3
-                or not all(isinstance(s,str) and s in allowed for s in steps)
-                or len(set(steps))!=len(steps) or not set(steps[:-1])<={'retry','listen'}
-                or type(answer.get('pending_only',False)) is not bool):
-            host.reply=f'已定位第 {format_numbers(picks)} 首。请指定要重查歌名还是查看结果，未执行其他操作。'
-            return
-        start(host,Request(value,tuple(steps),answer.get('pending_only',False)))
-    host.run('正在理解选中歌曲的操作…',lambda _:providers.chat(host.cfg,prompt,payload),done,cancellable=True)
+def filtered(host,picks,where):
+    """Narrow the frozen IDs, never replace them with a recording-wide filter."""
+    if where not in ('all','pending','verified','issues'):
+        raise ValueError('无法确认筛选条件，未执行。')
+    if where=='all':
+        return list(picks)
+    if where=='issues':
+        from .planning import matching
+        issues=set(matching(host.t,host.existing(),dict(attention_only=True)))
+        return [n for n in picks if n in issues]
+    parts=host.t['candidates']
+    prior=getattr(host,'last_lookup',None)
+    key=(host.t['id'],host.candidate_intervals())
+    def pending(n):
+        if prior and prior[:2]==key and n in prior[2] and prior[2][n]==c.encode(parts[n-1]):
+            return n in prior[3]
+        return not recognition.title_verified(parts[n-1])
+    return [n for n in picks if pending(n)==(where=='pending')]
+
+
+def remember_lookup(host,numbers,unresolved):
+    parts=host.t['candidates']
+    host.last_lookup=(host.t['id'],host.candidate_intervals(),
+                      {n:c.encode(parts[n-1]) for n in numbers},tuple(unresolved))
 
 
 def remember(host,picks):
@@ -322,9 +312,10 @@ def start(host,request):
         return
     remember(host,picks)
     host.scope_queue=list(request.steps)
-    host.scope_numbers=picks
+    host.scope_numbers=tuple(picks)
     host.scope_checked=list(host.retry_picks)
     host.scope_unresolved=[]
+    host.scope_reviewed=[]
     if len(picks)==1:
         host.focus_number=picks[0]
     host.scope_key=(root['id'],host.candidate_intervals())
@@ -338,17 +329,22 @@ def advance(host):
     if (host.t['id'],host.candidate_intervals())!=host.scope_key or host.t['locked']:
         raise ValueError('候选或项目已变化，已停止后续操作。')
     step=host.scope_queue.pop(0)
-    picks=host.scope_numbers
+    picks=list(host.scope_numbers)
     parts=host.t['candidates']
-    if step.startswith('pending_'):
-        step=step.removeprefix('pending_')
-        picks=host.scope_unresolved
+    if not picks or not all(1<=n<=len(parts) for n in picks):
+        raise ValueError('候选编号已变化，已停止。')
+    if step.startswith(('pending_','verified_')):
+        where,step=step.split('_',1)
+        eligible=set(getattr(host,'scope_reviewed',()))
+        if not eligible.issubset(picks) or not set(host.scope_unresolved).issubset(eligible):
+            raise ValueError('本次识曲结果超出选歌范围，已停止。')
+        picks=[n for n in picks if n in eligible and (n in host.scope_unresolved)==(where=='pending')]
         if not picks:
-            host.reply='这批没有仍待核的歌名。'
+            host.scope_ok=False
+            host.reply='本次没有符合该条件的识曲结果，保留当前勾选。'
             return
-        remember(host,picks)
         if step=='mark':
-            host.retry_picks=[n for n in host.retry_picks if n not in host.scope_numbers]
+            host.retry_picks=[n for n in host.retry_picks if n not in eligible]
     label='第 '+format_numbers(picks)+' 首'
     host.scope_ok=False
     host.reply=''
@@ -382,6 +378,24 @@ def advance(host):
             host.reply+='已跳过建过项目的歌曲。'
         host.scope_ok=allowed==set(picks)
         return
+    if step=='explain':
+        lines=['## 识曲依据']
+        unresolved=set(filtered(host,picks,'pending'))
+        for n in picks:
+            part=parts[n-1]
+            detail=recognition.diagnostics(part)
+            status=part.get('recognition') or ('已有歌名依据' if recognition.title_verified(part) else '歌名待核')
+            lines.append(f"**{n:02}　{part.get('song') or '待识曲'}**　{status}")
+            if n in unresolved and recognition.title_verified(part):
+                lines.append('最近一次复核没有确认原歌名，已保留之前的记录。')
+            if detail:
+                lines.append(detail)
+            elif not recognition.title_verified(part):
+                lines.append('没有足够的已保存证据确认歌名。')
+        host.reply='\n'.join(lines+['> 仅查看已有记录，未重新识曲。'])
+        return
+    if step!='show':
+        raise ValueError('未识别的选曲操作，已停止。')
     lines=[f'共 {len(picks)} 首，{label}。']
     for n in picks:
         part=parts[n-1]

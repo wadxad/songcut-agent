@@ -18,7 +18,7 @@ from . import performers
 from . import providers
 from . import recognition
 from . import selection
-from . import title_review
+from . import title_review, song_intent
 from .agent_ui import Chat
 from .design import ask
 from .studio import ToolHost, main
@@ -199,8 +199,10 @@ class AgentStudio(PlannerMixin, ToolHost):
                     else:
                         command=agent.parse('勾选的歌名重新识别')
             if (not approved and command and command[0]=='title_target' and command[1][1]=='retry'
-                    and c.re.search(candidate_commands.CHECKED,text)):
+                    and c.re.search(candidate_commands.CHECKED,text) and not song_intent.ORDER.search(text)):
                 command=('scope_help',None)
+            if not approved and self.t and self.t['kind']=='recording':
+                command=song_intent.route(self,text,command)
             if not command and self.t and self.t['kind']=='recording':
                 # A failed ID lookup must not become a recording-wide planning request.
                 if c.re.search(r'\d',text) and candidate_commands.RECHECK_HINT.search(text):
@@ -805,9 +807,9 @@ class AgentStudio(PlannerMixin, ToolHost):
         if action=='candidate_scope':
             return candidate_commands.start(self,arg)
         if action=='understand_scope':
-            return candidate_commands.understand(self,arg)
+            return song_intent.understand(self,arg)
         if action=='number_help':
-            self.reply='未执行识曲或精修。请按候选原编号指定范围，例如“06重新识曲”或“06、07重新识曲”。'
+            self.reply='未执行操作。请指定歌曲和动作，例如“06重新识曲”或“勾选06、07”。'
             return
         if action=='scope_help':
             self.show_candidates=bool(t['candidates'])

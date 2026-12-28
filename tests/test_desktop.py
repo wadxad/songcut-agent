@@ -566,6 +566,116 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(ctx['已勾选编号'],[4,14])
         self.assertNotIn(t['source'],str(ctx))
 
+    def test_language_plan_applies_real_outcomes_and_remembers_scope(self):
+        from songcut_desktop import providers,song_evidence
+        w,t,parts=self.dispute()
+        w.cfg['auto_services']=True
+        self.submit_wait(w,'勾选第2首')
+        def fake(root,indices,*args,**kwargs):
+            self.assertEqual(indices,[5,6])
+            return [dict(parts[5],song="新歌名",recognition="高把握"),
+                    dict(parts[6],song="",recognition="待核")],[]
+        with patch.object(w.chat,'authorize_planning',return_value=True), \
+                patch.object(providers,'chat',side_effect=[
+                    dict(steps=['retry','pending_mark'],where='all'),
+                    dict(steps=['show'],where='verified')]) as policy, \
+                patch.object(song_evidence,'recheck',side_effect=fake) as retry, \
+                patch.object(w,'start_plan') as general:
+            result=self.submit_wait(w,'麻烦把06和07换个位置再查一遍，没查到的打个勾')
+            self.assertIn('仅复核第 6、7 首',result)
+            self.assertEqual([i+1 for i,p in enumerate(t['candidates']) if p!=parts[i]],[6])
+            self.assertEqual(w.chat.picker.selected(),[2,7])
+            # 07 had an old confident guess, but this lookup did not confirm it.
+            result=self.submit_wait(w,'你刚才查的那几首里，已经确认的列给我看看')
+            self.assertIn('第 6 首',result)
+            self.assertNotIn('07 ',result)
+            self.assertEqual(retry.call_count,1)
+            general.assert_not_called()
+            self.assertEqual(policy.call_count,2)
+            for call in policy.call_args_list:
+                payload=call.args[2]
+                self.assertEqual(payload['目标编号'],[6,7])
+                self.assertNotIn(str(t['source']),str(payload))
+                self.assertNotIn('新歌名',str(payload))
+            self.assertIn('换个位置',policy.call_args.args[2]['previous_goals'][0])
+
+    def test_single_recheck_failed_does_not_reuse_prior_confidence(self):
+        from songcut_desktop import providers,song_evidence,candidate_commands as cc
+        w,t,parts=self.dispute()
+        w.cfg['auto_services']=True
+        self.submit_wait(w,'候选歌曲')
+        with patch.object(song_evidence,'recheck',return_value=([dict(parts[5],song='',recognition='待核')],[])):
+            self.submit_wait(w,'06重新识曲')
+        self.assertEqual(cc.filtered(w,[6],'pending'),[6])
+        self.assertIn('最近一次复核没有确认',self.submit_wait(w,'06的歌名是怎么来的'))
+        with patch.object(w.chat,'authorize_planning',return_value=True), \
+                patch.object(providers,'chat',return_value=dict(steps=['mark'],where='pending')):
+            self.submit_wait(w,'刚才查的那几首里没认出来的打个勾')
+        self.assertEqual(w.chat.picker.selected(),[6])
+        self.assertEqual(parts,t['candidates'])
+
+    def test_scope_policy_cannot_change_target_or_append_tasks(self):
+        from songcut_desktop import providers,song_evidence
+        w,t,parts=self.dispute()
+        self.submit_wait(w,'勾选第2、4首')
+        with patch.object(w.chat,'authorize_planning',return_value=True), \
+                patch.object(providers,'chat') as policy, patch.object(song_evidence,'recheck') as retry, \
+                patch.object(w,'start_plan') as general:
+            for answer in [dict(steps=['retry'],ids=[1]),dict(steps=['retry','refine']),
+                           dict(steps=['retry','preview']),dict(steps=['retry','retry']),
+                           dict(steps=['mark']),dict(steps=['retry'],where='verified'),
+                           dict(steps=['retry','pending_mark']),dict(steps=[{}]),dict(steps=[])]:
+                policy.return_value=answer
+                self.assertIn('未执行',self.submit_wait(w,'06这首麻烦换个位置再帮我找找歌名'))
+                self.assertEqual(policy.call_args.args[2]['目标编号'],[6])
+            retry.assert_not_called()
+            general.assert_not_called()
+            self.assertEqual(w.chat.picker.selected(),[2,4])
+            self.assertEqual(parts,t['candidates'])
+
+    def test_scoped_actions_cancel_if_row_changes_during_policy(self):
+        from songcut_desktop import providers,song_evidence
+        w,t,parts=self.dispute()
+        self.submit_wait(w,'勾选第2、4首')
+        def change(*args):
+            t['candidates'][3]['song']='已手改'
+            return dict(steps=['retry'])
+        with patch.object(w.chat,'authorize_planning',return_value=True), \
+                patch.object(providers,'chat',side_effect=change),patch.object(song_evidence,'recheck') as retry:
+            self.submit_wait(w,'圈选的曲名请换个地方帮忙辨认')
+            retry.assert_not_called()
+            self.assertIn('已变化',w.chat.history.recent(t['id'])[-1][1])
+
+    def test_questions_and_relative_row_do_not_replan(self):
+        from songcut_desktop import title_review,song_evidence
+        w,t,parts=self.dispute()
+        self.submit_wait(w,'勾选第2、4首')
+        w.chat.picker.songs.setCurrentItem(w.chat.picker.items[4])
+        with patch.object(w,'start_plan') as general, patch.object(title_review,'review') as review, \
+             patch.object(song_evidence,'recheck') as retry:
+            self.submit_wait(w,'下一首重新识曲')
+            review.assert_called_once_with(w,6,'retry','')
+            self.assertIn('识曲依据',self.submit_wait(w,'06的歌名是怎么认出来的'))
+            self.submit_wait(w,'06别识曲了')
+            self.submit_wait(w,'帮忙查一下06，07就算了')
+            retry.assert_not_called()
+            general.assert_not_called()
+            self.assertEqual(w.chat.picker.selected(),[2,4])
+
+    def test_general_planning_never_adds_segmentation_to_song_queries(self):
+        w,t,parts=self.dispute()
+        w.plan_project=t['id']
+        w.plan_picks=[]
+        w.clip_creation=False
+        for goal in ('所有待核的帮忙重新识曲','06重新识曲','查查这首歌的名字','我想了解当前进度','为什么没核实'):
+            w.plan_goal=goal
+            _,tools=w.plan_state()
+            self.assertFalse(set(tools)&{'scan','refine','local_scan','polish'},goal)
+            if goal!='所有待核的帮忙重新识曲':
+                self.assertNotIn('retry_titles',tools)
+        w.plan_goal='检查全场连唱和漏歌'
+        self.assertIn('refine',w.plan_state()[1])
+
     def test_scoped_build_only_and_count_mismatch(self):
         from songcut_desktop import autocut,recognition
         w,t,parts=self.dispute()
