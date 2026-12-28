@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 import json
-from . import agent, workbench, chat_report
+from . import agent, workbench, chat_report, pictures, picture_ui
 from .projects import ProjectsMixin
 from . import updates, __version__
 from . import audio_review
@@ -176,6 +176,10 @@ def suggestions(t):
             actions=['自动歌切','自主制作歌切','切点与正片','成片设置','自动对词','消除说话声',
                      '查看歌切方案','规划歌切形式','查看分镜','补画分镜','生成背景','自动判断精彩前置',
                      '调整精彩前置','关闭精彩前置','制作小样','播放小样','导出正片','返回录播']+actions
+    if pictures.items(t) or t['kind']=='recording':
+        actions=['查看图片']+actions
+    if pictures.items(t) and not t['locked']:
+        actions=['这张调亮一点','对比上一版','撤销改图']+actions
     return actions+['打开目录','项目进度']+general
 
 
@@ -523,6 +527,9 @@ class Chat(ProjectsMixin, QFrame):
         self.split.addWidget(self.rail)
         self.desk=workbench.Workbench(self)
         self.split.addWidget(self.desk)
+        self.gallery=picture_ui.Gallery(self)
+        self.split.addWidget(self.gallery)
+        self.show_gallery=False
         side = QVBoxLayout(self.rail)
         side.setContentsMargins(12, 17, 12, 12)
         side.setSpacing(7)
@@ -562,12 +569,14 @@ class Chat(ProjectsMixin, QFrame):
         header.setContentsMargins(13, 12, 13, 12)
         self.heading = ProjectHeading()
         self.tag = caption('', 'tag')
+        self.pictures_btn=button('查看图片',lambda:self.submit('查看图片'),'edge')
         self.artist = QComboBox()
         self.artist.setFixedWidth(112)
         self.artist.activated.connect(self.change_artist)
         for w in (self.heading,self.tag):
             header.addWidget(w)
         header.addStretch()
+        header.addWidget(self.pictures_btn)
         header.addWidget(self.artist)
         main.addWidget(top)
         center = QHBoxLayout()
@@ -650,6 +659,9 @@ class Chat(ProjectsMixin, QFrame):
         box = QVBoxLayout(self.composer)
         box.setContentsMargins(10,9,10,9)
         box.addWidget(self.desk.context)
+        self.picture_context=caption('','tag')
+        self.picture_context.hide()
+        box.addWidget(self.picture_context,0,Qt.AlignLeft)
         self.input = Input(self)
         self.hints.itemClicked.connect(self.input.fill)
         self.input.setObjectName('message')
@@ -832,19 +844,30 @@ class Chat(ProjectsMixin, QFrame):
         if key!=self.desk.project:
             self.remove_picker()
             self.desk.reset(key)
-        if compact!=self.compact:
+        gallery=self.gallery.refresh(t)
+        self.picture_context.setVisible(gallery)
+        self.pictures_btn.setVisible(bool(compact and pictures.siblings(h)))
+        if compact!=self.compact or gallery!=self.show_gallery:
+            self.show_gallery=gallery
             self.compact=compact
             self.desk.setVisible(compact)
             self.monitor.setVisible(compact)
             self.column.show()
             self.rail.show()
-            self.shortcuts.setVisible(not compact)
-            self.actions.setDirection(QVBoxLayout.TopToBottom if compact else QVBoxLayout.LeftToRight)
+            self.shortcuts.setVisible(not (compact or gallery))
+            self.actions.setDirection(QVBoxLayout.TopToBottom if compact or gallery else QVBoxLayout.LeftToRight)
             self.hello.setWordWrap(True)
-            self.commands.setText('/' if compact else '/  常用指令')
+            self.commands.setText('/' if compact or gallery else '/  常用指令')
             self.fit_panels()
-        if compact:
+        if gallery:
             self.heading.setText('声帧助手')
+            self.heading.setToolTip(agent.project_name(t))
+            self.tag.hide()
+        if compact:
+            if not self.pictures_btn.isHidden():
+                self.heading.setText('助手')
+            else:
+                self.heading.setText('声帧助手')
             self.tag.hide()
             self.hello.setText('从这场录播开始')
             self.intro.setText(agent.project_name(t))
@@ -869,8 +892,9 @@ class Chat(ProjectsMixin, QFrame):
         width=self.width() if self.width()>800 else self.host.width()
         side=min(265,max(212,round(width*.165)))
         assistant=max(315,round(width*.267))
-        self.split.setSizes([side,width-side-assistant if self.compact else 0,
-                             assistant if self.compact else width-side])
+        center=width-side-assistant
+        self.split.setSizes([side,center if self.compact else 0,center if self.show_gallery else 0,
+                             assistant if self.compact or self.show_gallery else width-side])
 
     def remove_picker(self):
         if self.picker:
@@ -968,10 +992,10 @@ class Chat(ProjectsMixin, QFrame):
         layout.setContentsMargins(0,0,0,0)
         layout.setSpacing(12)
         if user:
-            layout.addSpacing(18 if self.compact else 94)
+            layout.addSpacing(18 if self.compact or self.show_gallery else 94)
             layout.addStretch()
         else:
-            layout.addWidget(brand(22 if self.compact else 30),0,Qt.AlignTop)
+            layout.addWidget(brand(22 if self.compact or self.show_gallery else 30),0,Qt.AlignTop)
         report = chat_report.Report(text) if user else chat_report.report(text)
         msg=ChatMessage(report.markdown,user)
         if report.sections:
@@ -984,7 +1008,7 @@ class Chat(ProjectsMixin, QFrame):
         else:
             layout.addWidget(msg)
         if not user:
-            layout.addSpacing(3 if self.compact else 36)
+            layout.addSpacing(3 if self.compact or self.show_gallery else 36)
             layout.setStretch(1,1)
         self.stream.addWidget(line)
 
@@ -1001,6 +1025,8 @@ class Chat(ProjectsMixin, QFrame):
             self.column.show()
             self.fit_panels()
         self.desk.setEnabled(not busy)
+        self.gallery.songs.setEnabled(not busy)
+        self.gallery.edit.setEnabled(not busy)
         for w in (self.top,self.rail,self.composer,self.hints):
             w.setEnabled(not busy)
         self.working.setVisible(busy)

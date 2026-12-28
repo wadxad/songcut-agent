@@ -388,6 +388,24 @@ def generate(t,cfg):
         prompt=image_brief(t)+'场景主题：'+t['prompt']
         if c.mentions_artist(t,t['prompt']):raise ValueError('无人背景描述不能包含主播名。')
         prompt+='。只画无人背景，不出现任何人物、剪影、动物、文字。'
+    return _render_image(t,cfg,prompt,shot=bool(shot),scene=bool(scene),background=background)
+
+
+def edit_image(t,cfg,source,instruction,role):
+    """One image in, one new file out. Do not apply the generation prompt to an edit."""
+    kling.guard(cfg)
+    cover=role=='cover'
+    rule=(f'这是歌曲《{t["song"]}》的封面。保留原有歌名与署名，除非用户明确要求修改。' if cover
+          else '保持无人背景，画面不要文字和水印。' if role=='scene' else
+          '这是单张分镜原画，保留字幕留白，不要添加文字、水印或拼图。')
+    prompt=('直接编辑输入的这张图。只按要求修改指定部分，其他构图、画风、人物身份、服装和细节保持一致。'
+            +rule+'\n用户修改要求：'+instruction)
+    return _render_image(dict(t,ref=source),cfg,prompt,shot=role=='shot',scene=role=='scene',
+                         background=False,editing=True)
+
+
+def _render_image(t,cfg,prompt,*,shot,scene,background,editing=False):
+    policy=c.art_policy(t)
     content=[]
     if not background:
         if not t['ref']: raise ValueError('此演唱者请先选定可用于生图的人设参考图。')
@@ -400,7 +418,7 @@ def generate(t,cfg):
         content.append(dict(image='data:'+mime+';base64,'+base64.b64encode(file.read_bytes()).decode()))
     content.append(dict(text=prompt))
     body=dict(model=cfg['image'],input=dict(messages=[dict(role='user',content=content)]),
-              parameters=dict(prompt_extend=True,size=('936*1664' if t.get('portrait') else '1664*936') if scene or shot else '1600*1200',n=1,response_format='b64_json'))
+              parameters=dict(prompt_extend=not editing,size=('936*1664' if t.get('portrait') else '1664*936') if scene or shot else '1600*1200',n=1,response_format='b64_json'))
     folder=Path(cfg['output'])/safe_name(t['artist'])/safe_name(t['song'])/('分镜原画' if shot else '正片背景' if scene else '封面候选')
     folder.mkdir(parents=True,exist_ok=True)
     name=uuid.uuid4().hex[:12]
@@ -414,7 +432,7 @@ def generate(t,cfg):
         f.write_bytes(decode_image(result))
     f.with_suffix('.json').write_text(encode(dict(model=kling.MODEL if kling.selected(cfg) else cfg['image'],prompt=prompt,policy=policy,shot_kind=t.get('shot_kind'),video_mode=t.get('video_mode'),reference='' if background else t['ref'],
                                               request_id=result.get('request_id'),taskTraceId=result.get('taskTraceId'),usage=result.get('usage'))),encoding='utf-8')
-    if background or shot:return str(f)
+    if background or shot or scene:return str(f)
     out=folder/(name+'-封面.jpg')
     cover_copy(f,out)
     return str(out)

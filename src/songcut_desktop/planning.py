@@ -203,6 +203,11 @@ class PlannerMixin:
         name, flags = step.action, step.args
         if step.done:
             self.plan_loop = None
+            if self.clip_creation and name=='finish':
+                from . import pictures
+                count=len(pictures.items(self.t))
+                if count:
+                    self.chat.append('assistant',f'《{self.t["song"]}》有 {count} 张图片。点缩略图查看，选中后说「这张调亮一点」。')
             self.reply = {'ask':'需要你确认 · ', 'finish':'规划助手 · ', 'limit':''}[name] + step.message
             if self.automatic_plan and name=='finish' and self.auto_queue:
                 from . import autocut

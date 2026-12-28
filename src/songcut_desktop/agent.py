@@ -44,6 +44,7 @@ class History:
 
 
 ACTIONS = {
+    '查看图片':'pictures','这张调亮一点':'pictures','对比上一版':'pictures','撤销改图':'pictures',
     '导入录播': 'import', '新建项目': 'import', '导入成品': 'product', '导入已有成品': 'product',
     '帮助': 'help', '你能做什么': 'help', '项目工具': 'editor', '剪辑工具': 'editor',
     '录播选曲': 'editor', '切点与正片': 'editor', '标题与封面': 'art',
@@ -83,7 +84,7 @@ ACTIONS = {
     '生成背景': 'background', '一键对歌词': 'lyrics', '对歌词': 'lyrics',
     '自动对词':'review_lyrics','自动找歌词':'review_lyrics','自动对歌词':'review_lyrics','重新找歌词':'find_lyrics',
     '核对歌词时间轴':'review_lyrics', '校对歌词时间轴':'review_lyrics', '核对歌词':'review_lyrics',
-    '换个封面':'replace_cover', '换封面':'replace_cover', '更换封面':'replace_cover', '重画封面':'redraw_cover',
+    '换个封面':'replace_cover', '换封面':'replace_cover', '更换封面':'replace_cover', '重画封面':'redraw_cover','重新生成封面':'redraw_cover',
     '规划歌切形式':'plan_video', '自主选形式':'plan_video', '查看歌切方案':'direction',
     '补画分镜':'draw_board', '查看分镜':'board', '自主制作歌切':'auto_clip',
     '自动判断精彩前置':'auto_intro', '判断精彩前置':'auto_intro', '自动精彩前置':'auto_intro',
@@ -359,7 +360,7 @@ HELP = """导入录播后可以说
 消除说话声　·　播放修复音轨（原录播保留）　·　成片设置
 自主制作歌切　·　规划歌切形式　·　查看分镜　·　补画分镜
 自动判断精彩前置　·　开启精彩前置　·　关闭精彩前置　·　调整精彩前置
-换个封面　·　自动对词
+查看图片　·　这张调亮一点　·　撤销改图　·　自动对词
 主播：示例主播　·　原唱：歌手名　·　歌名：曲名
 制作小样　·　原画导出　·　播放成片
 生成标题　·　用第 1 个标题　·　选择封面

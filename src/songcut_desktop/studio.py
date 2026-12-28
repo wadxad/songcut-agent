@@ -900,6 +900,7 @@ class ToolHost(QMainWindow,Production):
             performers.apply_profile(self.t,self.cfg,defaults=True)
             self.t.pop('board_ref',None)
             self.t.pop('scene_prompt',None)
+            self.t.pop('scene_history',None)
             self.background.clear()
             self.prompt.clear()
             self.mode.blockSignals(True)

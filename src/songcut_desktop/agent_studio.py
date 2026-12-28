@@ -18,7 +18,7 @@ from . import performers
 from . import providers
 from . import recognition
 from . import selection
-from . import title_review, song_intent
+from . import title_review, song_intent, pictures
 from .agent_ui import Chat
 from .design import ask
 from .studio import ToolHost, main
@@ -191,6 +191,10 @@ class AgentStudio(PlannerMixin, ToolHost):
             if len(text) > 2000:
                 raise ValueError('请将消息缩短到 2000 字以内。')
             command = approved or agent.parse(text)
+            if not approved and self.t and (not command or command[0] in ('view_cover','art','pictures')):
+                picture=pictures.command(text,self.chat.gallery.key)
+                if picture:
+                    command=('pictures',picture)
             if not approved and picker and self.t and self.t['kind']=='recording':
                 # Bare batch verbs refer to checked songs. Never widen to the recording.
                 verb=c.re.sub(r'\s+','',text).rstrip('。！!')
@@ -202,7 +206,7 @@ class AgentStudio(PlannerMixin, ToolHost):
             if (not approved and command and command[0]=='title_target' and command[1][1]=='retry'
                     and c.re.search(candidate_commands.CHECKED,text) and not song_intent.ORDER.search(text)):
                 command=('scope_help',None)
-            if not approved and self.t and self.t['kind']=='recording':
+            if not approved and self.t and self.t['kind']=='recording' and not (command and command[0]=='pictures'):
                 command=song_intent.route(self,text,command)
             if not command and self.t and self.t['kind']=='recording':
                 # A failed ID lookup must not become a recording-wide planning request.
@@ -764,6 +768,12 @@ class AgentStudio(PlannerMixin, ToolHost):
         if not t:
             self.reply = agent.summary(None)
             return
+        if action=='pictures':
+            request=arg or pictures.command(self.request_goal,self.chat.gallery.key)
+            if not request:
+                self.reply='请先打开有图片的单曲。'
+                return
+            return pictures.execute(self,request)
         if action=='rename':
             value,ok = QInputDialog.getText(self,'重命名项目','只修改 Agent 中的项目名',text=agent.project_name(t))
             if ok:
@@ -1029,11 +1039,15 @@ class AgentStudio(PlannerMixin, ToolHost):
         if action=='replace_cover':
             return direction.replace_cover(self,self.plan_goal if self.plan_loop else '')
         if action=='redraw_cover':
-            return direction.generate_cover(self)
+            return direction.replace_cover(self)
         if action=='cover':
-            if self.automatic_plan and not self.remote_art:
+            if (self.automatic_plan and not self.remote_art) or (
+                    t['kind']=='clip' and c.art_policy(t)==c.LOCAL and not direction.reference(t,self.cfg)
+                    and not t['cover']):
                 return autocut.local_cover(self)
-            if c.art_policy(t)==c.PORTRAIT or (direction.permitted(t,self.cfg) and
+            if c.art_policy(t)==c.LOCAL and t['cover']:
+                return direction.replace_cover(self)
+            if c.art_policy(t) in (c.PORTRAIT,c.LOCAL) or (direction.permitted(t,self.cfg) and
                     (self.plan_loop or direction.current(t))):
                 return direction.generate_cover(self)
             self.prepare_art()

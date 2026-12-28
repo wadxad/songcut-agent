@@ -3,7 +3,6 @@ import copy
 from pathlib import Path
 
 from PySide6.QtCore import QThread
-from PySide6.QtWidgets import QInputDialog
 from songcut_agent.direction import MODES, COUNTS, DIRECTION, validate_direction
 
 from . import agent_intro as intro
@@ -268,7 +267,7 @@ def generate_cover(host, instruction=''):
     t = host.t
     ref = reference(t,host.cfg)
     if not ref or not t['song']:
-        host.reply = '请先填写歌名，并在主播管理里允许形象生图、选好参考图。也可发送“选择封面”导入本地图片。'
+        host.reply = '请先填写歌名，并在主播管理里允许形象生图、选好参考图。'
         return
     request = dict(t, art_policy=c.PORTRAIT, ref=ref)
     scene = current(t).get('cover','')
@@ -289,26 +288,10 @@ def generate_cover(host, instruction=''):
 
 
 def replace_cover(host, instruction=''):
-    t = host.t
-    history = [p for p in reversed(t.get('covers',[])) if p!=t.get('cover') and Path(p).is_file()]
-    options = ['导入本地封面']
-    if reference(t,host.cfg):
-        options.append('按分镜重新生成封面')
-    options += [f'{i}. {Path(p).name}' for i,p in enumerate(history,1)]
-    option, ok = QInputDialog.getItem(host,'更换封面','只改封面，保留成片、歌词和分镜。',options,0,False)
-    if not ok:
-        host.reply = '未更换封面。'
-    elif option==options[0]:
-        host.pick_cover()
-    elif option=='按分镜重新生成封面':
-        text,confirmed = QInputDialog.getText(host,'调整封面','请核对要发给生图服务的描述，留空沿用分镜。',text=instruction[:280])
-        if confirmed:
-            generate_cover(host,text)
-    else:
-        path = history[int(option.split('.')[0])-1]
-        host.assign_cover(path,path in t.get('ai_covers',[]))
-    if not host.busy and not host.reply:
-        host.reply = '已更换封面，成片保持不变。' if t['cover']!=host.previous_cover else '未更换封面。'
+    from . import pictures
+    if host.t.get('cover') in host.t.get('ai_covers',[]):
+        return pictures.execute(host,('edit','cover',instruction or '重新设计封面，保留人物身份、歌名和署名，改变构图和光影。'))
+    generate_cover(host,instruction)
 
 
 def review_lyrics(host):
