@@ -65,6 +65,21 @@ UNDO=re.compile(r'(?:撤销(?:上次)?(?:改图|修改|修图|调色)?|回到上
 HELP='可以说「封面调亮一点」「第 3 镜换成雪夜」，或选图后说「这张把人物移到左边」。'
 
 
+SHEET=re.compile(r'人设(?:图|稿)?|设定图|角色参考|人物参考|形象参考|原设|立绘|参考图')
+ACCESSORY=re.compile(r'眼镜|镜框|镜腿|镜片|墨镜|护目镜|头饰|发饰|发卡|发夹|耳环|耳饰|耳坠|项链|胸针|发色|瞳色|发型')
+CORRECT=re.compile(r'重新参考|参考一下|参照|照着|还原|按照|按.*(?:人设|参考图|原设)|补[上回全齐]?|缺[了少]|少了|漏了|画错|修正|纠正|不一致|不一样|不像|不对')
+
+
+def needs_character(text):
+    s=re.sub(r'\s+','',text)
+    if re.search(r'(?:不必|别|不|不要|不用|无需|无需再)(?:再|重新)?(?:参考|参照|用|看|发|上传|按照|按)',s):
+        return False
+    if re.search(r'(?:不要|不用|别|禁止|无需|不).{0,5}(?:人设|参考图|立绘)',s) and not re.search(r'重新参考|参照|按照|按人设',s):
+        return False
+    if SHEET.search(s):return True
+    return bool(ACCESSORY.search(s) and not re.search(r'去掉|摘掉|删除|拿掉|移除|不要|去除',s))
+
+
 def command(text,current=''):
     """Return only a scoped request. A missing or ambiguous target cannot become a paid plan."""
     s=re.sub(r'\s+','',text).strip('。！!')
@@ -78,9 +93,12 @@ def command(text,current=''):
         return {'上一张图':'prev','下一张图':'next','对比上一版':'compare'}.get(s,'undo'),current,''
     if s in ('生成封面','生成背景','补画分镜','标题与封面','打开标题与封面','选择封面','导入封面','查看分镜'):
         return
+    reference_request=bool((SHEET.search(s) or ACCESSORY.search(s)) and (CHANGE.search(s) or CORRECT.search(s)))
+    if (SHEET.search(s) or ACCESSORY.search(s)) and re.search(r'为什么|为啥|怎么|有没有|吗|[?？]|是否|别改|不改|不要改',s):
+        return 'help',current,''
     matches=list(TARGET.finditer(s))
     if not matches:
-        if current and (tone(s) or re.match(r'^(?:再|帮我|把|请)*(?:人物|字体|光线|色调|构图|背景|画面|天空|颜色|字|脸|饱和度|对比度|去掉图中|去掉图上)',s) and CHANGE.search(s)):
+        if current and (reference_request or tone(s) or re.match(r'^(?:再|帮我|把|请)*(?:人物|字体|光线|色调|构图|背景|画面|天空|颜色|字|脸|饱和度|对比度|去掉图中|去掉图上)',s) and CHANGE.search(s)):
             key=current
         else:
             return
@@ -113,7 +131,7 @@ def command(text,current=''):
                  r'|^(?:请|麻烦|先)?(?:别|不要|不用|不想|暂不|不必|先不|取消|停止)'
                  r'|(?:别|不要|不用|不想|不必|暂不|先不|不|禁止|取消|停止)(?:再|继续)?(?:给我|把|修|改|调|换|画|编辑|重)',check):
         return 'help',key,''
-    if CHANGE.search(s) or re.search(r'(?:这张|镜|封面|背景(?:图)?)[：:].+',s) or tone(s):
+    if reference_request or CHANGE.search(s) or re.search(r'(?:这张|镜|封面|背景(?:图)?)[：:].+',s) or tone(s):
         return 'edit',key,text.strip()
     if matches:
         return 'help',key,''
@@ -236,6 +254,7 @@ def execute(host,request):
         return
     kind=tone(instruction)
     cfg=host.cfg.copy()
+    character=''
     if not kind:
         if not pic.generated:
             host.reply='这张是本地图片，未上传。可以直接说「这张调亮一点」或「这张调暖一点」在本机调色。'
@@ -243,10 +262,19 @@ def execute(host,request):
         if pic.role!='scene' and not agent_direction.permitted(t,cfg):
             host.reply='主播未授权 Agent 形象生图，未发送图片。可在主播管理中开启授权。'
             return
+        if needs_character(instruction):
+            if pic.role=='scene':
+                host.reply='正片背景是无人场景，未发送人设图。请选封面或人物分镜。'
+                return
+            character=agent_direction.reference(t,cfg)
+            if not character:
+                host.reply='未找到已授权的人设图，未提交改图。请在主播管理中检查参考图。'
+                return
         if not kling.valid_service(cfg):raise ValueError(kling.LOCK)
         service='可灵' if kling.selected(cfg) else '千问'
+        extra='、主播人设图' if character else ''
         if not c.auto_services(host) and not ask(host,'修改'+pic.label,
-                f'将当前{pic.label}和修改要求发给{service}，生成 1 张，可能计费。保留原图。继续？'):
+                f'将当前{pic.label}{extra}和修改要求发给{service}，生成 1 张，可能计费。保留原图。继续？'):
             host.reply='未修改图片。'
             return
         if kling.selected(cfg):cfg['_kling_permission']=kling.APPROVED
@@ -254,11 +282,12 @@ def execute(host,request):
     stamp=c.stamp(pic.path)
     def work(report):
         if kind:return adjust(snapshot,cfg,pic,kind)
-        return providers.edit_image(snapshot,cfg,pic.path,instruction,pic.role)
+        return providers.edit_image(snapshot,cfg,pic.path,instruction,pic.role,character=character)
     def done(path):
         if (host.t is not t or agent_direction.scope(t)!=agent_direction.scope(snapshot)
                 or c.stamp(pic.path)!=stamp or pic not in items(t) or t['locked']):
             raise ValueError('项目或原图已变化，未替换。新图已另存到 '+path)
         note=apply(host,pic,path,pic.generated or not kind)
-        host.reply=f'已{"在本机调整" if kind else "生成新版"}{pic.label}。{note}\n可对比上一版，或说「撤销改图」。'
-    host.run('正在调整'+pic.label+'…',work,done)
+        method='在本机调整' if kind else '用当前图和主播人设图生成新版' if character else '生成新版'
+        host.reply=f'已{method}{pic.label}。{note}\n可对比上一版，或说「撤销改图」。'
+    host.run(('正在对照主播人设图修改' if character else '正在调整')+pic.label+'…',work,done)

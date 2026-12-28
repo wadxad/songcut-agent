@@ -109,3 +109,56 @@ class PictureTests(unittest.TestCase):
             self.p.execute(self.host,self.p.command('第2镜调亮一点'))
         self.assertEqual(self.t['boards'][self.c.PV][1]['path'],self.path)
         self.host.reset_render.assert_not_called()
+
+    def test_reference_request_and_negation(self):
+        for text in ('封面：少了眼镜，重新参考人设图','封面少了眼镜','重新参考人设图',
+                     '这张耳环画错了','按人设图还原发饰','眼镜不对，照着原设补上'):
+            self.assertEqual(self.p.command(text,'cover')[:2],('edit','cover'),text)
+            self.assertTrue(self.p.needs_character(text),text)
+        for text in ('去掉眼镜','封面调亮一点','不要参考人设图，眼镜改成蓝色','这张把人物往右移'):
+            self.assertFalse(self.p.needs_character(text),text)
+        for text in ('为什么没有参考人设图？','少了眼镜吗','不要改人设图'):
+            self.assertNotEqual(self.p.command(text,'cover')[0],'edit')
+
+    def test_sheet_is_second_real_input(self):
+        from PIL import Image
+        import json
+        sheet=self.folder/'character.png'
+        Image.new('RGB',(120,40),'navy').save(sheet)
+        result=dict(output=dict(choices=[dict(message=dict(content=[
+            dict(image='data:image/png;base64,'+base64.b64encode(self.old).decode())]))]))
+        self.host.cfg.update(profiles={'Test':dict(agent_art=True,agent_ref=str(sheet))})
+        self.host.assign_cover=Mock()
+        with patch.object(self.ai,'api',return_value=result) as call:
+            self.p.execute(self.host,self.p.command('封面：少了眼镜，重新参考人设图','shot2'))
+            self.assertEqual(call.call_count,1)
+            content=call.call_args.args[3]['input']['messages'][0]['content']
+            self.assertEqual(len(content),3)
+            self.assertEqual(base64.b64decode(content[0]['image'].split(',')[1]),self.old)
+            self.assertEqual(base64.b64decode(content[1]['image'].split(',')[1]),sheet.read_bytes())
+            for key in ('图1','图2','镜框','佩戴位置'):
+                self.assertIn(key,content[2]['text'])
+            path=Path(self.host.assign_cover.call_args.args[0])
+            meta=json.loads(path.with_name(path.stem.removesuffix('-封面')+'.json').read_text(encoding='utf8'))
+            self.assertEqual(meta['character_reference'],str(sheet))
+            self.assertEqual(meta['reference'],self.path)
+            self.assertIn('人设图',self.host.reply)
+
+    def test_missing_sheet_never_silently_falls_back(self):
+        self.host.cfg.update(profiles={'Test':dict(agent_art=True,agent_ref=str(self.folder/'missing.png'))})
+        self.host.run=Mock()
+        self.p.execute(self.host,self.p.command('第2镜补上眼镜'))
+        self.host.run.assert_not_called()
+        self.assertIn('未提交',self.host.reply)
+        with self.assertRaises(ValueError):
+            self.ai.edit_image(self.t,self.host.cfg,self.path,'补上眼镜','cover',character=self.path)
+
+    def test_kling_requires_both_inputs_before_upload(self):
+        from songcut_desktop import kling
+        slots=['image_1']
+        spec={'image_to_image':{kling.MODEL:dict(inputs=slots,arguments={
+            k:{} for k in ('prompt','aspect_ratio','img_resolution','imageCount')})}}
+        with self.assertRaisesRegex(ValueError,'两张'):
+            kling.parameters(spec,'image_to_image','edit','4:3',character=True)
+        slots.append(dict(name='image_2'))
+        self.assertTrue(kling.parameters(spec,'image_to_image','edit','4:3',character=True))

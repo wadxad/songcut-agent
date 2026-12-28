@@ -155,7 +155,7 @@ def nodes(x):
     elif isinstance(x,list):
         for v in x:yield from nodes(v)
 
-def parameters(spec,tool,prompt,ratio):
+def parameters(spec,tool,prompt,ratio,*,character=False):
     for d in nodes(spec):
         scope=d.get(tool) or (d if tool in (d.get('name'),d.get('tool'),d.get('toolName')) else None)
         for item in nodes(scope):
@@ -166,7 +166,9 @@ def parameters(spec,tool,prompt,ratio):
             raw=entry.get('arguments') or []
             fields=raw if isinstance(raw,dict) else {a['name']:a for a in raw if isinstance(a,dict) and 'name' in a}
             slots=entry.get('inputs') or []
-            if tool=='image_to_image' and not any(i=='image_1' or isinstance(i,dict) and i.get('name')=='image_1' for i in slots):continue
+            if tool=='image_to_image':
+                available={i.get('name') if isinstance(i,dict) else i for i in slots if isinstance(i,(dict,str))}
+                if 'image_1' not in available or (character and 'image_2' not in available):continue
             args={'prompt':prompt,'aspect_ratio':ratio,'img_resolution':'2k','imageCount':'1'}
             if 'aspect_ratio' not in fields and 'aspectRatio' in fields:args['aspectRatio']=args.pop('aspect_ratio')
             if not args.keys()<=fields.keys():continue
@@ -174,6 +176,7 @@ def parameters(spec,tool,prompt,ratio):
                 choices=fields[k].get('allowedValues') or fields[k].get('enum')
                 if choices and v not in map(str,choices):raise ValueError('可灵当前不支持 '+k+'='+v)
             return [dict(name=k,value=v) for k,v in args.items()]
+    if character:raise ValueError('无法确认可灵支持两张输入图，未提交改图。')
     raise ValueError('无法核对可灵 Image 4.0 的参数或参考图槽位，未提交。')
 
 def trusted(url):
@@ -217,13 +220,16 @@ def download(url):
             im.save(out,'PNG')
             return out.getvalue()
 
-def generate(cfg,prompt,ratio,ref,record):
+def generate(cfg,prompt,ratio,ref,record,*,character=''):
     guard(cfg)
     if not selected(cfg):raise ValueError('未选择可灵。')
     client=Client()
     tool='image_to_image' if ref else 'text_to_image'
-    payload=dict(model=MODEL,arguments=parameters(client.spec,tool,prompt,ratio),rationale='声帧 Agent制作单张歌曲配图')
-    if ref:payload['inputs']=[dict(name='image_1',inputType='URL',url=upload(client,Path(ref)))]
+    payload=dict(model=MODEL,arguments=parameters(client.spec,tool,prompt,ratio,character=bool(character)),rationale='声帧 Agent制作单张歌曲配图')
+    if ref:
+        refs=[ref,character] if character else [ref]
+        payload['inputs']=[dict(name=f'image_{n}',inputType='URL',url=upload(client,Path(path)))
+                           for n,path in enumerate(refs,1)]
     if float(client.call('query_membership_and_credits')['availableRemainCredits'])<=0:raise ValueError('可灵灵感值不足。')
     gid=None
     try:

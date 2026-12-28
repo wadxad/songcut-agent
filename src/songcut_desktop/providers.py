@@ -241,7 +241,7 @@ def art_brief(t):
         return ('横版4:3，只生成无人场景。禁止人物、动物、剪影、文字。'+side+'侧留人物合成空间，另一侧留标题空间。'
                 '结合本曲意象，明确场所、光源和关键道具，前后景有层次，避免纯色渐变。'+style)
     if c.art_policy(t) in (c.LOCAL,c.COMPOSE):return ''
-    role='保留已授权参考图中的形象特征。'
+    role='保留已授权参考图中可见的标志性配饰，核对头饰、眼镜、耳饰的款式与佩戴位置，禁止自创或移位。'
     return ('横版4:3独立封面，精致日系动漫插画。'+style+
             '参考图只用于辨认角色和服装，按场景重新画姿势、神情与视线。'+role+
             '\n人物和环境统一受光，发丝有环境色，轮廓自然融入景深。禁止正面站桩、立绘贴图、白边、纯色光斑背景和拼图。'
@@ -391,25 +391,38 @@ def generate(t,cfg):
     return _render_image(t,cfg,prompt,shot=bool(shot),scene=bool(scene),background=background)
 
 
-def edit_image(t,cfg,source,instruction,role):
-    """One image in, one new file out. Do not apply the generation prompt to an edit."""
+def edit_image(t,cfg,source,instruction,role,*,character=''):
+    """Keep the edit target first and the optional authorized character sheet second."""
     kling.guard(cfg)
     cover=role=='cover'
     rule=(f'这是歌曲《{t["song"]}》的封面。保留原有歌名与署名，除非用户明确要求修改。' if cover
           else '保持无人背景，画面不要文字和水印。' if role=='scene' else
           '这是单张分镜原画，保留字幕留白，不要添加文字、水印或拼图。')
-    prompt=('直接编辑输入的这张图。只按要求修改指定部分，其他构图、画风、人物身份、服装和细节保持一致。'
+    guide='直接编辑输入的这张图。'
+    if character:
+        if role not in ('cover','shot') or Path(character).samefile(source):
+            raise ValueError('需要不同于待改图的主播人设图，未提交。')
+        guide=('只编辑图1并输出一张图，尺寸、取景、姿态、光影和文字排版以图1为准。'
+               '图2是授权人设图，仅用来核对用户指定的人物细节。图1如有错误款式，先移除再替换，禁止叠加。'
+               '严格复现图2中相应细节的形状、材质、颜色、比例、装饰和佩戴位置，适应图1视角。'
+               '不得复制图2的背景、排版、多视图或其他人物。')
+        if re.search('眼镜|墨镜|护目镜|镜框|镜片',instruction):
+            guide+=('先看清图2的镜框粗细和轮廓、镜片颜色、镜腿与两侧饰件，按同一款式绘制。'
+                    '核对原设是架在头发上还是戴在眼前，未指定改变位置时严格沿用图2，禁止自行替换为普通眼镜。')
+    prompt=(guide+'只按要求修改指定部分，其他构图、画风、人物身份、服装和细节保持一致。'
             +rule+'\n用户修改要求：'+instruction)
     return _render_image(dict(t,ref=source),cfg,prompt,shot=role=='shot',scene=role=='scene',
-                         background=False,editing=True)
+                         background=False,editing=True,character=character)
 
 
-def _render_image(t,cfg,prompt,*,shot,scene,background,editing=False):
+def _render_image(t,cfg,prompt,*,shot,scene,background,editing=False,character=""):
     policy=c.art_policy(t)
     content=[]
-    if not background:
-        if not t['ref']: raise ValueError('此演唱者请先选定可用于生图的人设参考图。')
-        file=Path(t['ref'])
+    refs=[] if background else [t['ref']]
+    if character:refs.append(character)
+    for path in refs:
+        if not path: raise ValueError('此演唱者请先选定可用于生图的人设参考图。')
+        file=Path(path)
         if file.stat().st_size>10*1024*1024: raise ValueError('请将参考图控制在 10 MB 以内。')
         with Image.open(file) as im:
             if im.format not in ('PNG','JPEG','WEBP'): raise ValueError('请选择 PNG、JPG 或 WebP。')
@@ -425,12 +438,13 @@ def _render_image(t,cfg,prompt,*,shot,scene,background,editing=False):
     f=folder/f'{name}.png'
     if kling.selected(cfg):
         ratio=('9:16' if t.get('portrait') else '16:9') if scene or shot else '4:3'
-        data,result=kling.generate(cfg,prompt,ratio,None if background else file,f.with_suffix('.json'))
+        extra=dict(character=character) if character else {}
+        data,result=kling.generate(cfg,prompt,ratio,Path(refs[0]) if refs else None,f.with_suffix('.json'),**extra)
         f.write_bytes(data)
     else:
         result=api('image',cfg,IMAGE_ROUTE,body)
         f.write_bytes(decode_image(result))
-    f.with_suffix('.json').write_text(encode(dict(model=kling.MODEL if kling.selected(cfg) else cfg['image'],prompt=prompt,policy=policy,shot_kind=t.get('shot_kind'),video_mode=t.get('video_mode'),reference='' if background else t['ref'],
+    f.with_suffix('.json').write_text(encode(dict(model=kling.MODEL if kling.selected(cfg) else cfg['image'],prompt=prompt,policy=policy,shot_kind=t.get('shot_kind'),video_mode=t.get('video_mode'),reference='' if background else t['ref'],character_reference=character,
                                               request_id=result.get('request_id'),taskTraceId=result.get('taskTraceId'),usage=result.get('usage'))),encoding='utf-8')
     if background or shot or scene:return str(f)
     out=folder/(name+'-封面.jpg')
