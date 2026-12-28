@@ -273,11 +273,11 @@ def validate(t,*,check_lyrics=True):
     sound.intervals(t)
     if check_lyrics and needs_lyrics(t):
         if not t.get('subtitle') or not Path(t['subtitle']).is_file():
-            raise ValueError('请先找歌词或导入单曲字幕。录播转写仅供校对。')
+            raise ValueError('请先自动对词。录播转写仅供校对。')
         if t.get('lyric_key'):
             from . import songbook
             if t['lyric_key'][3:]!=songbook.signature(t)[3:] or t.get('lyric_stamp')!=c.stamp(t['subtitle']):
-                raise ValueError('歌曲信息或字幕文件有变，请点「一键对歌词」重新校准并保存。')
+                raise ValueError('歌曲信息或字幕文件有变，请点「自动对词」重新校准。')
         if t.get('transcript') and Path(t['subtitle']).resolve()==Path(t['transcript']).resolve():
             raise ValueError('这是整场录播转写，请先找歌词或校对后另存单曲字幕。')
 

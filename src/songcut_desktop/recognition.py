@@ -105,11 +105,15 @@ def normalized(line):
     return text
 
 
-def song_key(title):
+def base_title(title):
     # A cover or a live edition can match different parts of the same recording.
     title=re.sub(r'[\(（【\[]\s*(?:[^）)】\]]*?cover\b|live\b|伴奏|翻唱|现场版|原唱)[^）)】\]]*[）)】\]]',
                  '',title,flags=re.I)
-    return normalized(title)
+    return title.strip()
+
+
+def song_key(title):
+    return normalized(base_title(title))
 
 
 def different_songs(part):

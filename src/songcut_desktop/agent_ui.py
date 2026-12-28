@@ -173,7 +173,7 @@ def suggestions(t):
         actions=['标题与封面','生成标题','选择封面','生成封面','换个封面','查看封面','创作声明',
                  '选择成片','播放成片','投稿资料','投稿预检','投稿核验','另存投稿包','继续制作','发布视频']
         if t['kind']=='clip':
-            actions=['自动歌切','自主制作歌切','切点与正片','成片设置','核对歌词时间轴','一键对歌词','处理插话',
+            actions=['自动歌切','自主制作歌切','切点与正片','成片设置','自动对词','处理插话',
                      '查看歌切方案','规划歌切形式','查看分镜','补画分镜','生成背景','自动判断精彩前置',
                      '调整精彩前置','关闭精彩前置','制作小样','播放小样','导出正片','返回录播']+actions
     return actions+['打开目录','项目进度']+general
@@ -801,7 +801,7 @@ class Chat(ProjectsMixin, QFrame):
             placeholder = '试试“自动歌切”，分段、补查歌名，再由你选歌…'
         elif t['kind']=='clip' and not t['video']:
             title, intro = '一起完成这首歌切', agent.span(t)+'    ·    '+t['video_mode']
-            placeholder = '试试“自主制作歌切”，也可以单独说“核对歌词时间轴”或“换个封面”…'
+            placeholder = '试试“自主制作歌切”，也可以单独说“自动对词”或“换个封面”…'
         else:
             title, intro = '检查投稿进度' if t['locked'] else '准备发布这首歌切', agent.summary(t).splitlines()[-1]
             placeholder = '输入“项目进度”查看当前状态…' if t['locked'] else '试试“生成标题”“投稿预检”或“发布视频”…'
@@ -815,7 +815,7 @@ class Chat(ProjectsMixin, QFrame):
         elif t['locked']:
             prompts = ('项目进度','投稿核验','播放成片')
         elif t['kind']=='clip' and not t['video']:
-            prompts = ('自主制作歌切','切点与正片','核对歌词时间轴')
+            prompts = ('自主制作歌切','切点与正片','自动对词')
         else:
             prompts = ('播放成片','标题与封面','投稿预检')
         for prompt, text in zip(self.prompts,prompts):

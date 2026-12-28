@@ -161,6 +161,9 @@ class PlannerMixin:
                 tools = ['plan_video']
             elif 'auto_intro' in tools and 'auto_intro' not in self.plan_used:
                 tools = ['auto_intro']
+            elif (context.get('需要歌词') and not context.get('已有单曲字幕')
+                  and 'review_lyrics' in tools and 'review_lyrics' not in self.plan_used):
+                tools = ['review_lyrics']
         return context, tools
 
     def next_plan(self, result=None):
@@ -291,10 +294,20 @@ class PlannerMixin:
         }[name]
         if not success:
             self.plan_loop = None
+            if name=='review_lyrics' and getattr(self,'lyrics_pending',False):
+                self.reply=detail
+                if self.automatic_plan and self.auto_batch:
+                    self.lyric_skips.append('《'+t['song']+'》')
+                    if self.auto_queue:
+                        from . import autocut
+                        self.chat.append('assistant',detail+' 继续制作下一首。')
+                        autocut.next_clip(self)
+                        return self.busy
+                return False
             self.reply = (detail + '\n' if detail else '') + LABELS[name] + '未完成，规划已停止。'
             return False
         if name == 'review_lyrics':
-            detail = '已另存并应用校对后的字幕。'
+            detail = detail or '已另存并应用校对后的字幕。'
         elif name == 'titles':
             detail = '\n'.join(f'{n}. {s}' for n,s in enumerate(t['titles'],1)) + '\n回复“用第1个标题”即可选用。'
         elif name == 'check':

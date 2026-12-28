@@ -412,7 +412,7 @@ def builtin_model():
 def whisper_status():
     model=local_model()
     if not model:
-        return '未找到 Whisper，请修复安装或导入 SRT'
+        return '未找到 Whisper，请修复安装'
     builtin=builtin_model()
     if model==builtin:
         return '内置 Whisper Medium · CPU · 可离线转写'
@@ -442,7 +442,7 @@ def run_whisper(model,audio,output,*,manifest=None,progress=None,timeout=300):
 def transcribe(t, progress):
     model=local_model()
     if not model:
-        raise ValueError('未找到 Whisper，请修复安装、运行源码版 Whisper.cmd 或导入 SRT。')
+        raise ValueError('未找到 Whisper，请修复安装或运行源码版 Whisper.cmd。')
     if stamp(t['source'])!=t['identity']:
         raise ValueError('录播已改变，请重新导入。')
     folder=HOME/'transcripts'
@@ -464,7 +464,7 @@ def subtitles(filename):
             if a<b:
                 rows.append([a,b,m[3].strip()])
     if not rows:
-        raise ValueError('没有可用字幕，请选择 UTF-8 编码的 SRT。')
+        raise ValueError('没有可用字幕，请重新转写或自动对词。')
     return sorted(rows)
 
 
@@ -492,7 +492,7 @@ def export_cut(t, cfg, progress):
     name=safe_name(clip_name(t))
     lines=excerpt(t) if t['burn'] or Path(t['transcript']).is_file() else []
     if t['burn'] and not lines:
-        raise ValueError('所选区间没有字幕，请取消烧录或先导入原片时间轴 SRT。')
+        raise ValueError('所选区间没有字幕，请取消烧录或先在本机转写录播。')
     folder=Path(cfg['output']).resolve()/safe_name(t['artist'])/name/datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     work=folder/'工程'
     work.mkdir(parents=True)

@@ -346,7 +346,8 @@ def analyze(t,length,report,need_words):
                 tmp.write_text(c.encode(values),encoding='utf8')
                 tmp.replace(dest)
             return values
-        except (OSError,ValueError,subprocess.SubprocessError):
+        except (OSError,ValueError,subprocess.SubprocessError) as exc:
+            if '已停止' in str(exc):raise
             report('本机分析未完成，继续用已有时间证据校准…')
             return []
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
@@ -378,7 +379,7 @@ def analyze(t,length,report,need_words):
         return timed,spans
 
 
-def synchronize(t,rows,cues,report,reference=None):
+def synchronize(t,rows,cues,report,reference=None,*,analysis=None):
     length=t['end']-t['start']
     if not rows or length<=0:raise ValueError('请先选好单曲切点和带时间的歌词。')
     if len(rows)>1500 or length>30*60*1000:raise ValueError('自动校准请使用单曲切点和单曲字幕。')
@@ -400,7 +401,7 @@ def synchronize(t,rows,cues,report,reference=None):
         points=anchors(rows,cues)
         # Full-stream captions can begin well before the singer (especially after
         # an instrumental). Prefer the local word clock even on high text coverage.
-        words,spans=analyze(t,length,report,True)
+        words,spans=analysis() if analysis else analyze(t,length,report,True)
         if words:
             precise=anchors(rows,words)
             if len(precise)>=max(3,.6*len(points)):

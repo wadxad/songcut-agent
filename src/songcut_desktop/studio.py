@@ -258,14 +258,13 @@ class ToolHost(QMainWindow,Production):
         self.shot_strip=ShotStrip(self.storyboard)
         self.shot_strip.setFixedHeight(62)
         self.mix_btn=button('成片设置',self.production_settings,icon='settings')
-        self.lyric_search=button('一键对歌词',self.sync_lyrics,'primary',step=5)
-        self.lyric_search.setToolTip('有字幕就按实唱重新校准，没有则先找歌词。先听效果，再决定是否保存。')
+        self.lyric_search=button('自动对词',self.sync_lyrics,'primary',step=5)
+        self.lyric_search.setToolTip('自动找词、按实唱校准并另存。无法可靠匹配时保留原版。')
         self.lyric_more=QPushButton('更多')
         self.lyric_more.setCursor(Qt.PointingHandCursor)
         self.lyric_options=QMenu(self.lyric_more)
         self.lyric_more.setMenu(self.lyric_options)
-        self.lyric_options.addAction('找歌词 / 换版本',lambda:self.lyric_library())
-        self.lyric_options.addAction('导入 SRT 或 LRC',lambda:self.clip_srt())
+        self.lyric_options.addAction('重新找歌词',lambda:self.lyric_library(fresh=True))
         self.lyric_edit=self.lyric_options.addAction('改词 / 双语',lambda:self.edit_lyrics())
         self.restore_lyrics=self.lyric_options.addAction('恢复上一版歌词',self.restore_subtitle)
         self.reset_lyrics=self.lyric_options.addAction('用录播转写做草稿',lambda:self.transcript_draft())
@@ -306,7 +305,7 @@ class ToolHost(QMainWindow,Production):
         tools_layout=QVBoxLayout(self.tools_panel)
         tools_layout.setContentsMargins(0,0,0,0)
         arrange(tools_layout,[row(button('本地分段',lambda:self.local_music(False)),button('读取草稿',self.read_draft)),
-                             row(button('本地转写',self.transcribe),button('导入 SRT',self.pick_srt),button('字幕选曲',self.scan)),self.sub])
+                             row(button('本地转写',self.transcribe),button('字幕选曲',self.scan)),self.sub])
         self.tools_panel.hide()
         self.scan_btn=button('综合选曲  ·  分段、初筛、识曲',self.hybrid,'primary',step=2)
         self.scanbox=card(row(mark_icon('record'),(self.scan_title,1),more),
@@ -991,7 +990,7 @@ class ToolHost(QMainWindow,Production):
         self.configure_art()
         self.src.setText((Path(t['source']).name[:44]+'   ·   '+t.get('info','')) if t['source'] else '未关联录播，可从左侧导入')
         self.src.setToolTip(t['source'])
-        self.sub.setText(Path(t['transcript']).name[:38] if t['transcript'] else '未关联字幕，可导入原片时间轴 SRT')
+        self.sub.setText(Path(t['transcript']).name[:38] if t['transcript'] else '可用本地 Whisper 转写录播')
         self.a.setText(c.clock(t['start']))
         self.b.setText(c.clock(t['end']))
         for name,w in self.fields.items():
@@ -1112,9 +1111,10 @@ class ToolHost(QMainWindow,Production):
             if mode==c.OP and not path:self.scene_label.setText('导入透明动作 PNG 时需要指定底图')
             origin=t.get('lyric_origin') or '单曲字幕'
             extra=f" · 微调 {t['lyric_offset']/1000:+.2f} 秒" if t.get('lyric_offset') else ''
+            if t.get('lyric_review'):extra+=f" · {len(t['lyric_review'])} 句建议试听"
             self.srt_label.setText(origin+extra if t['subtitle']
-                                   else '点「一键对歌词」，自动找词并跟着人声对齐' if stage.needs_lyrics(t) else '原画不烧字幕')
-            self.srt_label.setToolTip(t['subtitle'] or '先找本地同曲字幕，再查 LRCLIB，未命中时查网易云音乐。')
+                                   else '点「自动对词」，自动找词并跟着人声对齐' if stage.needs_lyrics(t) else '原画不烧字幕')
+            self.srt_label.setToolTip(t['subtitle'] or '先找本地同曲字幕，再查 LRCLIB，实唱不匹配时尝试网易云音乐。')
             self.lyric_edit.setVisible(bool(t['subtitle']))
             self.restore_lyrics.setVisible(bool(t.get('previous_lyrics')))
             self.srt_nudge.setVisible(bool(t['subtitle']))
@@ -1353,15 +1353,6 @@ class ToolHost(QMainWindow,Production):
         self.limit=min(self.t['duration'],b+1500) if end else min(b,a+8000)
         self.play_preview()
 
-    def pick_srt(self):
-        f=QFileDialog.getOpenFileName(self,'导入原片时间轴','','字幕 (*.srt)')[0]
-        if f:
-            try:
-                c.subtitles(f)
-                self.update_task(transcript=f,candidates=self.t.get('music',[]),
-                                 message='已关联 SRT，请重新选曲。时间以整场录播为准。')
-            except Exception as e:self.warn(str(e))
-
     def transcribe(self):
         self.run('正在本机运行 Whisper，长录播可能需要较长时间…',lambda p:c.transcribe(self.t,p),
                  lambda f:self.update_task(transcript=f,candidates=self.t.get('music',[]),
@@ -1516,7 +1507,7 @@ class ToolHost(QMainWindow,Production):
     def scan(self):
         try:
             selection.ensure_source(self.t)
-            if not self.t['transcript']:raise ValueError('请先本地转写或导入字幕。')
+            if not self.t['transcript']:raise ValueError('请先在本机转写录播。')
             groups=ai.batches(self.t)
         except Exception as e:return self.warn(str(e))
         if c.auto_services(self) or ask(self,'DeepSeek 选曲',f'将发送带时间戳的字幕文本，共 {len(groups)} 次请求，可能计费。不会发送音视频。继续？'):
@@ -1638,7 +1629,7 @@ class ToolHost(QMainWindow,Production):
         root=t['kind']=='recording'
         targets=[t['candidates'][i] for i in self.checked_indices() if not t['candidates'][i].get('original')] if root else [t]
         if not targets or not root and t['song']:return
-        if not t['transcript']:return self.warn('需要原片字幕。请先在录播里转写或导入 SRT。')
+        if not t['transcript']:return self.warn('需要原片字幕。请先在录播里用 Whisper 转写。')
         try:
             selection.ensure_source(t)
             groups=selection.evidence(targets,c.subtitles(t['transcript']))
@@ -1865,24 +1856,6 @@ class ToolHost(QMainWindow,Production):
         except (OSError,ValueError) as e:return self.warn(str(e))
         self.stage_change(**changes)
         self.say('已恢复上一版歌词，点「试听调整」检查。')
-
-    def clip_srt(self):
-        t=self.t
-        folder=design.project_dir(t,Path(self.cfg['output'])/c.safe_name(t['artist']) if t['artist'] else Path(self.cfg['output']))
-        if t['song']:
-            try:folder=folder/c.safe_name(t['song'])
-            except ValueError:pass
-        start=t['subtitle'] or (str(folder) if folder.is_dir() else t['folder'])
-        path=QFileDialog.getOpenFileName(self,'导入单曲字幕（时间从切点开始，可双语）',start,'字幕 (*.srt *.lrc)')[0]
-        if not path:return
-        try:
-            if Path(path).suffix.lower()=='.lrc':
-                if self.times():return self.auto_time(songbook.lrc(Path(path).read_text(encoding='utf-8-sig')),'导入 LRC',reference=path,manual=True)
-                return
-            c.subtitles(path)
-        except Exception as e:return self.warn(str(e))
-        self.stage_change(subtitle=path,lyric_offset=0,lyric_key=None,lyric_stamp=None,lyric_review=[],
-                          previous_lyrics=songbook.previous(t),lyric_origin='已导入 · '+Path(path).stem[:12])
 
     def render_sample(self):
         if not self.times():return

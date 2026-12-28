@@ -3,7 +3,7 @@ import copy
 from pathlib import Path
 
 from PySide6.QtCore import QThread
-from PySide6.QtWidgets import QInputDialog, QFileDialog
+from PySide6.QtWidgets import QInputDialog
 from songcut_agent.direction import MODES, COUNTS, DIRECTION, validate_direction
 
 from . import agent_intro as intro
@@ -44,9 +44,7 @@ def current(t):
 
 
 def has_lyrics(t):
-    path = t.get('subtitle')
-    return bool(path and Path(path).is_file() and (not t.get('transcript')
-                or Path(path).resolve()!=Path(t['transcript']).resolve()))
+    return songbook.available(t)
 
 
 def clip_status(t, cfg):
@@ -62,7 +60,7 @@ def clip_status(t, cfg):
                    已有正片背景=background, 需要歌词=stage.needs_lyrics(t),
                    已判断前置=intro.decided(t), 手动前置=intro.manual(t), 精彩前置=bool(t.get('intro_enabled')),
                    已有单曲字幕=subtitle, 已校对歌词=bool(subtitle and t.get('lyric_key')))
-    tools = ['review_lyrics']
+    tools = ['review_lyrics'] if editable else []
     if editable and not intro.manual(t) and not intro.decided(t):
         tools.append('auto_intro')
     if t['song'] and editable and not rows and not current(t):
@@ -94,7 +92,7 @@ def plan_text(t):
     if t['video_mode']==c.STAGE and not Path(stage.scene(t)).is_file():
         lines.append('需选择正片背景，或说“生成背景”制作无人场景。')
     if stage.needs_lyrics(t) and not has_lyrics(t):
-        lines.append('小样前请“核对歌词时间轴”并保存单曲字幕。')
+        lines.append('制作小样前将自动查找歌词并按实唱校准。')
     lines.extend(a+' · '+b for a,b in zip(('开端','转折','结局'), plan['story']))
     rows = scenes.boards(t)
     for n, r in enumerate(rows, 1):
@@ -191,7 +189,7 @@ def plan_video(host, goal, *, local_only=False):
                        形象生图授权=art, 主播偏好=preferred, 已有单曲字幕=is_clip, 已有正片背景=background,
                        有授权参考图=bool(reference(request,cfg)), 手动前置=intro.manual(request), 音频分析=facts,
                        时长毫秒=request['end']-request['start'], 备注=notes, 片段语境=lines, allowed=allowed)
-        guide = DIRECTION
+        guide = DIRECTION+'\n需要歌词的形式会自动找词校时，不要因为当前无字幕就排除。'
         if art:
             guide += '\n仅插画形式需遵守以下分镜规则。'+sd.plan_rule(request)
             for code,count in COUNTS.items():
@@ -314,19 +312,4 @@ def replace_cover(host, instruction=''):
 
 
 def review_lyrics(host):
-    t = host.t
-    if t.get('subtitle') and Path(t['subtitle']).is_file():
-        if t.get('transcript') and Path(t['transcript']).resolve()==Path(t['subtitle']).resolve():
-            host.reply = '当前文件是整场转写，请先导入从单曲起点计时的字幕。'
-            return
-        host.retime()
-        return
-    if not c.auto_services(host) and not ask(host,'导入歌词时间轴','还没有可用单曲字幕。选择本机 SRT 或 LRC，按演唱校准后试听，保存前不更改原字幕。继续？'):
-        host.reply = '已取消，未更改歌词。'
-        return
-    path = QFileDialog.getOpenFileName(host,'核对单曲歌词时间轴','','单曲字幕 (*.srt *.lrc)')[0]
-    if path:
-        if t.get('transcript') and Path(t['transcript']).resolve()==Path(path).resolve():
-            raise ValueError('请导入单曲字幕，不能使用整场转写。')
-        rows = songbook.lrc(Path(path).read_text(encoding='utf-8-sig')) if path.lower().endswith('.lrc') else c.subtitles(path)
-        host.auto_time(rows,'本机单曲字幕',reference=path,manual=True)
+    host.sync_lyrics()

@@ -33,7 +33,7 @@ class AutoPolicyTests(unittest.TestCase):
         tools = ["cover","plan_video","review_lyrics","draw_board","sample"]
         ctx = {"需要歌词":True,"缺图数":3}
         step = loop.start("自动歌切",ctx,tools=tools)
-        for tool in ["plan_video","draw_board","review_lyrics","sample","cover"]:
+        for tool in ["plan_video","review_lyrics","draw_board","sample","cover"]:
             self.assertEqual(step.action,tool)
             tools.remove(tool)
             if tool=="draw_board":ctx["缺图数"]=0

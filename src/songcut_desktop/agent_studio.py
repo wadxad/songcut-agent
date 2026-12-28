@@ -166,6 +166,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         self.automatic_plan = False
         self.focus_number = None
         self.auto_queue = []
+        self.lyric_skips = []
         self.auto_batch = False
         self.step = None
         self.reply = ''
@@ -281,6 +282,11 @@ class AgentStudio(PlannerMixin, ToolHost):
                 error += '\n'+message
             else:
                 self.reply += '\n'+message
+        if getattr(self,'lyric_skips',None):
+            note = '以下单曲的歌词待核，已保留项目和素材。\n'+'、'.join(self.lyric_skips)
+            if error:error += '\n'+note
+            else:self.reply += '\n'+note
+            self.lyric_skips = []
         self.auto_batch = self.automatic_plan = False
         if not self.chatting():
             self.chat.running(False)
@@ -428,7 +434,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         if not (deep or fingerprint_count or can_check_lyrics or fallback):
             if self.plan_loop:
                 self.plan_unavailable = '无可用识曲线索，保留原歌名'
-            self.reply = f'找到 {len(indices)} 段待核歌名，暂时没有可用的识曲线索。请运行Songcut.cmd 准备 Node，或发送“录播选曲”转写、导入原片字幕并配置 DeepSeek。未联网识曲。'
+            self.reply = f'找到 {len(indices)} 段待核歌名，暂时没有可用的识曲线索。请运行Songcut.cmd 准备 Node，或发送“录播选曲”在本机转写并配置 DeepSeek。未联网识曲。'
             return
         if not c.auto_services(self) and not ask(self,'重新识别未核实歌名','\n\n'.join(notes)+'\n\n确认联网复核？'):
             self.reply = '已取消，未联网识曲，原有歌名和切点已保留。'
@@ -985,14 +991,17 @@ class AgentStudio(PlannerMixin, ToolHost):
                 self.storyboard()
                 self.reply = '当前分镜可在“查看分镜”中继续编辑。'
                 return
-            if action=='review_lyrics':
-                return direction.review_lyrics(self)
+            if action in ('review_lyrics','lyrics','find_lyrics'):
+                if self.choose_artist():
+                    if action=='find_lyrics':return self.lyric_library(fresh=True)
+                    return direction.review_lyrics(self)
+                return
             if action=='raw':
                 return self.raw_export()
-            if action in ('export','sample','background','lyrics'):
+            if action in ('export','sample','background'):
                 if self.choose_artist():
                     return {'export':self.export,'sample':self.render_sample,
-                            'background':self.draw_scene,'lyrics':self.sync_lyrics}[action]()
+                            'background':self.draw_scene}[action]()
                 return
         if action in ('check','publish'):
             return self.prepare_post(action=='publish')

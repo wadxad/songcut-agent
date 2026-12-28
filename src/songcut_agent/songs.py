@@ -13,7 +13,7 @@ LABELS = {'count_candidates':'统计候选', 'show_candidates':'展示选歌列�
           'polish':'智能精修', 'repair_speech':'处理单曲插话',
           'plan_video':'规划歌切形式和分镜', 'draw_board':'补画分镜',
           'auto_intro':'判断精彩前置', 'background':'准备正片背景',
-          'review_lyrics':'核对歌词时间轴', 'replace_cover':'更换封面',
+          'review_lyrics':'自动匹配歌词和时间轴', 'replace_cover':'更换封面',
           'sample':'制作小样', 'export':'导出正片', 'titles':'生成标题',
           'cover':'准备封面', 'check':'投稿预检'}
 SCHEMAS = {name: () for name in LABELS}
@@ -46,7 +46,7 @@ sample 制作小样，export 导出，titles 拟标题待用户选，cover 准�
 已有形式仅需判断精彩前置时用 auto_intro，保留手动选择。不要为此前置重做分镜或封面。
 常规歌切缺正片背景且要求制作时可用 background 准备无人背景。PV、MV、OP 需要分镜原画。
 要求制作画面时再用 draw_board 补缺图，文字方案阶段不要画。需要封面时再用 cover，已有封面只在用户要求换时用 replace_cover。
-review_lyrics 用于核对或导入本机歌词时间轴，需要用户试听保存。需要歌词且无单曲字幕时先完成画面再核对字幕。
+review_lyrics 自动查找歌词、按实唱选版本、校准并保存，无需用户提供字幕文件。单曲制作需要歌词且无单曲字幕时，先调用它再画图。
 只要求换封面或校时，就只做对应的一项然后结束，不得擅自重做其他部分。取消或缺少授权时停下。
 除上述筛选及复核参数外 args 必须为空对象。缺少必要信息、需要用户选择标题或声明时用 ask。
 只能准备到预检，上传需用户另发“发布视频”并确认。不要虚构执行结果、发布状态或文件。"""

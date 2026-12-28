@@ -81,6 +81,7 @@ ACTIONS = {
     '导出正片': 'export', '导出视频': 'export', '导出': 'export', '制作歌切': 'make',
     '做歌切': 'make', '原画导出': 'raw', '播放成片': 'play', '预览成片': 'play',
     '生成背景': 'background', '一键对歌词': 'lyrics', '对歌词': 'lyrics',
+    '自动对词':'review_lyrics','自动找歌词':'review_lyrics','自动对歌词':'review_lyrics','重新找歌词':'find_lyrics',
     '核对歌词时间轴':'review_lyrics', '校对歌词时间轴':'review_lyrics', '核对歌词':'review_lyrics',
     '换个封面':'replace_cover', '换封面':'replace_cover', '更换封面':'replace_cover', '重画封面':'redraw_cover',
     '规划歌切形式':'plan_video', '自主选形式':'plan_video', '查看歌切方案':'direction',
@@ -353,7 +354,7 @@ HELP = """导入录播后可以说
 成片设置（制作时默认自动去除停唱插话）　·　处理插话（手动对比试听，另建副本）
 自主制作歌切　·　规划歌切形式　·　查看分镜　·　补画分镜
 自动判断精彩前置　·　开启精彩前置　·　关闭精彩前置　·　调整精彩前置
-换个封面　·　核对歌词时间轴
+换个封面　·　自动对词
 主播：示例主播　·　原唱：歌手名　·　歌名：曲名
 制作小样　·　原画导出　·　播放成片
 生成标题　·　用第 1 个标题　·　选择封面

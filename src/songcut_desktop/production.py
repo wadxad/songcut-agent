@@ -11,7 +11,7 @@ from . import stage
 from . import sound
 from . import scenes
 from . import songbook
-from . import lyric_sync
+from . import auto_lyrics
 from .lyric_ui import Audition
 from . import providers as ai
 from . import kling
@@ -311,78 +311,72 @@ class Production:
             break
 
     def prepare_lyrics(self,resume):
-        t=self.t
-        if not stage.needs_lyrics(t) or (t.get('subtitle') and Path(t['subtitle']).is_file()):return True
-        saved=songbook.confirmed(t,self.tasks)
-        if saved:
-            self.stage_change(**saved)
-            return True
+        if not stage.needs_lyrics(self.t) or songbook.available(self.t):return True
         self.lyric_library(resume)
         return False
 
     def sync_lyrics(self):
-        if self.t and self.t.get('subtitle') and Path(self.t['subtitle']).is_file():
-            return self.retime()
-        self.lyric_library(quick=True)
+        self.lyric_library(current=songbook.available(self.t))
 
-    def lyric_library(self,resume=None,quick=False):
-        if not self.require_song() or not self.times():return
+    def lyric_library(self,resume=None,*,current=False,fresh=False):
+        self.lyrics_pending=False
+        if self.busy or not self.t or not self.require_song() or not self.times():return
         t=self.t
-        def select(results,local=False):
-            if quick and results and (len(results)==1 or results[0][0][0]>=3 and
-                                      results[0][0][0]>max(v[0][0] for v in results[1:])):
-                best=results[0]
-                return self.auto_time(best[2],'本地同曲' if local else best[4],resume=resume,
-                                      reference=best[4] if local else None,manual=True)
-            options=[f'{i+1}. {v[1]}' for i,v in enumerate(results)]
-            if local:options.append('改用在线歌词库查找同步歌词…')
-            chosen,ok=QInputDialog.getItem(self,'选择歌词版本',
-                f"《{t['song']}》  原唱 {t['original'] or '未确认'}\n选好版本后自动校准时间。匹配可靠时将另存并使用，已有字幕会先让你确认。",options,0,False)
-            if not ok:return
-            index=options.index(chosen)
-            if index==len(results):return online()
-            item=results[index]
-            source='本地同曲' if local else item[4]
-            self.auto_time(item[2],source,resume=resume,reference=item[4] if local else None,manual=quick)
-        def online():
-            if not c.auto_services(self) and not ask(self,'查询同步歌词','先用歌名、原唱、专辑和时长查 LRCLIB。没有匹配时，用歌名查询网易云音乐并按曲目编号获取文字时间轴。录播、音频和转写留在本机。继续？'):return
-            self.run('正在查同步歌词并比对本场唱句…',lambda _:songbook.find(t,fallback=True),select)
-        root=cover_design.project_dir(t)
-        if not root:return online()
-        self.run('正在查找本机同曲字幕…',lambda _:songbook.history(t,root),
-                 lambda local:select(local,True) if local else online())
-
-    def retime(self):
-        t=self.t
-        if not t or not t.get('subtitle') or not self.times():return
-        try:
-            delta=t.get('lyric_offset',0)
-            rows=[[a+delta,b+delta,s] for a,b,s in c.subtitles(t['subtitle'])]
-        except (OSError,ValueError) as e:return self.warn(str(e))
-        self.auto_time(rows,'单曲字幕',reference=t['subtitle'] if not delta else None,manual=True)
-
-    def auto_time(self,rows,source,*,resume=None,reference=None,manual=False):
-        t=self.t
-        if not t or self.busy or t['locked']:return
-        request=copy.deepcopy(t)
-        def work(report):
-            return lyric_sync.synchronize(request,rows,songbook.evidence(request),report,reference)
-        def done(result):
-            if self.t is not t or songbook.signature(request)!=songbook.signature(t):
-                return self.warn('切点或单曲已改变，请重新校准。')
-            if not result.rows:return self.warn('歌词全部在切点外，请换一个版本。原字幕仍保留。')
-            detail=result.detail
-            if result.omitted:detail+=f'。切点外有 {result.omitted} 行未计入'
-            origin=source+(' · 自动校准' if result.matched else ' · 手动校对')
-            if result.ready and not manual and not t.get('subtitle') and not t.get('video') and t.get('original'):
-                path=songbook.store(t,result.rows,self.cfg)
-                self.stage_change(**songbook.reviewed(t,path,origin))
-                self.say(detail+'。可直接生成小样，原文件已保留。')
+        if t.get('video') or t.get('check'):
+            self.reply='已有成片或预检资料，已保留现有歌词和成片。'
+            self.say(self.reply)
+            return
+        if not current and not fresh:
+            saved=songbook.confirmed(t,self.tasks)
+            if saved:
+                self.stage_change(**saved,lyric_review=[],previous_lyrics=songbook.previous(t))
+                self.say('已复用同一录播、切点和歌曲的校准歌词。')
                 if resume:resume()
                 return
-            self.edit_lyrics(result.rows,origin=origin,resume=resume,detail=detail,
-                             review=result.review,calibrated=bool(result.matched),audition=True)
-        self.run('正在本机自动校准歌词…',work,done,cancellable=True)
+        request=copy.deepcopy(t)
+        tasks=[copy.deepcopy(v) for v in self.tasks if v is not t and v.get('subtitle')]
+        root=cover_design.project_dir(t)
+        def state(item):
+            return (songbook.signature(item),item.get('album'),item.get('subtitle'),
+                    item.get('lyric_offset'),item.get('transcript'),item.get('source'),
+                    item.get('sample'),item.get('video'),item.get('check'))
+        original=songbook.previous(request)
+        def start(online,remote_only=False):
+            def work(report):
+                result=auto_lyrics.choose(request,root,tasks,report,online=online,
+                                          current=current,remote_only=remote_only)
+                report('已核对歌词版本和时间范围。')
+                return result
+            def done(value):
+                if (self.t is not t or t['locked'] or self.loading or state(t)!=state(request)
+                        or original!=songbook.previous(t) or c.stamp(t['source'])!=request['identity']):
+                    raise ValueError('歌曲、切点或文件已变更，未应用本次歌词。')
+                if self.worker.isInterruptionRequested() or (getattr(self,'plan_loop',None) and self.plan_cancelled):
+                    raise ValueError('已停止自动对词，原歌词已保留。')
+                match,reason=value
+                if not match:
+                    if not current and not online:
+                        if ask(self,'查询同步歌词','本地未匹配。允许向 LRCLIB 和网易云音乐查询歌名、原唱、专辑与时长？音频和转写留在本机。'):
+                            return start(True,True)
+                        self.reply='已取消在线找词，未改动原歌词。'
+                    else:
+                        self.lyrics_pending=True
+                        self.reply=f"《{t['song']}》歌词待核。"+reason+' 已保留项目和已有素材。'
+                    self.say(self.reply)
+                    return
+                result=match.result
+                path=songbook.store(t,result.rows,self.cfg)
+                values=songbook.reviewed(t,path,match.origin+' · 自动校准')
+                values['lyric_review']=result.review
+                self.stage_change(**values)
+                msg=f"《{t['song']}》已保存 {len(result.rows)} 句歌词。{match.origin}，{result.detail}。"
+                if result.review:
+                    msg+=f'\n{len(result.review)} 句建议试听，已在「试听调整」中标黄。'
+                self.say(msg)
+                if resume:resume()
+                else:self.reply=msg
+            self.run('正在自动匹配歌词和演唱时间…',work,done,cancellable=True)
+        start(c.auto_services(self))
 
     def edit_lyrics(self,rows=None,*,origin='',resume=None,detail='',review=None,calibrated=False,audition=False):
         t=self.t
@@ -391,7 +385,7 @@ class Production:
         existing=rows is None
         try:rows=stage.lyrics(t) if existing else rows
         except Exception as e:return self.warn(str(e))
-        if not rows:return self.warn('没有可用的时间轴，请查找同步歌词或导入带时间的字幕。')
+        if not rows:return self.warn('没有可用的时间轴，请重新自动对词。')
         if existing and t.get('lyric_review') and t.get('lyric_key')==songbook.signature(t):
             review=[i for i in t['lyric_review'] if 0<=i<len(rows)]
             detail='黄色行按附近唱句和人声推算，点「下一处待听」可依次核对。'
@@ -415,7 +409,7 @@ class Production:
                 if not 0<=a<b<=t['end']-t['start'] or (values and a<values[-1][1]):
                     raise ValueError(f'请核对第 {i+1} 行的起止时间，唱句不可重叠。')
                 values.append([a,b,(top+'\n'+bottom).strip()])
-            if not values:raise ValueError('请先导入或输入歌词。')
+            if not values:raise ValueError('请至少保留一句歌词。')
             return values
         def insert():
             index=grid.currentRow()+1 if grid.currentRow()>=0 else grid.rowCount()

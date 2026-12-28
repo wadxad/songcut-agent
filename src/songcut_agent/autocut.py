@@ -32,13 +32,18 @@ def clip_policy(request):
     # The video director decides the creative details. Enforce dependencies
     # locally so the model cannot skip approvals or decide to publish.
     tools, state = request["tools"], request["context"]
-    for name in ("plan_video", "auto_intro", "draw_board", "background"):
+    for name in ("plan_video", "auto_intro"):
+        if name in tools:
+            return {"tool":name}
+    if state.get("需要歌词") and not state.get("已有单曲字幕"):
+        if "review_lyrics" in tools:
+            return {"tool":"review_lyrics"}
+        return {"tool":"ask","message":"歌词尚未可靠匹配，本曲保留，稍后可以重试。"}
+    for name in ("draw_board", "background"):
         if name in tools:
             return {"tool":name}
     if state.get("缺图数"):
         return {"tool":"ask","message":"分镜还缺图，请检查主播授权与参考图，或手动补图。"}
-    if state.get("需要歌词") and not state.get("已有单曲字幕") and "review_lyrics" in tools:
-        return {"tool":"review_lyrics"}
     if "sample" in tools:
         return {"tool":"sample"}
     if not state.get("已有小样"):
