@@ -202,7 +202,11 @@ class AgentStudio(PlannerMixin, ToolHost):
                     and c.re.search(candidate_commands.CHECKED,text)):
                 command=('scope_help',None)
             if not command and self.t and self.t['kind']=='recording':
-                command=candidate_commands.contextual(self,text)
+                # A failed ID lookup must not become a recording-wide planning request.
+                if c.re.search(r'\d',text) and candidate_commands.RECHECK_HINT.search(text):
+                    command=('number_help',None)
+                else:
+                    command=candidate_commands.contextual(self,text)
             if not approved and self.t and self.t['kind']=='recording' and (not command or command[0]=='set' and command[1][0]=='song'):
                 command = title_review.follow_up(self,text) or command
             self.title_focus = None
@@ -802,6 +806,9 @@ class AgentStudio(PlannerMixin, ToolHost):
             return candidate_commands.start(self,arg)
         if action=='understand_scope':
             return candidate_commands.understand(self,arg)
+        if action=='number_help':
+            self.reply='未执行识曲或精修。请按候选原编号指定范围，例如“06重新识曲”或“06、07重新识曲”。'
+            return
         if action=='scope_help':
             self.show_candidates=bool(t['candidates'])
             picker=self.chat.picker

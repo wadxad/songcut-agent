@@ -125,6 +125,25 @@ RECHECK = r'(?:重(?:新|来)?|再|再重新|从新|换个位置再?|再帮我)?
 WRONG = r'(?:被?识别|认|搞|写|听|猜|标|判断|弄)?(?:错(?:误|了)?|不(?:对|准|正确)|有误|有问题)(?:了)?'
 
 
+def short_recheck(text):
+    """Accept a bare table ID only in an unambiguous song lookup, never a timestamp."""
+    from . import candidate_commands as commands
+    s=re.sub(r'\s+','',text).rstrip('。！!')
+    s=re.sub(r'[,，]?(?:别动其[他它]的?|(?:不|别|不用|不要)(?:改切点|动切点|调整切点|精修|重新分段))$','',s)
+    if len(s)>300 or commands.NEGATIVE.search(s):
+        return
+    # Do not strip digits from song names or join two space-separated IDs.
+    if re.search(r'\d\s+\d',text):
+        return
+    action=rf'(?:{commands.TITLE})?{commands.RETRY}(?:的?{commands.TITLE}|歌曲|歌)?'
+    prefix=r'(?:只|仅|帮我|麻烦|请|给我|把|将|对|就|先)*'
+    number=r'(?:第|编号|候选|#)?(\d{1,6})(?:号|段|首)?'
+    match=(re.fullmatch(rf'{prefix}{number}(?:的|这首歌?|这段)?[,，、]?{prefix}{action}[吧呀啊]?',s)
+           or re.fullmatch(rf'{prefix}{action}[,，、]?{number}(?:的?{commands.TITLE}|这首歌?|这段)?[吧呀啊]?',s))
+    if match and (commands.RECHECK_HINT.search(s) or re.search('再查|换个位置再?查|重新查|辨认',s)):
+        return ordinal(match[1]),'retry',''
+
+
 def title_request(text, *, follow=False):
     """Bind explicit candidate numbers locally before planning or applying any filters."""
     s=text.strip().rstrip('。！!').strip()
@@ -221,7 +240,7 @@ def parse(text):
     scoped=candidate_commands.parse(s)
     if scoped:
         return 'candidate_scope',scoped
-    target = title_request(s)
+    target = short_recheck(s) or title_request(s)
     if target:
         return 'title_target',target
     m = re.fullmatch(r'(' + '|'.join(FIELDS) + r')\s*(?:[:：=]|改为|设为|是|叫|\s)\s*(.+)', s)
@@ -318,7 +337,7 @@ HELP = """导入录播后可以说
 自动歌切　·　分段、识曲补查、复核，选歌后建项目并准备小样
 智能精修　·　合并第1、2段　·　撤销智能精修
 帮我挑歌，让我选　·　选第 1、3 首建项目
-第二首重新识别歌名　·　第2首改成《正确歌名》
+06重新识曲　·　第二首重新识别歌名　·　第2首改成《正确歌名》
 重新识别未核实歌名片段
 试听第2首　·　双击候选或说“调整第2首”　·　第2首开头提前2秒　·　撤销调整
 勾选推荐　·　勾选第2、4首　·　清空勾选　·　勾选后发送“建立项目”

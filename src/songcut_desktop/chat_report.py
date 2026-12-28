@@ -76,6 +76,26 @@ def report(text):
     lines = text.splitlines()
     if not lines:
         return Report(text)
+    if lines[0]=='复核待定歌名已完成。' and len(lines)>1 and _RECHECK.match(lines[1]):
+        lines=lines[1:]
+    if len(lines)>2 and (one:=re.fullmatch(r"仅复核第 (\d+) 首，本次采样 (\d+) 处。",lines[1])):
+        number, samples = one.groups()
+        body=[f"## {number.zfill(2)}　·　单曲识别"]
+        outcome=next((line for line in lines[2:] if line.startswith((
+            "不同位置命中了","新线索指向","新证据仍指向","新证据不足"))),None)
+        if outcome:
+            if outcome.startswith('新证据仍指向'):
+                body.append('**'+lines[0].split(' · ',2)[-1]+'**　与原歌名一致')
+            elif outcome.startswith('新线索指向'):
+                body.append('**'+outcome.removeprefix('新线索指向')+'**')
+            elif outcome.startswith('不同位置命中了'):
+                body.append('**不同位置识别出不同歌名**，请展开核对。')
+            else:
+                body.append('**证据不足，暂时无法确认歌名。**')
+            status=next((s for s in lines if '已确认为《' in s),None)
+            body.append('> '+('歌名已更新' if status else '已保留原记录')+f'　·　采样 {samples} 处　·　切点未改')
+            body.extend(warnings(lines))
+            return Report('\n'.join(body), (("识曲明细",text),))
     header = _HEADER.match(lines[0])
     retry = _RECHECK.match(lines[0])
     if not header and not retry:

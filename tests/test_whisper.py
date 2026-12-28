@@ -11,6 +11,15 @@ from songcut_desktop import lyric_worker as worker
 
 
 class TranscriptionTests(unittest.TestCase):
+    def test_silent_decode_reports_for_cancellation(self):
+        import threading
+        seen=threading.Event()
+        def decode(*args):
+            self.assertTrue(seen.wait(2))
+        with patch.object(worker,"run",side_effect=decode), patch("builtins.print",side_effect=lambda *a,**k:seen.set()) as log:
+            worker.full_with_progress("in","model","out",interval=.02)
+        self.assertTrue(log.call_args.args[0].startswith("PROGRESS Whisper"))
+
     def test_multipart_utf8_tokens(self):
         data="测".encode()
         tokens=[(0,40,data[:1]),(40,80,data[1:]),(80,90,b" "),(90,150,b"ok")]

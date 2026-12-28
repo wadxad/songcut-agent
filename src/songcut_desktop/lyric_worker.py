@@ -6,6 +6,7 @@ import codecs
 import os
 import re
 import subprocess
+import threading
 
 
 def load_builtin(weights):
@@ -179,8 +180,26 @@ def excerpts(audio,weights,manifest,output):
     output.write_text(json.dumps(result,ensure_ascii=False),encoding='utf8')
 
 
+def full_with_progress(audio, weights, output, interval=2):
+    # Long transcriptions may emit no output until the whole recording is done.
+    # Keep the desktop's cancellation check active even during a silent decode.
+    finished = threading.Event()
+    def tick():
+        elapsed = 0
+        while not finished.wait(interval):
+            elapsed += interval
+            print(f"PROGRESS Whisper 正在本机转写 · {int(elapsed)} 秒", flush=True)
+    timer = threading.Thread(target=tick, daemon=True)
+    timer.start()
+    try:
+        run(audio, weights, output)
+    finally:
+        finished.set()
+        timer.join()
+
+
 if __name__ == "__main__":
     if len(sys.argv)==5:
         excerpts(sys.argv[1],sys.argv[2],sys.argv[3],Path(sys.argv[4]))
     else:
-        run(sys.argv[1],sys.argv[2],Path(sys.argv[3]))
+        full_with_progress(sys.argv[1],sys.argv[2],Path(sys.argv[3]))

@@ -621,6 +621,37 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(w.chat.picker.selected(),[2,4])
             self.assertEqual([n+1 for n,p in enumerate(t['candidates']) if p['song']=='新歌名'],[2,4])
 
+    def test_zero_padded_recheck_only_hits_requested_song(self):
+        from songcut_desktop import agent,recognition,title_review,chat_report
+        for phrase in ('06重新识曲','06重查','06 重新识别歌名','重新识曲 06','06号重新识曲',
+                       '帮我把06这首重新识曲','06重新识曲，别动其他的','06重新识曲，不要动切点'):
+            self.assertEqual(agent.parse(phrase),('title_target',(6,'retry','')),phrase)
+        for phrase in ('06、07重新识曲','06 07重新识曲','06和07重新识曲'):
+            self.assertEqual(agent.parse(phrase)[0],'candidate_scope')
+        w,t,parts=self.dispute()
+        w.cfg['auto_services']=True
+        self.submit_wait(w,'候选歌曲')
+        w.chat.picker.restore_selection([2,4])
+        with patch.object(w,'start_plan') as plan, patch.object(w,'local_music') as scan, \
+                patch.object(title_review,'ask',return_value=True), \
+                patch.object(recognition,'fingerprint',return_value=dict(song='新歌名',artist='')) as fp:
+            for text in ('06重新识曲吗','不要06重新识曲','00:06重新识曲','06重新识曲还是精修','00重查','99重新识曲'):
+                self.submit_wait(w,text)
+            fp.assert_not_called()
+            answer=self.submit_wait(w,'06重新识曲')
+            plan.assert_not_called()
+            scan.assert_not_called()
+        self.assertIn('仅复核第 6 首',answer)
+        self.assertEqual([i for i,p in enumerate(t['candidates']) if p!=parts[i]],[5])
+        self.assertTrue(fp.called)
+        self.assertTrue(all(parts[5]['start']<=x.args[1]<=parts[5]['end']-12000 for x in fp.call_args_list))
+        self.assertEqual(w.chat.picker.selected(),[2,4])
+        self.assertEqual(w.chat.picker.songs.currentItem().text(0),'06')
+        report=chat_report.report(answer)
+        self.assertIn('新歌名',report.markdown)
+        self.assertIn('歌名已更新',report.markdown)
+        self.assertEqual(report.sections[0][1],answer)
+
     def test_single_high_confidence_recheck_and_confirm(self):
         from songcut_desktop import recognition,title_review,autocut
         w,t,parts=self.dispute()

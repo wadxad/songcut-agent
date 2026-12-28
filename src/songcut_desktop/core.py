@@ -426,6 +426,8 @@ def run_whisper(model,audio,output,*,manifest=None,progress=None,timeout=300):
         if manifest is not None:
             args.append(manifest)
         run([*args,output],progress=progress,timeout=timeout)
+        if progress:
+            progress('Whisper 正在核对转写结果…')
     try:
         invoke(model)
     except (OSError,ValueError) as exc:
