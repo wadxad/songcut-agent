@@ -180,6 +180,7 @@ def apply(host,pic,path,generated):
         host.assign_cover(path,generated and path not in t.get('ai_covers',[]))
         return '成片和小样保持不变。'
     history=[list(pair) for pair in pic.history if pair[0]!=path]+[[pic.path,pic.generated]]
+    host.reset_render()
     if pic.key=='scene':
         if generated and path not in t.get('ai_backgrounds',[]):
             t.setdefault('ai_backgrounds',[]).append(path)
@@ -190,7 +191,6 @@ def apply(host,pic,path,generated):
     if generated:
         t['statement']='含AI生成内容'
     host.invalidate()
-    host.reset_render()
     host.update_task(message='画面已更新，旧文件保留。')
     return '旧文件保留。发送「制作小样」或「导出正片」可使用新画面。'
 

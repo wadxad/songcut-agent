@@ -8,7 +8,7 @@ from songcut_agent import SongcutAgent
 
 from . import agent
 from . import agent_direction as direction
-from . import agent_intro
+from . import agent_intro, render_history
 from . import audio_review
 from . import autocut
 from . import candidate_commands
@@ -790,6 +790,18 @@ class AgentStudio(PlannerMixin, ToolHost):
             self.go_parent()
             self.reply = agent.summary(self.t)
             return
+        if action=='render_history':
+            self.reply=render_history.describe(t)
+            return
+        if action=='play_history':
+            key,number=arg
+            rows=t.get('render_history',[])
+            if not 1<=number<=len(rows) or not render_history.available(rows[number-1],key):
+                self.reply='这个编号没有可用的对应文件，请发送「查看历史成片」。'
+                return
+            self.open_media(rows[number-1][key])
+            self.reply='已请求播放历史'+('小样' if key=='sample' else '成片')+f' {number:02}，当前项目保持不变。'
+            return
         if action=='play_speech':
             from PySide6.QtCore import QUrl
             from PySide6.QtGui import QDesktopServices
@@ -985,6 +997,22 @@ class AgentStudio(PlannerMixin, ToolHost):
             self.reply = '请先从录播里选一首歌。\n'+agent.candidates(t)
             return
         if t['kind']=='clip':
+            if action=='restore_mode':
+                if t['video_mode']==arg and (t.get('video') or t.get('sample')):
+                    self.reply='已在使用'+arg+'。'
+                elif t.get('video') and not t.get('rendered_mode'):
+                    self.reply='已保留手动关联的成片。可以发送「查看历史成片」。'
+                elif not render_history.matching(t,arg):
+                    self.reply='没有与当前切点、素材和设置一致的「'+arg+'」版本。已保留当前项目，可说「查看历史成片」。'
+                elif t['video_mode']==arg:
+                    self.reply=render_history.reconnect(t)
+                    self.persist()
+                    self.summary()
+                else:
+                    self.set_field('video_mode',arg)
+                    if t.get('video') or t.get('sample'):
+                        self.reply=t['message']+'\n'+agent.summary(t)
+                return
             if action=='production_settings':
                 self.production_settings()
                 if t.get('speech'):

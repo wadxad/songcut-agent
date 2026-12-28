@@ -133,9 +133,11 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
     else:
         pics = pictures.items(t)
         step = production(t,pics,cfg)
+        if t.get('render_history') and not t.get('video') and not t['locked']:
+            step=Guide(step.stage+' · 有历史版本', (*step.commands[:2],'查看历史成片'),step.placeholder)
         workflow = step.commands
         current = next((p for p in pics if p.key==picture), pics[0] if pics else None)
-        actions = []
+        actions = ['查看历史成片'] if t.get('render_history') else []
         if t['locked']:
             actions += ['项目进度','投稿核验']
             if c.can_release(t):

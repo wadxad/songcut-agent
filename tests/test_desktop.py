@@ -79,6 +79,131 @@ class DesktopTests(unittest.TestCase):
         w.conversation()
         return root,clips
 
+    def rendered_clip(self):
+        c=self.core
+        w=self.window()
+        src=self.folder/'source.flv'
+        video=self.folder/'final.mkv'
+        sample=self.folder/'sample.mp4'
+        for path in (src,video,sample):
+            path.write_bytes(path.name.encode())
+        t=c.task(kind='clip',artist='演唱者',song='晴天',source=str(src),identity=c.stamp(src),
+                 start=10,end=8000,duration=12000,video_mode=c.PV,rendered_mode=c.PV,
+                 video=str(video),sample=str(sample),intro_preview=[40,100],folder=str(self.folder),
+                 title='已选标题',state='待预检')
+        w.new(t)
+        w.conversation()
+        return w,t
+
+    def test_pv_round_trip_history_and_playback(self):
+        import json
+        c=self.core
+        w,t=self.rendered_clip()
+        before=dict(t)
+        t.update(check={'ok':True},snap={'posted':False})
+        w.render_mode.setCurrentText(c.STAGE)
+        w.conversation()
+        self.assertFalse(t['video'] or t['sample'] or t['folder'])
+        self.assertNotIn('check',t)
+        self.assertIn('查看历史成片',w.chat.command_list[:3])
+        w.request('查看历史成片')
+        self.assertIn(c.PV,w.reply)
+        with patch.object(w,'open_media') as play:
+            w.request('播放历史成片1')
+            play.assert_called_once_with(before['video'])
+            w.request('播放历史小样1')
+            play.assert_called_with(before['sample'])
+            w.request('播放历史成片0')
+            self.assertEqual(play.call_count,2)
+            self.assertFalse(t['video'])
+        w.stage_change(stage_scene='new-background.png')
+        w.new(json.loads(json.dumps(dict(t,id='reopened'))))
+        w.conversation()
+        t=w.t
+        w.request('恢复多图插画 PV')
+        for key in ('video','sample','intro_preview','folder','video_mode','rendered_mode','state','title'):
+            self.assertEqual(t[key],before[key],key)
+        self.assertNotIn('snap',t)
+        self.assertEqual(t['stage_scene'],'new-background.png')
+        self.assertIn('播放成片',w.chat.command_list)
+        for _ in range(2):
+            w.render_mode.setCurrentText(c.STAGE)
+            w.render_mode.setCurrentText(c.PV)
+            self.assertEqual(t['video'],before['video'])
+            self.assertEqual(len(t['render_history']),1)
+
+    def test_default_settings_do_not_reset_legacy_output(self):
+        from PySide6.QtWidgets import QDialog
+        w,t=self.rendered_clip()
+        before=dict(t)
+        with patch.object(QDialog,'exec',return_value=QDialog.Accepted):
+            w.production_settings()
+        self.assertEqual(t,before)
+
+    def test_render_history_rejects_changed_inputs_and_outputs(self):
+        from songcut_desktop import render_history as history
+        c=self.core
+        w,t=self.rendered_clip()
+        old=dict(t)
+        w.stage_change(portrait=True)
+        self.assertFalse(t['video'] or t['sample'])
+        self.assertIsNone(history.matching(t,c.PV))
+        w.request('恢复PV')
+        self.assertFalse(t['video'])
+        t['portrait']=False
+        t['start']+=1
+        self.assertIsNone(history.matching(t,c.PV))
+        t['start']-=1
+        Path(old['video']).write_bytes(b'changed video')
+        w.request('恢复PV')
+        self.assertFalse(t['video'])
+        self.assertEqual(t['sample'],old['sample'])
+        self.assertEqual(t['state'],'待编辑')
+        Path(old['sample']).unlink()
+        self.assertIsNone(history.matching(t,c.PV))
+
+    def test_render_modified_before_switch_cannot_be_rebound(self):
+        from songcut_desktop import render_history as history
+        w,t=self.rendered_clip()
+        history.mark(t,'video')
+        history.mark(t,'sample')
+        Path(t['source']).write_bytes(b'changed source')
+        w.render_mode.setCurrentText(self.core.STAGE)
+        w.render_mode.setCurrentText(self.core.PV)
+        self.assertFalse(t['video'] or t['sample'])
+        self.assertTrue(history.available(t['render_history'][0],'video'))
+
+    def test_multiple_render_modes_keep_independent_outputs(self):
+        c=self.core
+        w,t=self.rendered_clip()
+        pv=t['video']
+        w.render_mode.setCurrentText(c.STAGE)
+        video=self.folder/'stage.mkv'
+        video.write_bytes(b'stage')
+        w.update_task(video=str(video),rendered_mode=c.STAGE,folder=str(self.folder))
+        w.render_mode.setCurrentText(c.PV)
+        self.assertEqual(t['video'],pv)
+        w.render_mode.setCurrentText(c.STAGE)
+        self.assertEqual(t['video'],str(video))
+        self.assertFalse(t.get('sample'))
+        self.assertEqual(len(t['render_history']),2)
+
+    def test_mode_wheel_and_locked_projects(self):
+        from PySide6.QtCore import Qt,QPoint,QPointF
+        from PySide6.QtGui import QWheelEvent
+        w,t=self.rendered_clip()
+        for box in (w.render_mode,w.mode):
+            event=QWheelEvent(QPointF(),QPointF(),QPoint(),QPoint(0,120),Qt.NoButton,
+                              Qt.NoModifier,Qt.NoScrollPhase,False)
+            box.wheelEvent(event)
+            self.assertFalse(event.isAccepted())
+            self.assertEqual(box.currentText(),self.core.PV)
+        t['locked']=True
+        w.request('恢复常规歌切')
+        self.assertTrue(t['video'])
+        self.assertEqual(t['video_mode'],self.core.PV)
+        self.assertNotIn('render_history',t)
+
     def test_markdown_history_and_disclosures(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest

@@ -68,7 +68,7 @@ ACTIONS = {
     '智能精修':'polish', '一键智能精修':'polish', '自主精修':'polish', '复听并精修':'polish',
     '撤销智能精修':'undo_polish', '撤销合并':'undo_polish', '撤销拆分':'undo_polish', '合并勾选片段':'join_parts',
     '处理插话':'repair_speech', '去除插话':'repair_speech', '消除中途说话':'repair_speech',
-    '成片设置':'production_settings',
+    '成片设置':'production_settings', '查看历史成片':'render_history', '历史成片':'render_history', '查看历史版本':'render_history',
     '消除说话声':'repair_speech', '去除说话声':'repair_speech', '剪掉中间聊天':'repair_speech',
     'CED 分段':'refine', 'CED分段':'refine', 'ced分段':'refine', 'CED 复查':'refine',
     '重新识别未核实歌名片段': 'retry_titles', '复核待定歌名': 'retry_titles',
@@ -241,6 +241,16 @@ def parse(text):
     if re.fullmatch(rf'(?:要|给我|麻烦)?(?:自动)?(?:{verb}{speech}|把?{speech}(?:自动)?{verb})(?:吧|掉)?',
                     re.sub(r'\s+', '', s).rstrip('。！!')):
         return 'repair_speech', None
+    compact=re.sub(r'\s+','',s).rstrip('。！!').upper()
+    history=re.fullmatch(r'(?:播放|预览)历史(成片|正片|小样)(?:第?([0-9]{1,5})版?)?',compact)
+    if history:
+        return 'play_history',('sample' if history[1]=='小样' else 'video',int(history[2] or 1))
+    restore=re.fullmatch(r'(?:恢复到?|切回|换回|回到)(.+)',compact)
+    if restore:
+        modes={k.replace(' ',''):k for k in c.VIDEO_GUIDES}
+        modes.update(PV=c.PV,MV=c.MV,OP=c.OP,多图插画=c.PV)
+        if restore[1] in modes:
+            return 'restore_mode',modes[restore[1]]
     specific=candidate_action(s)
     if specific:
         return specific
@@ -331,6 +341,8 @@ def summary(t):
     info = [f"{t['state']}  ·  {c.byline(t) or '待选主播'}  ·  {c.clip_name(t)}"]
     if t['kind'] == 'clip':
         info.append(span(t) + '  ·  ' + t['video_mode'])
+        if t.get('render_history') and not t.get('video'):
+            info.append('已保留旧版本，发送「查看历史成片」可回看。')
     if t['original']:
         info.append('原唱  '+t['original'])
     if t['title']:
@@ -375,7 +387,7 @@ HELP = """导入录播后可以说
 自动判断精彩前置　·　开启精彩前置　·　关闭精彩前置　·　调整精彩前置
 查看图片　·　这张调亮一点　·　撤销改图　·　自动对词
 主播：示例主播　·　原唱：歌手名　·　歌名：曲名
-制作小样　·　原画导出　·　播放成片
+制作小样　·　原画导出　·　播放成片　·　查看历史成片　·　恢复多图插画 PV
 生成标题　·　用第 1 个标题　·　选择封面
 
 准备发布时可以说

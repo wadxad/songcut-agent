@@ -11,7 +11,7 @@ from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QMediaDevices
 from PySide6.QtMultimediaWidgets import QVideoWidget
 
 from . import __version__, core as c
-from . import video_encoder
+from . import video_encoder, render_history
 from . import highlight
 from . import providers as ai
 from . import kling
@@ -32,6 +32,21 @@ from . import cover_design as design
 from . import cover_scene
 from . import performers
 from .design import *
+
+
+class ModeSelector(QComboBox):
+    """Scrolling the editor must not silently change the production mode."""
+    def wheelEvent(self,event):
+        if self.view().isVisible():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
+
+
+def mode_selector():
+    box=ModeSelector()
+    box.addItems(list(c.VIDEO_GUIDES))
+    return box
 
 
 class Worker(QThread):
@@ -216,7 +231,7 @@ class ToolHost(QMainWindow,Production):
         self.identify_btn=button('补歌名',self.identify)
         self.identify_btn.setToolTip('用 DeepSeek 补勾选项缺失的歌名或原唱，保留已有内容。发送字幕前会询问。')
         self.export_btn=button('按手动切点建曲',self.export,'primary',step=3)
-        self.render_mode=combo(list(c.VIDEO_GUIDES))
+        self.render_mode=mode_selector()
         self.render_mode.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         self.render_mode.currentTextChanged.connect(lambda v:self.mode.setCurrentText(v) if not self.loading else None)
         self.render_help=hint('')
@@ -477,7 +492,7 @@ class ToolHost(QMainWindow,Production):
         self.artist2.setMinimumContentsLength(4)
         self.song2=line('待识曲，生成前核对歌名')
         self.policy=self.field('art_policy',combo([]))
-        self.mode=self.field('video_mode',combo(list(c.VIDEO_GUIDES)))
+        self.mode=self.field('video_mode',mode_selector())
         self.compare_btn=button('形式图解',self.compare_plans)
         self.plan_btn=button('查看制作单',self.view_plan)
         self.copy_btn=button('DeepSeek 拟标题',self.copywriting,'primary',step=8)
@@ -832,8 +847,11 @@ class ToolHost(QMainWindow,Production):
         elif self.t and self.t['artist']==key and not self.t['locked']:
             if use and self.t['kind']=='clip':
                 before=self.t['video_mode'],stage.profile(self.t)
+                previous=dict(self.t)
                 performers.apply_profile(self.t,cfg,defaults=True)
-                if before!=(self.t['video_mode'],stage.profile(self.t)):self.reset_render()
+                if before!=(self.t['video_mode'],stage.profile(self.t)):
+                    self.reset_render(previous)
+                    render_history.reconnect(self.t)
                 self.load()
             self.persist()
             if self.stack.currentIndex()==1:self.refresh_gallery()
@@ -870,6 +888,9 @@ class ToolHost(QMainWindow,Production):
         if isinstance(val,str): val=val.strip()
         if name=='tags' and not c.tag_list(val):val=''
         if val==self.t.get(name):return
+        reset=(name in ('artist','video_mode','burn') or (name=='song' and self.t['video_mode']==c.RADIO)
+               or (name=='background' and self.t['video_mode'] in (c.STAGE,c.OP) and not self.t.get('stage_scene')))
+        if reset:self.reset_render()
         self.t[name]=val
         if name in ('song','art_policy','video_mode','placement') and self.t.get('auto_cover_prompt')==self.t.get('prompt') and self.t.get('prompt'):
             self.t.pop('auto_cover_prompt',None)
@@ -916,12 +937,12 @@ class ToolHost(QMainWindow,Production):
                 self.covers.hide()
                 self.update_cover()
         if name in ('artist','song','title','statement','original','tags','art_policy','video_mode'):self.invalidate()
-        if name in ('artist','video_mode','burn') or (name=='song' and self.t['video_mode']==c.RADIO) or (name=='background' and self.t['video_mode'] in (c.STAGE,c.OP) and not self.t.get('stage_scene')):
-            self.reset_render()
+        restored=render_history.reconnect(self.t) if name=='video_mode' else ''
         if name in ('artist','art_policy','video_mode'):
             self.configure_art()
             if self.stack.currentIndex()==1:self.prepare_art()
-            self.say('已更新制作选项，请核对画面、标题和封面。')
+            self.say(restored or ('旧版本已保留，可说「查看历史成片」。' if reset and self.t.get('render_history')
+                                  else '已更新制作选项，请核对画面、标题和封面。'))
         if name in ('ref','notes') and self.stack.currentIndex()==1:self.sync_reference()
         if name=='background':self.background.setToolTip(val)
         if name in ('artist','song','statement'):
@@ -1202,6 +1223,8 @@ class ToolHost(QMainWindow,Production):
         self.new(t)
 
     def update_task(self,**kw):
+        if kw.get('video') and kw['video']!=self.t.get('video'):
+            render_history.remember(self.t)
         if 'candidates' in kw:
             edits=self.t.get('song_edits',{})
             kw['candidates']=copy.deepcopy(kw['candidates'])
@@ -1216,6 +1239,8 @@ class ToolHost(QMainWindow,Production):
                 if not seg.get('original') or prev.get('original_url'):
                     seg.update(c.inherit_credit(seg['song'],prev))
         self.t.update(kw)
+        if kw.get('video') and kw.get('rendered_mode'):
+            render_history.mark(self.t,'video')
         self.persist()
         self.load()
         self.say(self.t['message'] or '已保存。')
@@ -1228,10 +1253,13 @@ class ToolHost(QMainWindow,Production):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(p)))
 
     def open_file(self,name):
-        if not self.t or not Path(self.t[name]).is_file():return self.warn('请先选择文件。')
-        if Path(self.t[name]).suffix.lower() not in ('.mkv','.mp4','.avi','.mov','.flv','.ts','.webm','.png','.jpg','.jpeg','.webp','.m4v'):
+        self.open_media(self.t.get(name,'') if self.t else '')
+
+    def open_media(self,path):
+        if not path or not Path(path).is_file():return self.warn('请先选择文件。')
+        if Path(path).suffix.lower() not in ('.mkv','.mp4','.avi','.mov','.flv','.ts','.webm','.png','.jpg','.jpeg','.webp','.m4v'):
             return self.warn('不支持打开此格式。')
-        QDesktopServices.openUrl(QUrl.fromLocalFile(self.t[name]))
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
     def add_source(self):
         f=QFileDialog.getOpenFileName(self,'导入录播','','视频 (*.mkv *.mp4 *.flv *.ts *.mov *.avi *.webm *.m4v)')[0]
@@ -1334,8 +1362,9 @@ class ToolHost(QMainWindow,Production):
             self.say(str(e))
             return False
         if (a,b)!=(self.t['start'],self.t['end']):
+            render_history.remember(self.t)
             if self.t.get('subtitle'):self.t['lyric_offset']=self.t.get('lyric_offset',0)+self.t['start']-a
-            self.t.update(start=a,end=b,video='',folder='',sample='',speech='',instrumental='',intro_range=None)
+            self.t.update(start=a,end=b,video='',folder='',rendered_mode='',sample='',intro_preview=None,speech='',instrumental='',intro_range=None)
             if self.zoom.currentIndex()==1:self.zoom_changed(1)
             self.invalidate()
             self.summary()
@@ -1698,10 +1727,12 @@ class ToolHost(QMainWindow,Production):
             return False
         return True
 
-    def reset_render(self):
+    def reset_render(self,previous=None):
         t=self.t
         if t['kind']!='clip' or t['locked']:return
+        render_history.remember(t,previous)
         t['sample']=''
+        t.pop('intro_preview',None)
         if t['video'] and t.get('rendered_mode'):
             t.update(video='',folder='',rendered_mode='')
             self.invalidate()
@@ -1709,8 +1740,9 @@ class ToolHost(QMainWindow,Production):
 
     def stage_change(self,**changes):
         if not self.t or self.loading or self.t['locked'] or self.busy:return
-        self.t.update(changes)
+        if all(self.t.get(k)==v for k,v in changes.items()):return
         self.reset_render()
+        self.t.update(changes)
         self.persist()
         self.summary()
 
@@ -1868,9 +1900,11 @@ class ToolHost(QMainWindow,Production):
         try:pos=stage.sample_at(t,self.slider.value())
         except Exception as e:return self.warn(str(e))
         def done(path):
+            render_history.remember(t)
             stage.remember_framing(t)
             t.update(sample=path,intro_preview=highlight.sample_details(path),
                      message='已生成带声小样。检查取景、字幕和声音，再导出正片。')
+            render_history.mark(t,'sample')
             self.persist()
             self.summary()
             self.say(t['message'])

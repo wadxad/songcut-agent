@@ -7,7 +7,7 @@ from pathlib import Path
 from .design import *
 from PySide6.QtCore import QThread
 from . import core as c
-from . import stage
+from . import stage, render_history
 from . import sound
 from . import scenes
 from . import songbook
@@ -190,12 +190,14 @@ class Production:
             lines=[]
             for t,path,error in results:
                 if path:
+                    render_history.remember(t)
                     stage.remember_framing(t)
                     if sample:t.update(sample=path,intro_preview=highlight.sample_details(path),message='小样已就绪，请在单曲页播放核对。')
                     else:
                         t.pop('check',None)
                         t.pop('snap',None)
                         t.update(video=path,rendered_mode=t['video_mode'],folder=str(Path(path).parent),state='待预检',message='批量制作完成，请播放成片复核。')
+                    render_history.mark(t,'sample' if sample else 'video')
                     saved.append((t['id'],t))
                     self.update_node(t)
                 lines.append(c.clip_name(t)+'    '+(error or '已完成'))
@@ -295,15 +297,19 @@ class Production:
         lay.addWidget(hint('自动定位停唱插话，保留伴奏、画面和时长。歌声重叠或把握不足时保留原声。已有手填时间优先。'))
         lay.addStretch()
         lay.addLayout(row(1,button('取消',d.reject),button('保存设置',d.accept,'primary')))
-        while d.exec()==QDialog.Accepted:
-            fields=dict(foreground=front.text(),portrait=aspect.currentIndex()==1,lyric_style=style.currentText(),sound=audio.currentText(),
+        def settings():
+            return dict(foreground=front.text(),portrait=aspect.currentIndex()==1,lyric_style=style.currentText(),sound=audio.currentText(),
                         auto_speech=auto_speech.isChecked(),speech=ranges.text().strip(),
                         separate=bool(ranges.text().strip() and not t.get('instrumental')))
+        initial=settings()
+        while d.exec()==QDialog.Accepted:
+            fields=settings()
+            if fields==initial:break
             try:sound.intervals(dict(t,**fields))
             except ValueError as e:
                 self.warn(str(e))
                 continue
-            if any(t.get(k)!=v for k,v in fields.items()):self.stage_change(**fields)
+            self.stage_change(**{k:v for k,v in fields.items() if initial[k]!=v})
             break
 
     def prepare_lyrics(self,resume):

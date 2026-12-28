@@ -4,7 +4,11 @@
 
 **Windows x64 · 内置 Python · Apache-2.0**　[下载安装包](https://github.com/wadxad/songcut-agent/releases/latest) · [安装与升级](docs/windows.md) · [桌面图文指南](docs/desktop.md) · [更新记录](CHANGELOG.md)
 
-## v1.16.1 · 根据单曲唱词拟标题
+## v1.16.2 · 切换形式后找回成片
+
+切回原视频形式时，Agent 会核对素材、切点和设置，自动恢复匹配的成片和小样。也可以说「查看历史成片」「播放历史成片1」或「恢复多图插画 PV」。[查看版本说明](docs/desktop.md#历史成片与小样)
+
+### 根据单曲唱词拟标题
 
 发送「生成标题」，助手会参考本曲已对齐的唱词、听感备注和本机测得的整体强弱变化。可说「换一批标题」或「用第2个标题」。标题与分镜、封面提示分开生成。[查看标题操作说明](docs/desktop.md#生成投稿标题)
 
