@@ -190,6 +190,14 @@ class AgentStudio(PlannerMixin, ToolHost):
             if len(text) > 2000:
                 raise ValueError('请将消息缩短到 2000 字以内。')
             command = approved or agent.parse(text)
+            if not approved and picker and self.t and self.t['kind']=='recording':
+                # Bare batch verbs refer to checked songs. Never widen to the recording.
+                verb=c.re.sub(r'\s+','',text).rstrip('。！!')
+                if c.re.fullmatch(r'(?:帮我|请)?(?:重新识曲|重新识别歌名|重查歌名|合并|合并成一首)(?:一下)?',verb):
+                    if '合并' in verb:
+                        command=('join_parts',picker.selected())
+                    else:
+                        command=agent.parse('勾选的歌名重新识别')
             if (not approved and command and command[0]=='title_target' and command[1][1]=='retry'
                     and c.re.search(candidate_commands.CHECKED,text)):
                 command=('scope_help',None)
@@ -452,7 +460,10 @@ class AgentStudio(PlannerMixin, ToolHost):
             self.reply = '有编号超出本场候选范围，本次没有建项目。'
             return
         if not self.mcp.job and self.chat.picker and set(numbers) - self.chat.picker.visible_numbers:
-            self.reply = '编号不在当前筛选结果内，没有建项目。下面列出全部候选，请重新选择。'
+            self.retry_picks=self.chat.picker.selected()
+            self.chat.desk.search.clear()
+            self.chat.desk.tabs[0].click()
+            self.reply = '部分目标在筛选范围外，已显示全部候选并保留勾选。请核对后再说“建立项目”。'
             return
         existing = self.existing()
         indices = [n-1 for n in numbers if c.interval(t['candidates'][n-1]) not in existing]

@@ -155,38 +155,150 @@ class Monitor(QLabel):
             self.chat.desk.toggle()
 
 
+IN_COLOR='#8ad4c3'
+OUT_COLOR='#e7bf83'
+
+
+class Timecode(QLineEdit):
+    """An editable absolute cut position, with keyboard nudges."""
+    def __init__(self,desk,tail):
+        super().__init__()
+        self.desk=desk
+        self.tail=tail
+        self.setObjectName('cutTime')
+        self.setAccessibleName('终点时间' if tail else '起点时间')
+        self.setToolTip('输入录播时间，回车预览。↑ ↓ 微调 0.1 秒，按住 Shift 调整 1 秒。')
+        self.setFixedWidth(105)
+        self.setMaxLength(15)
+        self.setAlignment(Qt.AlignCenter)
+        self.editingFinished.connect(self.commit)
+
+    def commit(self):
+        if not self.desk.wave or not self.isModified():return
+        self.setModified(False)
+        try:
+            self.desk.trim(self.tail,c.parse_time(self.text()))
+        except (ValueError,OverflowError):
+            self.desk.host.say('请输入有效时间，例如 00:03:15.500。')
+        self.desk.refresh_edges()
+
+    def keyPressEvent(self,event):
+        if self.desk.wave:
+            if event.key()==Qt.Key_Escape:
+                self.desk.refresh_edges()
+                self.desk.wave.setFocus()
+                return
+            if event.key() in (Qt.Key_Up,Qt.Key_Down):
+                step=1000 if event.modifiers() & Qt.ShiftModifier else 100
+                self.desk.nudge(self.tail,step if event.key()==Qt.Key_Up else -step)
+                return
+        super().keyPressEvent(event)
+
+
+class CutEdge(QFrame):
+    def __init__(self,desk,tail):
+        super().__init__()
+        self.setObjectName('outPoint' if tail else 'inPoint')
+        caption='终点' if tail else '起点'
+        color=OUT_COLOR if tail else IN_COLOR
+        self.time=Timecode(desk,tail)
+        self.listen=button(caption,lambda:desk.audition(tail),'edgeListen')
+        self.listen.setIcon(symbol('play',color))
+        self.listen.setToolTip('试听最后 8 秒' if tail else '试听开头 8 秒')
+        self.listen.setAccessibleName('试听'+caption)
+        self.back=button('−',lambda:desk.nudge(tail,-100),'tick')
+        self.forward=button('＋',lambda:desk.nudge(tail,100),'tick')
+        for btn,action in ((self.back,'提前'),(self.forward,'延后')):
+            btn.setAutoRepeat(True)
+            btn.setAutoRepeatInterval(90)
+            btn.setFixedSize(22,24)
+            btn.setAccessibleName(caption+action+' 0.1 秒')
+            btn.setToolTip(btn.accessibleName()+'，长按连续调整')
+        self.mark=button('O' if tail else 'I',lambda:desk.mark(tail),'setPoint')
+        self.mark.setToolTip('以播放位置设为'+caption+'  ·  波形区按 '+self.mark.text())
+        self.mark.setAccessibleName('以播放位置设为'+caption)
+        self.mark.setFixedSize(23,23)
+        group=row(self.listen,self.back,self.time,self.forward,self.mark)
+        group.setSpacing(2)
+        group.setContentsMargins(4,4,5,4)
+        self.setLayout(group)
+
+    def compact(self,width):
+        self.mark.setVisible(width>=670)
+        self.back.setVisible(width>=610)
+        self.forward.setVisible(width>=610)
+        self.listen.setText(('终点' if self.time.tail else '起点') if width>=510 else '')
+        self.time.setFixedWidth(106 if width>=510 else 99)
+
+
 class DeckWave(CutTimeline):
+    def __init__(self,*args):
+        super().__init__(*args)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setFixedHeight(94)
+        self.setToolTip('点击跳听，拖动左右手柄调整范围。波形区按 I 设起点，O 设终点，空格播放或暂停。')
+
+    def keyPressEvent(self,event):
+        if not event.modifiers():
+            if event.key() in (Qt.Key_I,Qt.Key_O):
+                self.parent_desk.mark(event.key()==Qt.Key_O)
+                return
+            if event.key()==Qt.Key_Space:
+                self.parent_desk.toggle()
+                return
+        super().keyPressEvent(event)
+
+    def handle_at(self,pos):
+        a,b=map(self.x_at,self.region)
+        if 20<=pos.y()<=89:
+            left,right=abs(pos.x()-a),abs(pos.x()-b)
+            if min(left,right)<=7:
+                return 'start' if left<right else 'end'
+        return 'playhead'
+
     def paintEvent(self,event):
         p=QPainter(self)
         start,end=map(self.x_at,self.region)
-        p.fillRect(start,10,end-start,44,QColor('#36312b'))
-        p.fillRect(self.pad,32,self.width()-2*self.pad,1,QColor('#49494e'))
+        cursor=self.x_at(self.value())
+        font=p.font()
+        font.setFamily('Consolas')
+        font.setPixelSize(11)
+        p.setFont(font)
+        p.setPen(QColor('#9a9faa'))
+        span=self.maximum()-self.minimum()
+        step=next((v for v in (1000,2000,5000,10000,15000,30000,60000,120000,300000,600000)
+                   if v*self.width()>=span*82),1800000)
+        tick=step//5
+        for ms in range((self.minimum()+tick-1)//tick*tick,self.maximum()+1,tick):
+            x=self.x_at(ms)
+            major=ms%step==0
+            p.drawLine(x,15 if major else 19,x,21)
+            if major and 24<=x<=self.width()-24:
+                p.drawText(x-25,0,50,15,Qt.AlignCenter,compact(ms))
+        p.fillRect(self.pad,24,self.width()-2*self.pad,60,QColor('#22252b'))
+        p.fillRect(start,24,end-start,60,QColor('#34312c'))
+        p.fillRect(start,24,max(0,min(cursor,end)-start),60,QColor('#3e382e'))
         for x in range(self.pad,self.width()-self.pad,3):
             i=max(0,(self.time_at(x)-self.origin)//20)
             j=max(i+1,(self.time_at(x+3)-self.origin)//20)
             peak=max(self.peaks[i:j],default=0)
-            height=round(20*(peak/128)**.58)
-            p.fillRect(x,32-height,2,2*height+1,QColor('#e0c391' if start<=x<=end else '#737780'))
-        p.setPen(QColor('#a6a9b2'))
-        font=p.font()
-        font.setPixelSize(11)
-        p.setFont(font)
-        steps=max(2,self.width()//105)
-        for i in range(steps+1):
-            x=self.pad+round((self.width()-2*self.pad)*i/steps)
-            p.drawLine(x,57,x,60)
-            p.drawText(max(0,min(self.width()-70,x-35)),62,70,18,Qt.AlignCenter,compact(self.time_at(x)))
+            height=round(26*(peak/128)**.62)
+            color=('#f3d6a0' if x<cursor else '#c2ab85') if start<=x<=end else '#606571'
+            p.fillRect(x,54-height,2,2*height+1,QColor(color))
         if self.cue is not None:
             x=self.x_at(self.cue)
             p.setPen(QPen(QColor('#f09d72'),2,Qt.DashLine))
-            p.drawLine(x,6,x,54)
-        for x,y in [(start,2),(end,41)]:
-            p.fillRect(x-1,8,2,47,QColor('#dfbb80'))
-            p.fillRect(x-6,y,13,16,QColor('#dfbb80'))
-            p.fillRect(x,y+4,1,8,QColor('#302924'))
-        x=self.x_at(self.value())
-        p.fillRect(x,3,2,54,QColor('#faf8f2'))
-        p.fillRect(x-3,1,8,5,QColor('#faf8f2'))
+            p.drawLine(x,23,x,85)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        for x,color in ((start,IN_COLOR),(end,OUT_COLOR)):
+            p.fillRect(x-1,22,2,64,QColor(color))
+            p.setBrush(QColor(color))
+            p.drawRoundedRect(x-6,41,12,26,4,4)
+            for dx in (-2,1):p.fillRect(x+dx,48,1,12,QColor('#282b2d'))
+        p.fillRect(cursor,19,1,69,QColor('#fffaf1'))
+        p.setBrush(QColor('#fffaf1'))
+        p.drawRoundedRect(cursor-4,17,9,6,2,2)
         p.end()
 
 
@@ -241,22 +353,26 @@ class Workbench(QFrame):
         layout.addLayout(filters)
         self.slot=QVBoxLayout()
         layout.addLayout(self.slot,1)
-        self.empty=label('导入完成，开始分析这场录播','dim')
+        self.empty=label('在右侧告诉助手“自动歌切”','dim')
         self.empty.setAlignment(Qt.AlignCenter)
-        self.scan=button('自动歌切',lambda:chat.submit('自动歌切'),'gold')
         self.emptyBox=QWidget()
         blank=QVBoxLayout(self.emptyBox)
         blank.addStretch()
         blank.addWidget(self.empty)
-        blank.addWidget(self.scan,0,Qt.AlignCenter)
         blank.addStretch()
         self.slot.addWidget(self.emptyBox)
-        self.selection=label('','dim')
-        self.retry=button('重新识曲',lambda:chat.submit('勾选的歌名重新识别'),'edge')
-        self.merge=button('合并',lambda:chat.submit('合并勾选片段'),'edge')
-        self.build=button('＋ 建立项目',self.build_checked,'gold')
-        self.clear=button('清空',self.uncheck,'edge')
-        layout.addLayout(row(self.selection,self.clear,1,self.retry,self.merge,self.build))
+        self.selection=label('','selectionContext')
+        self.selection.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        self.clear=button('×',self.uncheck,'clearContext')
+        self.clear.setFixedSize(22,22)
+        self.clear.setAccessibleName('清空勾选')
+        self.clear.setToolTip('取消全部勾选，保留歌曲')
+        self.context=QFrame()
+        self.context.setObjectName('context')
+        context=row((self.selection,1),self.clear)
+        context.setContentsMargins(8,2,3,2)
+        self.context.setLayout(context)
+        self.context.hide()
         self.deck=QFrame()
         self.deck.setObjectName('deck')
         deck=QVBoxLayout(self.deck)
@@ -288,13 +404,18 @@ class Workbench(QFrame):
         deck.addLayout(row(self.prev,self.play,self.next,(self.title,1),self.clock,self.repeat,self.speed,self.sound,self.volume))
         self.track=QVBoxLayout()
         deck.addLayout(self.track)
-        self.head=button('听开头',lambda:self.audition(False),'edge')
-        self.tail=button('听结尾',lambda:self.audition(True),'edge')
-        self.edit=button('调整切点',self.adjust,'edge')
-        self.undo=button('撤销',self.revert,'edge')
-        self.save=button('保存切点',self.save_trim,'gold')
+        self.begin=CutEdge(self,False)
+        self.end=CutEdge(self,True)
+        self.duration=label('','cutLength')
+        self.duration.setAlignment(Qt.AlignCenter)
+        self.undo=button('撤销',self.revert,'revert')
+        self.save=button('保存',self.save_trim,'gold')
+        self.save.setToolTip('保存当前歌曲的切点，原录播不变')
+        self.save.setAccessibleName('保存切点')
         self.save.hide()
-        deck.addLayout(row(self.head,self.tail,self.edit,1,self.save,self.undo))
+        controls=row(self.begin,1,self.duration,self.undo,self.save,1,self.end)
+        controls.setSpacing(4)
+        deck.addLayout(controls)
         layout.addWidget(self.deck)
         self.deck.hide()
         h.player.playbackStateChanged.connect(self.play_state)
@@ -304,13 +425,15 @@ class Workbench(QFrame):
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
+        self.begin.compact(self.width())
+        self.end.compact(self.width())
+        self.duration.setVisible(self.width()>=735 and self.key not in self.drafts)
         self.volume.setVisible(self.width()>=670)
         self.sound.setVisible(self.width()>=570)
         self.speed.setVisible(self.width()>=520)
         self.repeat.setVisible(self.width()>=475)
         self.count.setVisible(self.width()>=550)
         self.all.setVisible(self.width()>=495)
-        self.clear.setVisible(self.width()>=490)
         if self.chat.picker:
             self.chat.picker.fit_list()
 
@@ -384,27 +507,17 @@ class Workbench(QFrame):
         for i,tab in enumerate(self.tabs):
             tab.setText(f'{self.names[i]} {counts[i]}')
         self.count.setText(f'{counts[0]} 首')
-        self.selection.setText(f'已选 {n} 首')
         self.search.setEnabled(bool(p))
         self.emptyBox.setVisible(not p)
-        for b in (self.clear,self.retry,self.build):
-            b.setEnabled(n>0)
-        self.merge.setEnabled(n>1)
+        self.context.setVisible(n>0)
+        if n:
+            ids='、'.join(f'{i:02}' for i in p.selected())
+            self.selection.setText(f'已勾选 {n} 首   ·   '+ids)
+            self.selection.setToolTip('已勾选原编号 '+ids)
         self.all.setEnabled(bool(p and p.visible_numbers))
         self.details.setEnabled(bool(p))
         if p:
             self.tabs[0].setText('取消筛选' if p.flags else self.tabs[0].text())
-            self.retry.setToolTip('重新识别所有勾选歌曲，包含筛选隐藏的歌曲')
-
-    def build_checked(self):
-        p=self.chat.picker
-        if not p or not p.selected():return
-        if set(p.selected())-p.visible_numbers:
-            self.search.clear()
-            self.tabs[3].click()
-            self.host.say('已列出全部勾选项。请核对后再点建立项目。')
-            return
-        self.chat.submit('建立项目')
 
     def select_visible(self):
         p=self.chat.picker
@@ -437,6 +550,7 @@ class Workbench(QFrame):
         self.title.setToolTip(self.title.text())
         self.sound.setText('取消静音' if h.audio.isMuted() else '静音')
         if self.key==key:
+            self.refresh_edges()
             self.play_state()
             return
         from .candidate_editor import review_cue
@@ -444,11 +558,12 @@ class Workbench(QFrame):
         self.key=key
         self.part=part
         self.wave=wave=DeckWave(self,h.t['source'],a,b,h.t['duration'],review_cue(part,picker.notes[index]))
+        wave.parent_desk=self
         self.track.addWidget(wave)
         wave.seeked.connect(self.seek)
         wave.trimmed.connect(self.trim)
         wave.set_region(self.drafts.get(key,(a,b)))
-        self.save.setVisible(key in self.drafts)
+        self.refresh_edges()
         self.deck.show()
         pos=h.slider.value()
         if not a<=pos<b and not (getattr(h,'restoring_picks',False) and (h.player.isPlaying() or h.opening)):
@@ -528,11 +643,32 @@ class Workbench(QFrame):
         a,b=self.wave.region
         self.play_range(max(a,b-8000) if tail else a,b if tail else min(a+8000,b))
 
-    def adjust(self):
-        self.host.request('',approved=('adjust_candidate',self.index+1))
+    def mark(self,tail):
+        if self.wave:self.trim(tail,self.wave.value())
+
+    def nudge(self,tail,delta):
+        if self.wave:self.trim(tail,self.wave.region[int(tail)]+delta)
+
+    def refresh_edges(self):
+        if not self.wave:return
+        a,b=self.wave.region
+        self.begin.time.setText(c.clock(a))
+        self.end.time.setText(c.clock(b))
+        self.duration.setText('时长  '+c.clock(b-a).removeprefix('00:'))
+        dirty=self.key in self.drafts
+        self.save.setVisible(dirty)
+        self.duration.setVisible(self.width()>=735 and not dirty)
+        self.undo.setVisible(dirty or bool(self.host.t.get('quality_undo')))
+        self.undo.setText('还原' if dirty else '↶ 撤销')
+        self.undo.setToolTip('还原当前歌曲的未保存切点' if dirty else '撤销上次已保存的调整')
+        editable=c.interval(self.part) not in self.host.existing()
+        for edge in (self.begin,self.end):
+            edge.compact(self.width())
+            for control in (edge.time,edge.back,edge.forward,edge.mark):
+                control.setEnabled(editable)
 
     def trim(self,tail,pos):
-        if self.host.busy:return
+        if self.host.busy or not self.wave:return
         if c.interval(self.part) in self.host.existing():
             self.host.say('已有单曲，请在单曲项目里调整切点。')
             return
@@ -546,16 +682,19 @@ class Workbench(QFrame):
             self.host.say(str(exc))
             return
         self.wave.set_region((a,b))
-        self.drafts[self.key]=(a,b)
-        self.save.show()
-        self.host.say('切点预览  '+c.clock(a)+' – '+c.clock(b)+'   ·   保存后生效')
+        if (a,b)==c.interval(self.part):
+            self.drafts.pop(self.key,None)
+        else:
+            self.drafts[self.key]=(a,b)
+        self.refresh_edges()
+        self.host.say('')
         self.seek(pos)
 
     def revert(self):
         if self.key in self.drafts:
             self.drafts.pop(self.key)
             self.wave.set_region(c.interval(self.part))
-            self.save.hide()
+            self.refresh_edges()
             self.host.say('')
             self.seek(self.part['start'])
         else:

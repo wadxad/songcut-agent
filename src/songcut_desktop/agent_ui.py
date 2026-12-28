@@ -87,6 +87,24 @@ QFrame#deck QSlider::groove:horizontal {height:3px;background:#44464e;}
 QFrame#deck QSlider::sub-page:horizontal {background:#d8b987;}
 QFrame#deck QSlider::handle:horizontal {width:10px;background:#ece3d5;margin:-4px 0;border-radius:5px;}
 QLabel#deckClock {color:#c4c6ce;font:12px Consolas;}
+QFrame#context {background:#36332d;border:1px solid #544a39;border-radius:7px;}
+QLabel#selectionContext {font-size:12px;color:#e4c897;}
+QPushButton#clearContext {font:16px "Segoe UI";padding:0;color:#d8be91;}
+QPushButton#clearContext:hover {background:#53483a;}
+QFrame#inPoint,QFrame#outPoint {background:#22262b;border-radius:7px;border:1px solid #34383e;}
+QFrame#inPoint {border-left:3px solid #8ad4c3;}
+QFrame#outPoint {border-right:3px solid #e7bf83;}
+QLineEdit#cutTime {background:transparent;color:#ececee;font:13px Consolas;padding:1px;border:1px solid transparent;border-radius:4px;}
+QLineEdit#cutTime:focus {background:#181a1e;border-color:#9a886d;}
+QPushButton#edgeListen,QPushButton#tick,QPushButton#setPoint,QPushButton#revert {padding:3px;border:none;border-radius:4px;color:#bcc0ca;font-size:12px;}
+QPushButton#setPoint {border:1px solid #47494e;font:12px Consolas;}
+QFrame#inPoint QPushButton#edgeListen,QFrame#inPoint QPushButton#setPoint {color:#8ad4c3;}
+QFrame#outPoint QPushButton#edgeListen,QFrame#outPoint QPushButton#setPoint {color:#e7bf83;}
+QPushButton#revert {margin-left:5px;}
+QPushButton#tick:hover,QPushButton#edgeListen:hover,QPushButton#setPoint:hover,QPushButton#revert:hover {background:#3b3f45;}
+QPushButton#tick:disabled,QPushButton#setPoint:disabled {color:#646972;}
+QFrame#deck QPushButton#gold {font-size:12px;padding:5px 7px;}
+QLabel#cutLength {color:#c8c9ce;font-size:12px;}
 QLabel#trackName {font-size:14px;color:#f0e9dc;font-weight:600;}
 QFrame#songReview {background:#26292f;border:0;}
 QLabel#songName {font-weight:600;}
@@ -367,7 +385,6 @@ class SongPicker(QFrame):
         self.base_numbers=visible.copy()
         self.pending=set()
         self.speech=set()
-        self.selection_count=chat.desk.selection
         self.songs = tree = SongTree()
         tree.setObjectName('songs')
         tree.setItemDelegate(workbench.SongDelegate(tree))
@@ -463,10 +480,8 @@ class SongPicker(QFrame):
                 self.chat.desk.filter_rows()
             else:
                 self.chat.desk.sync_count()
-        self.selection_count.setText(f'已选 {len(numbers)} 首' if numbers else '可多选')
-        self.selection_count.setToolTip('已勾选原编号 '+ '、'.join(map(str,numbers)) if numbers else '点编号旁的方框勾选，多选时保留原编号。')
         if numbers:
-            self.chat.input.setPlaceholderText(f'已勾选 {len(numbers)} 首，可说“勾选的歌名重新识别”或“建立项目”…')
+            self.chat.input.setPlaceholderText('输入指令，例如“重新识曲”或“建立项目”…')
         else:
             self.chat.input.setPlaceholderText('试试“试听第2首”“第二首重新识别歌名”或“查看疑点”…')
 
@@ -631,6 +646,7 @@ class Chat(ProjectsMixin, QFrame):
         self.composer.setGraphicsEffect(shadow)
         box = QVBoxLayout(self.composer)
         box.setContentsMargins(10,9,10,9)
+        box.addWidget(self.desk.context)
         self.input = Input(self)
         self.hints.itemClicked.connect(self.input.fill)
         self.input.setObjectName('message')
@@ -800,6 +816,7 @@ class Chat(ProjectsMixin, QFrame):
         else:
             prompts = ('播放成片','标题与封面','投稿预检')
         for prompt, text in zip(self.prompts,prompts):
+            prompt.setVisible(not (t and t['kind']=='recording'))
             prompt.setText(text)
             prompt.setToolTip('填入输入框，按 Enter 发送')
         self.input.setPlaceholderText(placeholder)

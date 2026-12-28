@@ -823,6 +823,67 @@ class DesktopTests(unittest.TestCase):
         desk.left.click()
         self.assertTrue(chat.rail.isVisible())
 
+    def test_desk_actions_only_via_checked_agent_commands(self):
+        from PySide6.QtWidgets import QPushButton
+        from songcut_desktop import title_review,polish
+        w,t,parts=self.dispute()
+        desk=w.chat.desk
+        labels=[b.text() for b in desk.findChildren(QPushButton)]
+        for name in ('合并','重新识曲','＋ 建立项目','调整切点','自动歌切'):
+            self.assertNotIn(name,labels)
+        with patch.object(title_review,'review_group') as retry:
+            self.assertIn('没有勾选',self.submit_wait(w,'重新识曲'))
+            retry.assert_not_called()
+            w.chat.picker.restore_selection([3,4])
+            self.assertTrue(desk.context.isVisible())
+            self.assertIn('03、04',desk.selection.text())
+            self.submit_wait(w,'重新识曲')
+            retry.assert_called_once_with(w,[3,4])
+        with patch.object(polish,'manual_join') as join:
+            self.submit_wait(w,'合并')
+            join.assert_called_once_with(w,[3,4])
+        desk.search.setText('03')
+        self.assertIn('保留勾选',self.submit_wait(w,'建立项目'))
+        self.assertEqual(w.chat.picker.selected(),[3,4])
+        self.assertEqual(len(w.tasks),1)
+        with patch.object(w,'build_selected') as build:
+            self.submit_wait(w,'建立项目')
+            build.assert_called_once_with([3,4])
+        desk.clear.click()
+        self.assertFalse(desk.context.isVisible())
+
+    def test_inline_cut_time_and_keyboard(self):
+        from PySide6.QtTest import QTest
+        from PySide6.QtCore import Qt
+        w,t,parts=self.dispute()
+        desk=w.chat.desk
+        field=desk.begin.time
+        self.assertEqual(field.text(),'00:00:00.000')
+        field.setFocus()
+        field.selectAll()
+        QTest.keyClicks(field,'00:00:02.500')
+        QTest.keyClick(field,Qt.Key_Return)
+        self.assertEqual(desk.wave.region[0],2500)
+        QTest.keyClick(field,Qt.Key_Up)
+        self.assertEqual(desk.wave.region[0],2600)
+        desk.end.back.click()
+        self.assertEqual(desk.wave.region[1],531900)
+        field.selectAll()
+        QTest.keyClicks(field,'invalid')
+        QTest.keyClick(field,Qt.Key_Return)
+        self.assertEqual(field.text(),'00:00:02.600')
+        desk.seek(5000)
+        QTest.keyClick(desk.wave,Qt.Key_I)
+        self.assertEqual(desk.wave.region[0],5000)
+        desk.seek(25000)
+        QTest.keyClick(desk.wave,Qt.Key_O)
+        self.assertEqual(desk.wave.region[1],25000)
+        self.assertEqual(t['candidates'][0]['start'],0)
+        self.assertTrue(desk.save.isVisible())
+        desk.undo.click()
+        self.assertEqual(desk.wave.region,(0,532000))
+        self.assertTrue(desk.save.isHidden())
+
     def test_desk_wave_seek_trim_and_undo(self):
         from songcut_desktop import polish
         from PySide6.QtTest import QTest
