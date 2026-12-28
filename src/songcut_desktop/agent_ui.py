@@ -197,6 +197,9 @@ class Input(QPlainTextEdit):
         menu.setCurrentRow(0)
 
     def fill(self,item):
+        if item and item.text()=='投稿资料':
+            self.clear()
+            return self.chat.submit('投稿资料')
         if item:
             self.setPlainText(item.text())
             self.moveCursor(self.textCursor().MoveOperation.End)
@@ -552,6 +555,8 @@ class Chat(ProjectsMixin, QFrame):
         header.setContentsMargins(13, 12, 13, 12)
         self.heading = ProjectHeading()
         self.tag = caption('', 'tag')
+        self.materials_btn=button('投稿资料',lambda:self.submit('投稿资料'),'edge')
+        self.materials_btn.setToolTip('在对话中查看本曲投稿资料')
         self.pictures_btn=button('查看图片',lambda:self.submit('查看图片'),'edge')
         self.artist = QComboBox()
         self.artist.setFixedWidth(112)
@@ -559,6 +564,7 @@ class Chat(ProjectsMixin, QFrame):
         for w in (self.heading,self.tag):
             header.addWidget(w)
         header.addStretch()
+        header.addWidget(self.materials_btn)
         header.addWidget(self.pictures_btn)
         header.addWidget(self.artist)
         main.addWidget(top)
@@ -716,11 +722,13 @@ class Chat(ProjectsMixin, QFrame):
             btn.setText(short.get(command,command))
             btn.setProperty('command',command)
             btn.setAccessibleName(command)
-            btn.setToolTip(command+'  ·  点击填入，按 Enter 发送')
+            btn.setToolTip('在对话中查看投稿资料' if command=='投稿资料' else command+'  ·  点击填入，按 Enter 发送')
         self.input.hints()
         self.compose_state()
 
     def fill_prompt(self, text):
+        if text=='投稿资料':
+            return self.submit(text)
         if not self.host.busy and not self.input.toPlainText().strip():
             self.input.setPlainText(text)
             self.input.moveCursor(self.input.textCursor().MoveOperation.End)
@@ -843,6 +851,7 @@ class Chat(ProjectsMixin, QFrame):
         gallery=self.gallery.refresh(t)
         if not gallery:self.picture_focus=False
         self.picture_context.setVisible(gallery and self.picture_focus)
+        self.materials_btn.setVisible(bool(t and not compact))
         self.pictures_btn.setVisible(bool(compact and pictures.siblings(h)))
         if compact!=self.compact or gallery!=self.show_gallery:
             self.show_gallery=gallery
@@ -940,7 +949,11 @@ class Chat(ProjectsMixin, QFrame):
 
     def bottom(self):
         bar = self.scroll.verticalScrollBar()
-        bar.setValue(bar.maximum())
+        last=self.stream.itemAt(self.stream.count()-1) if self.stream.count() else None
+        if last and last.widget() and last.widget().property('materials'):
+            bar.setValue(max(0,last.widget().y()-8))
+        else:
+            bar.setValue(bar.maximum())
 
     def follow_bottom(self, minimum, maximum):
         bar = self.scroll.verticalScrollBar()
@@ -1005,6 +1018,8 @@ class Chat(ProjectsMixin, QFrame):
         if not user:
             layout.addSpacing(3 if self.compact or self.show_gallery else 36)
             layout.setStretch(1,1)
+        if not user and text.startswith('## 投稿资料'):
+            line.setProperty('materials',True)
         self.stream.addWidget(line)
 
     def append(self, role, text):

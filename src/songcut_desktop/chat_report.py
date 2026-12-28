@@ -105,6 +105,7 @@ def report(text):
                 body.append('**证据不足，暂时无法确认歌名。**')
             status=next((s for s in lines if '已确认为《' in s),None)
             body.append('> '+('歌名已更新' if status else '已保留原记录')+f'　·　采样 {samples} 处　·　切点未改')
+            body.extend(line for line in lines if line.startswith('原唱 · '))
             body.extend(warnings(lines))
             return Report('\n'.join(body), (("识曲明细",text),))
     header = _HEADER.match(lines[0])
@@ -152,6 +153,7 @@ def report(text):
     title = "自动歌切完成" if hint else "分段检查完成"
     body = ["## " + title + ("　·　已保存" if automatic else ""),
             f"候选 {count}　·　已核实 {count-pending}　·　待核 {pending}"]
+    body.extend(line for line in lines if line.startswith('**原唱**　已填 '))
     if pending and "待核歌名" in picks:
         ids = picks["待核歌名"].split("、")
         suffix = ' 等' if len(ids)<pending or len(ids)>8 else ''

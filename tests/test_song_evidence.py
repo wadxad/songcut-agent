@@ -44,6 +44,38 @@ class EvidenceTests(unittest.TestCase):
         self.enterContext(patch.object(e,'deep_ready',return_value=False))
         self.enterContext(patch.object(e.audio_review,'available',return_value=False))
 
+    def test_credits_ignore_ambiguous_mismatched_and_protected_results(self):
+        e=self.e
+        parts=[dict(self.s,song=str(i),recognition='高把握') for i in range(10)]
+        parts[4].update(original_edited=True)
+        parts[5].update(original='已有')
+        parts[6].update(locked=True)
+        parts[7].update(matches=[dict(song='不同作品')])
+        parts[8].update(recognition='待核')
+        parts[9].update(original_url='proof')
+        response=dict(songs=[dict(id=i,song=str(i),original='歌手甲',version_type='原版') for i in range(4)])
+        response['songs'][0]['song']='另一首'
+        response['songs'].append(response['songs'][1])
+        response['songs'][2].update(version_type='翻唱',version_composer='甲',original_composer='乙')
+        with patch.object(e,'deep_ready',return_value=True),patch.object(e.providers,'chat',return_value=response) as chat:
+            e.fill_credits(parts,{},lambda _:None,[])
+            self.assertEqual(len(chat.call_args.args[2]),4)
+        self.assertEqual([i for i,p in enumerate(parts) if p.get('original')],[3,5])
+        self.assertEqual(parts[5]['original'],'已有')
+        self.assertEqual(parts[3]['original_source'],'AI 待核')
+
+    def test_credit_failure_and_cancellation(self):
+        e=self.e
+        parts=[dict(self.s,song='待查',recognition='高把握')]
+        issues=[]
+        with patch.object(e,'deep_ready',return_value=True),patch.object(e.providers,'chat',side_effect=ValueError('异常')):
+            e.fill_credits(parts,{},lambda _:None,issues)
+            self.assertIn('原唱查询失败',issues[0])
+            self.assertEqual(parts[0]['song'],'待查')
+        with patch.object(e,'deep_ready',return_value=True),patch.object(e.providers,'chat',side_effect=ValueError('已停止')):
+            with self.assertRaisesRegex(ValueError,'已停止'):
+                e.fill_credits(parts,{},lambda _:None,[])
+
     def test_history_identity_manual_only_and_tolerance(self):
         e=self.e
         db=sqlite3.connect(':memory:')

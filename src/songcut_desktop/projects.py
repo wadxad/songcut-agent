@@ -155,6 +155,8 @@ class ProjectsMixin:
                 self.submit('候选歌曲')
             else:
                 self.input.setFocus()
+        elif h.t['video'] or h.t['kind']=='product':
+            self.submit('投稿资料')
         else:
             h.editor()
 

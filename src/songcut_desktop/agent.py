@@ -59,7 +59,7 @@ ACTIONS = {
     '停止试听':'stop_audition','重查这首':'recheck_current','重新识别这首歌':'recheck_current',
     '编辑这首':'adjust_candidate','调整这首':'adjust_candidate','调整切点':'edit_current','编辑单曲':'editor','打开剪辑':'editor',
     '打开封面':'art','打开标题与封面':'art','打开剪辑窗口':'editor','打开切点与正片':'editor',
-    '调整封面':'art','编辑封面':'art','编辑标题':'art','打开投稿资料':'art','打开投稿核验':'draft',
+    '调整封面':'art','编辑封面':'art','编辑标题':'art','打开投稿资料':'materials','打开投稿核验':'draft',
     '设置': 'settings', '主播管理': 'people', '项目进度': 'status', '进度': 'status',
     '下一步': 'status', '打开目录': 'folder', '重命名项目': 'rename',
     '自动选曲': 'scan', '综合选曲': 'scan', '识别歌曲': 'scan',
@@ -92,7 +92,7 @@ ACTIONS = {
     '开启精彩前置':'intro_on', '打开精彩前置':'intro_on', '加精彩前置':'intro_on',
     '关闭精彩前置':'intro_off', '不要精彩前置':'intro_off', '取消精彩前置':'intro_off',
     '调整精彩前置':'edit_intro', '精彩前置选段':'edit_intro', '查看精彩前置':'show_intro',
-    '投稿资料': 'art', '查看候选标题':'show_titles', '生成标题': 'titles', '重新生成标题':'titles', '换一批标题':'titles', '重新拟标题':'titles', '生成画面建议':'art_plan', '拟标题': 'titles', '本地标题': 'local_title',
+    '投稿资料': 'materials', '查看候选标题':'show_titles', '生成标题': 'titles', '重新生成标题':'titles', '换一批标题':'titles', '重新拟标题':'titles', '生成画面建议':'art_plan', '拟标题': 'titles', '本地标题': 'local_title',
     '生成封面': 'cover', '选择封面': 'pick_cover', '导入封面': 'pick_cover',
     '选择成片': 'pick_video', '查看封面': 'view_cover', '创作声明': 'statement',
     '另存投稿包': 'package', '投稿预检': 'check', '预检': 'check', '准备投稿': 'check',
@@ -242,6 +242,8 @@ def parse(text):
                     re.sub(r'\s+', '', s).rstrip('。！!')):
         return 'repair_speech', None
     compact=re.sub(r'\s+','',s).rstrip('。！!').upper()
+    if re.fullmatch(r'(?:查看|显示|看看|看一下|打开|展示)?(?:一下)?(?:本曲|这首歌)?的?投稿(?:资料|信息|内容|预览)',compact):
+        return 'materials',None
     history=re.fullmatch(r'(?:播放|预览)历史(成片|正片|小样)(?:第?([0-9]{1,5})版?)?',compact)
     if history:
         return 'play_history',('sample' if history[1]=='小样' else 'video',int(history[2] or 1))
@@ -319,6 +321,60 @@ def missing(t):
     return items
 
 
+def materials(t, cfg):
+    """Read current form values or the exact locked submission without running a preflight."""
+    if t['kind']=='recording':
+        return '请先在左侧选一首已建单曲，再查看「投稿资料」。'
+    from . import next_steps
+    locked=t['locked']
+    checked=locked or next_steps.checked(t,cfg)
+    check=(t.get('check') or {}) if checked else {}
+    data={**c.posting_preview(t,cfg),**check}
+    def file_label(key):
+        path=data.get(key) or t[key]
+        if not path:return '未选择'
+        return Path(path).name+('' if Path(path).is_file() else '（找不到文件）')
+    missing_fields=missing(t)
+    if locked:
+        status='已锁定 · '+t['state']+(' · '+t['bv'] if t.get('bv') else '')
+    elif checked:
+        status='预检通过，尚未上传'
+    elif missing_fields:
+        status='待补 · '+'、'.join(missing_fields)
+    else:
+        status='上次预检已失效，需重新预检' if t.get('check') else '待预检'
+    original=data.get('original_singer') or t['original'] or '待核'
+    if t.get('original_source') and t['original'] and original==t['original']:
+        original+='（'+t['original_source']+'）'
+    statement=data.get('creation_statement') or t['statement']
+    if statement==c.STATEMENTS[0]:statement='待选择'
+    tags=data.get('tags') or []
+    lines=['## 投稿资料 · '+(data.get('song') or t['song'] or '未命名单曲'),
+           '> '+status, '### 标题',data.get('title') or t['title'] or '待填写',
+           '### 简介',data.get('description') or '未填写',
+           '### 标签','，'.join(tags) or '未填写',
+           '### 投稿设置',
+           '- **演唱**　'+(c.byline(t) or '未选择')+'　·　**原唱**　'+original,
+           '- **分区**　'+(data.get('category') or '未选择')+'　·　**合集**　'+(data.get('collection') or '不选合集'),
+           '- **活动**　'+(data.get('activity') or '不参加')+'　·　**创作声明**　'+statement,
+           '- **成片**　'+file_label('video'),
+           '- **封面**　'+file_label('cover')+('　'+check['封面尺寸'] if check.get('封面尺寸') else '')]
+    audio=check.get('audio') or {}
+    spec='　·　'.join(str(audio[k])+unit for k,unit in [('codec_name',''),('sample_rate',' Hz'),
+                     ('bits_per_raw_sample',' bit')] if audio.get(k))
+    lines.append('- **Hi-Res**　'+('开启' if data.get('hires_enabled',True) else '关闭')+('　·　'+spec if spec else ''))
+    if check.get('提示'):lines.append('! '+check['提示'])
+    if check.get('hires_flac') is False and data.get('hires_enabled',True):
+        lines.append('! 音轨不符合 48 kHz / 24-bit FLAC 预设。')
+    if not locked:
+        if len(tags)+bool(data.get('activity'))>10:
+            lines.append('! 标签和活动合计超过 10 个，请删减。')
+        if not t['original']:lines.append('> 原唱尚未确定，核实后可发「原唱：歌手名」。')
+        if not t['title']:lines.append('> '+('发送「查看候选标题」选用已有标题。' if t.get('titles') else '可发送「生成标题」。'))
+        if not missing_fields and not checked:lines.append('> 可发送「投稿预检」检查文件和音轨。')
+    return '\n'.join(lines)
+
+
 def title_choices(t):
     rows = ['## 投稿标题']
     for i,title in enumerate(t['titles'],1):
@@ -381,7 +437,7 @@ HELP = """导入录播后可以说
 说“做歌切并发布视频”可以从当前步骤继续制作和准备投稿。
 
 单曲可以说
-切点与正片　·　标题与封面　·　投稿核验
+调整切点　·　生成标题　·　查看封面　·　投稿资料
 消除说话声　·　播放修复音轨（原录播保留）　·　成片设置
 自主制作歌切　·　规划歌切形式　·　查看分镜　·　补画分镜
 自动判断精彩前置　·　开启精彩前置　·　关闭精彩前置　·　调整精彩前置
@@ -391,7 +447,7 @@ HELP = """导入录播后可以说
 生成标题　·　用第 1 个标题　·　选择封面
 
 准备发布时可以说
-创作声明　·　投稿预检　·　发布视频
+投稿资料　·　创作声明　·　投稿预检　·　发布视频
 上传会先请你确认，最后由你在 B 站网页发布。
 在「设置」中可允许自动调用付费服务。发送「恢复逐次确认」即可关闭。"""
 

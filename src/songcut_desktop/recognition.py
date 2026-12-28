@@ -308,6 +308,7 @@ def complete(root,items,groups,cfg,progress,deep,tools,children,*,session=None):
         if item.get('title_source')=='history':
             seg.update(song=item['song'],recognition=item['recognition'],title_source='history')
             c.clear_credit(seg)
+            seg.update(c.inherit_credit(item['song'],item))
         if item.get('song_edited') or item.get('original_edited'):
             seg['song']=item['song']
             c.clear_credit(seg)

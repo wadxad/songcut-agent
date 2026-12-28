@@ -654,6 +654,67 @@ class DesktopTests(unittest.TestCase):
         chat.refresh()
         self.assertNotIn('播放成片',chat.command_list)
 
+    def test_materials_click_in_chat_does_not_open_tools_or_change_project(self):
+        from copy import deepcopy
+        from songcut_desktop import providers,agent
+        w=self.window()
+        t=self.core.task(kind='product',artist='示例主播',song='示例歌曲',title='投稿标题',tags='标签一，标签二')
+        w.new(t)
+        w.cfg.update(profiles={'示例主播':dict(mention='昵称',collection='歌单',description='自定义简介 @昵称')})
+        w.conversation()
+        before=deepcopy(t)
+        with patch.object(providers,'chat',side_effect=AssertionError('network')), \
+                patch.object(w,'editor',side_effect=AssertionError('editor')), \
+                patch.object(w,'send',side_effect=AssertionError('upload')):
+            w.chat.input.setPlainText('保留输入内容')
+            w.chat.materials_btn.click()
+            self.assertEqual(w.chat.input.toPlainText(),'保留输入内容')
+            self.assertIn('## 投稿资料 · 示例歌曲',w.reply)
+            self.assertIn('### 标题\n投稿标题',w.reply)
+            self.assertIn('自定义简介 @昵称',w.reply)
+            self.assertIn('标签一，标签二，示例歌曲',w.reply)
+            self.assertIn('歌单',w.reply)
+            self.assertIn('原唱尚未确定',w.reply)
+            self.assertFalse(w.tools_window.isVisible())
+            self.assertNotIn('标题与封面',w.chat.command_list)
+            w.chat.prompts[2].click()
+            self.assertIn('## 投稿资料',w.reply)
+            w.chat.input.setPlainText('/投稿资料')
+            w.chat.input.fill(w.chat.hints.currentItem())
+            self.assertEqual(w.chat.history.recent(t['id'])[-1],('assistant',w.reply))
+            self.assertEqual(t,before)
+        for text in ('查看投稿资料','打开投稿资料','看看投稿信息','请显示一下投稿资料'):
+            self.assertEqual(agent.parse(text),('materials',None))
+        for text in ('不要打开投稿资料','投稿资料齐了吗'):
+            self.assertIsNone(agent.parse(text))
+        w.editor(1)
+        w.to_draft.click()
+        self.assertFalse(w.tools_window.isVisible())
+        self.assertIn('## 投稿资料',w.reply)
+
+    def test_materials_snapshot_is_used_only_if_current_or_locked(self):
+        from songcut_desktop import agent
+        w=self.window()
+        cfg=dict(w.cfg,uid='12345',profiles={'主播':dict(mention='昵称',description='新简介')})
+        cover=self.folder/'cover.jpg'
+        video=self.folder/'video.mp4'
+        cover.touch()
+        video.touch()
+        t=self.core.task(kind='product',artist='主播',song='曲名',original='歌手',title='标题',
+            statement=self.core.STATEMENTS[1],cover=str(cover),video=str(video),folder=str(self.folder))
+        t.update(check=dict(description='已检简介',audio=dict(codec_name='flac'),封面尺寸='1600 × 1200'),
+                 snap=self.core.snapshot(t,cfg))
+        self.assertIn('已检简介',agent.materials(t,cfg))
+        self.assertIn('1600 × 1200',agent.materials(t,cfg))
+        cover.write_bytes(b'changed')
+        current=agent.materials(t,cfg)
+        self.assertIn('需重新预检',current)
+        self.assertIn('新简介',current)
+        self.assertNotIn('已检简介',current)
+        t.update(locked=True,state='待人工发布')
+        self.assertIn('已检简介',agent.materials(t,cfg))
+        self.assertNotIn('尚未上传',agent.materials(t,cfg))
+
     def test_posting_steps_require_current_preflight_and_respect_locks(self):
         from songcut_desktop import next_steps,agent
         w=self.window()
@@ -750,6 +811,26 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(w.busy)
         self.assertFalse(w.action)
         return w.reply
+
+    def test_same_title_recheck_saves_credit_and_syncs_safe_child(self):
+        from songcut_desktop import autocut,song_evidence
+        w,t,parts=self.dispute()
+        w.cfg['auto_services']=True
+        part=parts[1]
+        part.update(song="旧歌名",recognition="高把握")
+        t['auto_pick']=autocut.pick_token(t)
+        w.load()
+        child=w.make_clip(part,2)
+        w.new(child)
+        w.select_project(t['id'])
+        w.conversation()
+        result=dict(part,original='首发歌手',original_source='AI 待核',recognition='高把握')
+        with patch.object(song_evidence,'recheck',return_value=([result],[])):
+            self.submit_wait(w,'02重新识曲')
+        self.assertEqual(t['candidates'][1]['original'],'首发歌手')
+        self.assertEqual(child['original'],'首发歌手')
+        self.assertIn('原唱 · 首发歌手',w.reply)
+        self.assertTrue(autocut.awaiting_pick(t))
 
     def test_checked_retry_actual_wording_and_undo(self):
         from songcut_desktop import recognition,autocut,polish,title_review

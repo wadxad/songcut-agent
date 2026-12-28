@@ -38,7 +38,7 @@ def recording(t, picker):
 def posting(t):
     missing = agent.missing(t)
     if t['cover'] and not Path(t['cover']).is_file():
-        return '封面文件已移动', '标题与封面'
+        return '封面文件已移动', '选择封面'
     if not missing:
         return '资料已齐', '投稿预检'
     if not t['artist']:
@@ -48,7 +48,7 @@ def posting(t):
     elif not t['title']:
         command = '查看候选标题' if t.get('titles') else '生成标题'
     elif not t['cover']:
-        command = '生成封面' if t['kind']=='clip' or c.art_policy(t)!=c.LOCAL else '标题与封面'
+        command = '生成封面' if t['kind']=='clip' or c.art_policy(t)!=c.LOCAL else '选择封面'
     elif '创作声明' in missing:
         command = '创作声明'
     else:
@@ -87,16 +87,16 @@ def production(t, pics, cfg):
         return Guide('小样已就绪', ('播放小样','导出正片','查看图片' if pics else '成片设置'),
                      '试听满意后，可发送「导出正片」…')
     if not t['artist']:
-        return Guide('待选主播', ('选择主播','切点与正片','项目进度'), '选择主播，或输入「主播：名字」…')
+        return Guide('待选主播', ('选择主播','成片设置','项目进度'), '选择主播，或输入「主播：名字」…')
     if not t['song']:
-        return Guide('待确认歌名', ('切点与正片','项目进度','返回录播') if t['parent_id'] else
-                     ('切点与正片','项目进度'), '输入「歌名：曲名」补全歌曲信息…')
+        return Guide('待确认歌名', ('投稿资料','项目进度','返回录播') if t['parent_id'] else
+                     ('投稿资料','项目进度'), '输入「歌名：曲名」补全歌曲信息…')
     if t['video_mode'] in c.ILLUSTRATED:
         rows = scenes.boards(t)
         if rows and any(not r.get('path') for r in rows):
             return Guide('待补分镜', ('补画分镜','查看分镜','自动歌切'), '可以补画缺少的分镜，或继续自动歌切…')
     if not (pics or t.get('subtitle') or t.get('agent_direction') or t.get('sample')):
-        return Guide('单曲已建立', ('自动歌切','切点与正片','成片设置'), '说「自动歌切」制作小样和封面…')
+        return Guide('单曲已建立', ('自动歌切','项目进度','成片设置'), '说「自动歌切」制作小样和封面…')
     if stage.needs_lyrics(t) and not songbook.available(t):
         return Guide('待对词', ('自动对词','自动歌切','成片设置'), '可以说「自动对词」校准歌词…')
     if t['video_mode']==c.STAGE and not Path(stage.scene(t)).is_file():
@@ -118,7 +118,7 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
         actions = []
     elif t['kind']=='recording':
         step = recording(t,picker)
-        actions = ['自动歌切','本地分段','精修分段','智能精修','自动选曲','录播选曲']
+        actions = ['自动歌切','本地分段','精修分段','智能精修','自动选曲']
         if siblings:
             actions.insert(0,'查看图片')
         if t['candidates']:
@@ -139,15 +139,15 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
         current = next((p for p in pics if p.key==picture), pics[0] if pics else None)
         actions = ['查看历史成片'] if t.get('render_history') else []
         if t['locked']:
-            actions += ['项目进度','投稿核验']
+            actions += ['项目进度','投稿资料','投稿核验']
             if c.can_release(t):
                 actions += ['核验原页','原页续填','登记BV']
         else:
-            actions += ['标题与封面','生成标题','生成封面','创作声明','投稿资料','选择成片','选择封面','继续制作']
+            actions += ['生成标题','生成封面','创作声明','投稿资料','选择成片','选择封面','继续制作']
             if t['cover']:
                 actions += ['查看封面','换个封面']
             if t['video']:
-                actions += ['投稿预检','另存投稿包','投稿核验','发布视频']
+                actions += ['投稿预检','另存投稿包','发布视频']
             if t.get('titles'):
                 choices = [f'用第{i+1}个标题' for i in range(len(t['titles']))]
                 actions += ['查看候选标题','换一批标题',*choices]
@@ -155,7 +155,7 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
                     step = Guide('选择投稿标题', tuple(choices[:3]), '可说「用第1个标题」或「标题：自定义内容」…')
                     actions = [*choices,'换一批标题',*workflow,*actions]
             if t['kind']=='clip':
-                actions += ['切点与正片','成片设置','自动对词','消除说话声','查看歌切方案','规划歌切形式',
+                actions += ['成片设置','自动对词','消除说话声','查看歌切方案','规划歌切形式',
                             '自动判断精彩前置','调整精彩前置','关闭精彩前置','制作小样','导出正片']
                 if not t['video']:
                     actions += ['自动歌切','自主制作歌切']

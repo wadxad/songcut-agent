@@ -41,7 +41,8 @@ class TitleCopyTests(unittest.TestCase):
         self.assertEqual(result['titles'],['〖示例歌手〗《测试曲》歌切｜再晚也想等一等｜门后的纸船，漂向远方',
                                            '〖示例歌手〗《测试曲》歌切｜气声让这句更近了'])
         self.assertTrue(self.book.available(dict(t,**result)))
-        self.assertEqual(result['original'],'测试原唱')
+        self.assertNotIn('original',result)
+        self.assertNotIn('"original"',chat.call_args.args[1])
 
     def test_no_fake_hooks_or_boilerplate(self):
         bad=['测试曲·听觉手记','冬日插画现场片段','示例歌手·测试曲片段','示例歌手唱出了遗憾',

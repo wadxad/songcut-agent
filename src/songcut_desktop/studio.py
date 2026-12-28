@@ -505,8 +505,6 @@ class ToolHost(QMainWindow,Production):
         self.song2.textChanged.connect(lambda x:self.song.setText(x) if not self.loading else None)
         self.original=self.field('original',line('待补全'))
         self.credit_label=label('原唱','muted')
-        self.credit_btn=button('补原唱',self.fill_original)
-        self.credit_btn.setToolTip('仅向 DeepSeek 查询原唱，不改标题或封面。')
         self.title=self.field('title',art_ui.TitleInput())
         self.notes=self.field('notes',area('写下本场实唱听感、已核实的短歌词和曲意，供 DeepSeek 参考。',59))
         self.titles=QListWidget()
@@ -535,9 +533,13 @@ class ToolHost(QMainWindow,Production):
         self.covers.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.covers.activated.connect(self.choose_cover)
         self.package_btn=button('另存投稿包',self.package)
-        self.to_draft=button('查看投稿资料  →',lambda:self.tab(2),'primary',step=10)
+        self.to_draft=button('查看投稿资料  →',self.show_materials,'primary',step=10)
         self.field('statement',combo(c.STATEMENTS))
         return art_ui.build(self)
+
+    def show_materials(self):
+        self.tools_window.accept()
+        self.chat.submit('投稿资料')
 
     def draft_page(self):
         self.video=hint('')
@@ -1070,9 +1072,7 @@ class ToolHost(QMainWindow,Production):
         self.counter.setStyleSheet('color:#c64747' if length>80 else '')
         self.titles.viewport().update()
         if self.stack.currentIndex()==1:self.refresh_draft()
-        self.original.setToolTip(t.get('original_url') or ('请核对原唱，点输入框可修改。' if t['original'] else '也可在拟标题时一起补原唱。'))
-        self.credit_btn.setVisible(not t['original'])
-        self.credit_btn.setEnabled(bool(t['song']))
+        self.original.setToolTip(t.get('original_url') or ('请核对原唱，点输入框可修改。' if t['original'] else '识曲时自动核对原唱，未确定时可以手填。'))
         self.uid.setText('UID  '+(self.cfg['uid'] or '未设置'))
         self.draft_play.setEnabled(bool(t['video']))
         self.video.setText('成片    '+(t['video'] or '请导出歌切或选择成片'))
@@ -1494,6 +1494,7 @@ class ToolHost(QMainWindow,Production):
         if tools:notes.append('网易云仅接收本机提取的音频指纹。缺名或低把握的候选先查最多 3 处，未确认且有字幕时换位置再查最多 2 处，每段共不超过 5 次。')
         else:notes.append('未找到网易云识曲组件，跳过指纹匹配。')
         notes.append('向 LRCLIB 查询待核对的歌名，在本机比对歌词。取消则保留本地结果。')
+        if song_evidence.deep_ready():notes.append(song_evidence.CREDIT_NOTICE)
         fallback=song_evidence.available(self.cfg)
         if fallback:notes.append(song_evidence.NOTICE)
         if not deep and not tools and not fallback and not any(i['song'] for i in items):
@@ -1508,6 +1509,8 @@ class ToolHost(QMainWindow,Production):
             if fallback:
                 unresolved=[v for v in parts if c.interval(v) not in children and v.get('verdict')!='不选']
                 song_evidence.recover(root,unresolved,self.cfg,p,rows)
+            song_evidence.fill_credits([v for v in parts if c.interval(v) not in children],self.cfg,p,issues)
+            selection.ensure_source(root)
             return parts,issues
         def done(result):
             segments,issues=result
@@ -2219,22 +2222,12 @@ class ToolHost(QMainWindow,Production):
             self.ref.setText(f)
             self.refresh_gallery()
 
-    def fill_original(self):
-        if self.t['original'] or self.t['locked'] or not self.t['song']:return
-        if not c.auto_services(self) and not ask(self,'DeepSeek 补原唱','将发送歌名、演唱者、备注及部分选段字幕，可能计费。只补原唱，不改标题和封面。继续？'):return
-        def done(fields):
-            if not fields:return self.say('原唱无法确定，已保留空白。可以在备注中补充歌曲版本或歌词线索。')
-            self.invalidate()
-            self.update_task(**fields,original_edited=False,message='已填入 DeepSeek 推荐的原唱，请在投稿前核对。')
-        self.run('DeepSeek 正在核对原唱…',lambda _:ai.original_for(self.t,self.cfg),done)
-
     def copywriting(self):
         if not self.require_song():return
         if not c.auto_services(self) and not ask(self,'生成标题',
                 '向 DeepSeek 发送歌曲资料、听感备注、整体强弱变化、部分唱词或选段转写和旧候选标题。可能计费，不上传音视频或图片。继续？'):return
         def done(result):
-            if result.get('original'):self.invalidate()
-            self.update_task(**result,message='点击候选采用。请核对原唱和唱词。')
+            self.update_task(**result,message='点击候选采用。请核对标题和唱词。')
         self.run('正在核对唱词和本场强弱变化，拟定标题…',lambda _:ai.write_copy(self.t,self.cfg),done)
 
     def art_plan(self):

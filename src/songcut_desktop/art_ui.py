@@ -260,7 +260,7 @@ def build(w):
         widget.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
     w.properties = card(row(label('主播','muted'), (w.artist2,12),
                             label('歌名','muted'), (w.song2,11),
-                            w.credit_label, (w.original,11), w.credit_btn,
+                            w.credit_label, (w.original,11),
                             label('视频形式','muted'), (w.mode,10), w.compare_btn))
     for b in (w.plan_btn, w.ref_btn, w.view_btn, w.compare_btn):
         b.setObjectName('textLink')

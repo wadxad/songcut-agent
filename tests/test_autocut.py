@@ -103,6 +103,26 @@ class AutoRecordingTests(unittest.TestCase):
         self.assertFalse(self.auto.awaiting_pick(self.root))
         self.ask.assert_called_once()
 
+    def test_originals_after_fingerprints_without_transcript(self):
+        self.host.cfg['auto_services']=True
+        def response(cfg,prompt,rows,*,thinking):
+            self.assertTrue(thinking)
+            self.assertEqual([v['song'] for v in rows],['甲','乙','手工歌名'])
+            self.assertEqual(rows[0]['versions'],['翻唱者'])
+            self.assertTrue(all(set(r)=={'id','song','versions'} for r in rows))
+            return dict(songs=[dict(r,original='歌手'+r['song'],version_type='翻唱' if r['versions'] else '无版本线索',
+                               version_composer='作曲甲',original_composer='作曲甲') for r in rows])
+        with patch.object(self.auto,'deep_enabled',return_value=True), \
+             patch.object(self.auto.song_evidence,'deep_ready',return_value=True), \
+             patch.object(self.auto.providers,'chat',side_effect=response) as chat, \
+             patch.object(self.auto.recognition,'fingerprint',side_effect=lambda _,point,tools:
+                          dict(song='甲' if point<200000 else '乙',artist='翻唱者')):
+            self.auto.AutoRun(self.host).start()
+            chat.assert_called_once()
+        self.assertEqual([p.get('original') for p in self.root['candidates']],['歌手甲','歌手乙','歌手手工歌名'])
+        self.assertTrue(self.auto.awaiting_pick(self.root))
+        self.ask.assert_not_called()
+
     def test_no_evidence_remains_pending_and_capped(self):
         with patch.object(self.auto.recognition,"fingerprint",return_value=None) as network:
             self.auto.AutoRun(self.host).start()

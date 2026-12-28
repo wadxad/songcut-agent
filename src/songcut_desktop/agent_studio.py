@@ -322,7 +322,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         if not msg and action in ('publish','resume','verify','register') and t['locked']:
             msg = agent.summary(t)
         if not msg and action == 'check' and t.get('check'):
-            msg = '投稿预检通过。\n'+self.report_text(t)+'\n\n确认资料无误后，可以说“发布视频”。'
+            msg = agent.materials(t,self.cfg)+'\n> 核对无误后，可以说「发布视频」。'
         if not msg and action == 'sample' and t.get('sample') and t['sample']!=self.previous_sample:
             msg = '已生成带声小样。\n'+t['sample']
             if t.get('intro_enabled'):
@@ -434,6 +434,7 @@ class AgentStudio(PlannerMixin, ToolHost):
             notes.append('向 LRCLIB 查询候选歌名，在本机比对歌词。')
         else:
             notes.append('没有现成的片段字幕。')
+        if song_evidence.deep_ready():notes.append(song_evidence.CREDIT_NOTICE)
         fallback=song_evidence.available(self.cfg)
         if fallback:notes.append(song_evidence.NOTICE)
         can_check_lyrics = any(targets[b['id']]['song'] and len(b['lines'])>=2
@@ -675,7 +676,10 @@ class AgentStudio(PlannerMixin, ToolHost):
             self.pick_video()
             if not t['video']:
                 return
-        for key,label in (('song','歌名'),('original','已核实的原唱'),('title','投稿标题')):
+        if not t['original']:
+            self.reply=agent.materials(t,self.cfg)+'\n> 补齐资料后可发送「继续制作」。'
+            return
+        for key,label in (('song','歌名'),('title','投稿标题')):
             if t[key]:
                 continue
             default = ''
@@ -718,7 +722,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         if needed:
             self.reply = ('投稿还缺'+'、'.join(needed)+'。\n'
                           '可输入“歌名：曲名”“原唱：歌手名”“生成标题”“选择封面”或“创作声明”。'
-                          '也可以打开「投稿资料」补齐资料。')
+                          '发送「投稿资料」可查看当前内容。')
             return
         if not publish:
             return self.check()
@@ -770,6 +774,9 @@ class AgentStudio(PlannerMixin, ToolHost):
             return
         if not t:
             self.reply = agent.summary(None)
+            return
+        if action=='materials':
+            self.reply=agent.materials(t,self.cfg)
             return
         if action=='pictures':
             request=arg or pictures.command(self.request_goal,self.chat.gallery.key)

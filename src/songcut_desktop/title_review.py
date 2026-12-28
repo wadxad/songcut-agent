@@ -37,6 +37,7 @@ def review_group(host,numbers):
             '有字幕时按歌名查询歌词。新证据一致时更新机器识别的歌名，手填资料和切点保留。')
     if deep:
         detail+=f'向 DeepSeek 发送所选片段的字幕、时间和匹配信息，最多 {len(groups)} 次，可能计费。'
+    if song_evidence.deep_ready():detail+='\n'+song_evidence.CREDIT_NOTICE
     if fallback:
         detail+='\n'+song_evidence.NOTICE
     if not c.auto_services(host) and not ask(host,'重新识别指定歌曲',detail):
@@ -69,6 +70,8 @@ def review_group(host,numbers):
             elif manual:
                 if recognition.normalized(item['song'])!=recognition.normalized(old['song']):
                     host.scope_unresolved.append(i+1)
+                if not old.get('original') and not old.get('original_edited') and not old.get('original_url'):
+                    revised[i]=dict(old,**c.inherit_credit(old['song'],item))
                 detail=f"新线索《{item['song']}》，保留手动或已核实资料"
             else:
                 changed=recognition.normalized(old['song'])!=recognition.normalized(item['song'])
@@ -89,6 +92,8 @@ def review_group(host,numbers):
                 detail=(f"→ {item['song']} · " if changed else '仍为原歌名 · ')+result['recognition']
             diagnostic=recognition.diagnostics(item)
             lines.append(f'{i+1:02}  {previous}  {detail}'+(' · '+diagnostic if diagnostic else ''))
+            if revised[i].get('original'):
+                lines[-1]+=' · 原唱 '+revised[i]['original']
         if omitted:
             lines.append('已跳过已建项目的第 '+candidate_commands.format_numbers(omitted)+' 首。')
         summary=f'仅复核{label}，更新了 {updated} 个歌名。切点保持不变。'
@@ -181,6 +186,24 @@ def review(host, number, intent, title):
                 or root['candidates'][number-1]!=snapshot):
             raise ValueError('候选或项目已变化，未修改歌名，请重新指定编号。')
 
+    def store_result(result,updates,manual=False):
+        current()
+        changed=list(root['candidates'])
+        changed[number-1]=result
+        data=dict(root,candidates=changed)
+        if root.get('music')==root['candidates']:data['music']=copy.deepcopy(changed)
+        if manual:
+            data['song_edits']={**root.get('song_edits',{}),key:result['song']}
+        if autocut.awaiting_pick(root):
+            data['auto_pick']=autocut.pick_token(data)
+        host.store.save_many([(t['id'],dict(t,**values)) for t,values in updates]+[(root['id'],data)])
+        for t,values in updates:
+            t.update(values)
+            host.update_node(t)
+        root.update(data)
+        host.title_focus=reference(root,number)
+        host.load()
+
     def apply(result,manual):
         current()
         new=result['song']
@@ -206,20 +229,7 @@ def review(host, number, intent, title):
             host.reply+='\n未更改原歌名。'
             return
         current()
-        changed=list(root['candidates'])
-        changed[number-1]=result
-        data=dict(root,candidates=changed)
-        if manual:
-            data['song_edits']={**root.get('song_edits',{}),key:new}
-        if root.get('auto_pick') and autocut.awaiting_pick(root):
-            data['auto_pick']=autocut.pick_token(data)
-        host.store.save_many([(t['id'],dict(t,**values)) for t,values in updates]+[(root['id'],data)])
-        for t,values in updates:
-            t.update(values)
-            host.update_node(t)
-        root.update(data)
-        host.title_focus=reference(root,number)
-        host.load()
+        store_result(result,updates,manual)
         host.reply+=f'\n第 {number} 首已确认为《{new}》。'+note
 
     if intent=='correct':
@@ -245,6 +255,7 @@ def review(host, number, intent, title):
         host.reply=label+'\n可用的识曲线索不足，未检查其他歌曲。'+instructions
         return
     notes=[label,'只复核这一段，忽略上次命中次数。']
+    if song_evidence.deep_ready():notes.append(song_evidence.CREDIT_NOTICE)
     if fallback:
         notes.append(song_evidence.NOTICE)
     if points:
@@ -292,8 +303,16 @@ def review(host, number, intent, title):
             report.append('新证据不足，暂时无法确认歌名。')
         confirmed=(len(names)<=1 and recognition.title_verified(result)
                    and recognition.normalized(result['song'])==recognition.normalized(old))
+        if confirmed and not seg.get('original') and not seg.get('original_edited') and not seg.get('original_url'):
+            fields=c.inherit_credit(old,result)
+            if fields:
+                updated=dict(seg,**fields)
+                eligible=[t for t in host.tasks if t.get('song')==old and not t.get('original')]
+                updates=recognition.child_updates(root,[result],eligible,recheck=True,focused=True)
+                store_result(updated,updates)
+                report.append('原唱 · '+fields['original']+'（AI 待核）')
         candidate_commands.remember_lookup(host,[number],[] if confirmed else [number])
-        host.reply='\n'.join(report+[f'保留原记录。听出歌名后，直接说“第{number}首改成《正确歌名》”。'])
+        host.reply='\n'.join(report+[f'保留原歌名。听出歌名后，直接说“第{number}首改成《正确歌名》”。'])
 
     host.run(f'只重查第 {number} 首…',lambda progress:song_evidence.recheck(
         root,[number-1],groups,host.cfg,progress,deep,tools,focused=True),done,cancellable=True)

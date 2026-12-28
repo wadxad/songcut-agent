@@ -154,7 +154,7 @@ class AutoRun(polish.QualityRun):
         self.loop = recording_loop()
         self.session = recognition.LookupSession()
         self.history_titles=song_evidence.confirmed_titles(host)
-        self.deep = deep_enabled(host)
+        self.credits = self.deep = deep_enabled(host)
         self.online = False
         self.tools = None
         self.fresh = not any(s.get("verdict") or s.get("probe_count") for s in self.data["candidates"])
@@ -212,8 +212,8 @@ class AutoRun(polish.QualityRun):
         self.fixed |= q.protected(self.data,self.children)
         self.restore_history()
         targets = self.pending()
-        if targets:
-            self.tools = recognition.fingerprint_tools(self.cfg)
+        if targets or (self.credits and any(map(song_evidence.needs_credit,self.credit_candidates()))):
+            self.tools = recognition.fingerprint_tools(self.cfg) if targets else None
             groups = selection.evidence([parts[i] for i in targets],self.rows,context_ms=0)
             self.deep = bool(self.deep and groups)
             notes = [f"共 {len(parts)} 段候选，其中 {len(targets)} 段可识曲。补查待核歌名和疑似混入多首歌的长段。"]
@@ -223,10 +223,11 @@ class AutoRun(polish.QualityRun):
                 notes.append("按歌名向 LRCLIB 查询歌词，在本机与字幕比对。")
             if self.deep:
                 notes.append(f"向 DeepSeek 发送候选区间、段内字幕、说话提示、歌名及匹配线索，最多 {2*len(groups)} 次请求，可能计费。")
-            fallback=song_evidence.available(self.cfg)
+            if self.credits:notes.append(song_evidence.CREDIT_NOTICE)
+            fallback=bool(targets and song_evidence.available(self.cfg))
             if fallback:
                 notes.append(song_evidence.NOTICE)
-            if self.tools or self.deep or fallback or (groups and any(parts[i].get("song") for i in targets)):
+            if self.tools or self.credits or fallback or (groups and any(parts[i].get("song") for i in targets)):
                 notes.append("取消则仅做本地复核。")
                 self.online = c.auto_services(self.host) or ask(self.host,"自动歌切 · 确认联网识曲","\n\n".join(notes))
                 if not self.online:
@@ -266,6 +267,11 @@ class AutoRun(polish.QualityRun):
             if not parts:
                 self.host.reply = self.step.message+"".join(self.logs)
                 return
+            candidates=self.credit_candidates()
+            if self.online and self.credits and any(map(song_evidence.needs_credit,candidates)):
+                def credit_work(report):
+                    song_evidence.fill_credits(candidates,self.cfg,report,self.logs)
+                return self.host.run("正在核对原唱…",credit_work,self.save_picks,cancellable=True)
             return self.save_picks()
         if action == "review":
             self.host.chat.append("assistant", f"正在复核 {len(parts)} 段，检查同曲碎片、缺失首尾和插话。")
@@ -305,7 +311,12 @@ class AutoRun(polish.QualityRun):
     def finish(self):
         self.advance()
 
-    def save_picks(self):
+    def credit_candidates(self):
+        protected=set(self.children) | set(self.host.checked_spans)
+        return [p for p in self.data['candidates'] if not q.intersects(q.span(p),protected)]
+
+    def save_picks(self,_=None):
+        self.guard()
         parts = self.data["candidates"]
         # Report final boundaries only after edge adjustments and any rollbacks.
         previous={q.span(p) for p in self.root['candidates']}
@@ -316,6 +327,9 @@ class AutoRun(polish.QualityRun):
                 self.logs.append(f"自动拆分 · {left.get('song') or '前一首'}结束 {c.clock(left['end'])}，"
                                  f"{right.get('song') or '后一首'}开始 {c.clock(right['start'])}。")
         summary = self.summary()
+        known=[p for p in parts if recognition.title_verified(p)]
+        if known:
+            summary+=f"\n**原唱**　已填 {sum(bool(p.get('original')) for p in known)} / {len(known)} 首已确认歌名"
         automatic=c.auto_services(self.host)
         if self.root["candidates"] and parts != self.root["candidates"]:
             if not automatic and not ask(self.host,"保存自动歌切结果",summary+"\n\n应用到这场录播？可撤销，不覆盖已建项目。"):

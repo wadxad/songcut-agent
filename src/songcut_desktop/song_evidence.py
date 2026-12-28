@@ -82,6 +82,60 @@ NOTICE=('指纹不足时，优先本地转写实唱，按歌名查询歌词库�
         '向百炼千问发送每首最多 24 秒原声（可能含说话）。每首各最多追加 1 次，可能计费。不发送视频。')
 
 
+CREDIT_BATCH=6
+CREDIT_NOTICE=f'对已确认歌名但缺原唱的歌曲，向 DeepSeek 发送歌名和指纹匹配的歌手线索，每 {CREDIT_BATCH} 首最多追加 1 次推理请求，可能计费。'
+
+
+def needs_credit(part):
+    return (rec.title_verified(part) and not part.get('original') and not part.get('original_edited')
+            and not part.get('original_url') and not part.get('locked') and not part.get('check')
+            and not part.get('bv') and part.get('verdict')!='不选'
+            and clean(part['song'])==part['song']
+            and all(rec.song_key(hit['song'])==rec.song_key(part['song']) for hit in part.get('matches',())))
+
+
+def fill_credits(parts,cfg,report,issues):
+    """After final title resolution, fill only missing credits. No media or transcript required."""
+    pending=[part for part in parts if needs_credit(part)]
+    if not pending or not deep_ready():return
+    prompt=providers.ORIGINAL_RULE+"""歌名已确定。versions 仅为指纹命中的版本歌手，可能是伴奏、翻唱或 AI，不能直接当原唱。
+先回忆该歌名对应的代表性作品、首发歌手、作曲和年份。歌名唯一明确时，即使 versions 为空、命中冷门翻唱或伴奏，也要填写能确认的原唱。
+同名不同曲必须用版本线索消歧，不能按年份挑最早的同名歌。翻唱版本请填写翻唱版和原版的作曲人，必须是同一作品。
+原样返回 id 和 song（含版本说明）。version_type 只用 原版、翻唱、无版本线索、待核。无法确认时 original 留空。
+返回 {"songs":[{"id":0,"song":"输入歌名","version_type":"原版","version_composer":"版本作曲人","original_composer":"原作曲人","original":"首发演唱者"}]}。"""
+    for start in range(0,len(pending),CREDIT_BATCH):
+        batch=pending[start:start+CREDIT_BATCH]
+        payload=[dict(id=i,song=p['song'],versions=list(dict.fromkeys(
+                 h['artist'][:80] for h in p.get('matches',()) if h.get('artist')))[:5])
+                 for i,p in enumerate(batch,start)]
+        report(f'核对原唱 · {start+1}–{start+len(batch)} / {len(pending)}')
+        try:
+            rows=providers.chat(cfg,prompt,payload,thinking=True).get('songs')
+            if not isinstance(rows,list):raise ValueError('原唱格式异常')
+        except (OSError,ValueError,requests.RequestException) as exc:
+            if '已停止' in str(exc):raise
+            issues.append('原唱查询失败，已保留识曲结果。')
+            return
+        for item,part in zip(payload,batch):
+            matches=[r for r in rows if isinstance(r,dict) and type(r.get('id')) is int and r['id']==item['id']]
+            if len(matches)!=1 or matches[0].get('song')!=item['song']:continue
+            row=matches[0]
+            fields=c.credit(item['song'],row.get('original'))
+            if not fields or row.get('version_type') not in ('原版','翻唱','无版本线索'):continue
+            version=row.get('version_composer')
+            original=row.get('original_composer')
+            if isinstance(version,str) and isinstance(original,str) and version and original:
+                if rec.normalized(version)!=rec.normalized(original):continue
+            if row['version_type']=='无版本线索' and item['versions']:continue
+            if row['version_type']=='原版' and item['versions'] and not any(
+                    rec.normalized(s)==rec.normalized(fields['original']) for s in item['versions']):continue
+            if row['version_type']=='翻唱':
+                if not (isinstance(version,str) and isinstance(original,str) and c.credit(item['song'],version)
+                        and c.credit(item['song'],original)):continue
+                if any(rec.normalized(v)==rec.normalized(fields['original']) for v in item['versions']):continue
+            part.update(fields)
+
+
 def excerpts(part):
     """Choose two distinct 24-second windows, favoring singing over speech."""
     a,b=c.interval(part)
@@ -260,4 +314,11 @@ def recheck(root,indices,groups,cfg,report,deep,tools,*,focused=False):
     if available(cfg):
         rows=[r for group in groups for item in group for r in item['lines']]
         recover(root,parts,cfg,report,rows)
+    for index,part in zip(indices,parts,strict=True):
+        prev=root['candidates'][index]
+        if prev.get('song')==part.get('song') and prev.get('original'):
+            part.update(c.inherit_credit(part['song'],prev))
+    fill_credits([p for i,p in zip(indices,parts) if not root['candidates'][i].get('original_edited')
+                  and not root['candidates'][i].get('original_url')],cfg,report,issues)
+    selection.ensure_source(root)
     return parts,issues
