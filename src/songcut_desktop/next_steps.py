@@ -148,10 +148,10 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
                 actions += ['投稿预检','另存投稿包','投稿核验','发布视频']
             if t.get('titles'):
                 choices = [f'用第{i+1}个标题' for i in range(len(t['titles']))]
-                actions += ['查看候选标题',*choices]
+                actions += ['查看候选标题','换一批标题',*choices]
                 if choosing_title:
                     step = Guide('选择投稿标题', tuple(choices[:3]), '可说「用第1个标题」或「标题：自定义内容」…')
-                    actions = [*choices,*workflow,*actions]
+                    actions = [*choices,'换一批标题',*workflow,*actions]
             if t['kind']=='clip':
                 actions += ['切点与正片','成片设置','自动对词','消除说话声','查看歌切方案','规划歌切形式',
                             '自动判断精彩前置','调整精彩前置','关闭精彩前置','制作小样','导出正片']

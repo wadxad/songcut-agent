@@ -315,7 +315,7 @@ class PlannerMixin:
         if name == 'review_lyrics':
             detail = detail or '已另存并应用校对后的字幕。'
         elif name == 'titles':
-            detail = '\n'.join(f'{n}. {s}' for n,s in enumerate(t['titles'],1)) + '\n回复“用第1个标题”即可选用。'
+            detail = agent.title_choices(t)
         elif name == 'check':
             detail = '投稿预检通过，尚未上传。\n'+self.report_text(t)+'\n如需上传，请发送“发布视频”并确认。'
         elif name in ('sample','export','cover'):

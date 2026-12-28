@@ -298,40 +298,62 @@ def auto_description(t,cfg,lyrics,use_deep):
 
 
 def write_copy(t,cfg):
+    from . import title_copy, songbook
+    payload=title_copy.context(t,title_prefix(t))
+    rules=title_copy.RULES+ORIGINAL_RULE
+    if t.get('video_mode')==c.MV:
+        rules+='本次为 MV，只写本场听感或歌曲感想，line 全部填 0。'
+    if not any(payload.get(k) for k in ('可选唱词','转写仅作语境','用户备注','本场强弱变化')):
+        if t.get('titles'):
+            raise ValueError('没有新的唱词或听感线索，已保留原候选。可先自动对词或在备注中补充听感。')
+        return dict(titles=title_copy.select(t,payload,[]))
+    obj=chat(cfg,rules,payload)
+    titles=title_copy.select(t,payload,obj.get('titles'))
+    if t.get('titles') and titles==[payload['固定前缀']]:
+        raise ValueError('本次没有合适的新标题，已保留原候选。')
+    fields={}
+    if not t['original'] and not t.get('original_edited'):
+        fields=c.credit(t['song'],obj.get('original'))
+        # A model suggestion must not invalidate an aligned take or rebind another version.
+        if fields and t.get('lyric_key'):
+            if (not songbook.available(t) or t['lyric_key']!=songbook.signature(t) or
+                    fields['original'] not in t.get('lyric_origin','').split(' · ')):
+                fields={}
+            else:
+                fields['lyric_key']=songbook.signature(dict(t,**fields))
+    return dict(titles=titles,**fields)
+
+
+def write_art_plan(t,cfg):
     local=c.art_policy(t) in (c.LOCAL,c.COMPOSE)
-    brief=('只返回 {"titles":["后缀"],"original":""}。不需要绘图提示。' if local else
-           '同时按以下规则写中文封面提示。'+art_brief(t)+'返回 {"titles":["后缀"],"prompt":"提示词","original":""}。')
-    style=('只写本场听感，不附歌词。' if t.get('video_mode')==c.MV else '写本场听感，有已核实的短歌词可用｜接在后面。')
+    brief=('只返回 JSON 分镜建议，不需要绘图提示。' if local else
+           '按以下规则写中文封面提示。'+art_brief(t)+'返回 {"prompt":"提示词"}。')
     if c.art_policy(t)==c.PORTRAIT:
-        brief=cover_style(t)+cover_scene.DIRECTION+'返回 {"titles":["后缀"],"prompt":"具体场景","original":""}。'
+        brief=cover_style(t)+cover_scene.DIRECTION+'返回 {"prompt":"具体场景"}。'
     if c.art_policy(t)==c.BACKGROUND:
         brief+='提示词只写场景、光线与道具，不出现主播名、人物描述和文字排版。'
     mode=t.get('video_mode',c.default_mode(t['artist']))
     if mode!=c.LIVE:
         brief+='在同一 JSON 对象中额外返回 shots 字符串数组。按视频形式给出本曲 3 到 5 条可执行的分镜建议，每条写清音乐段落、画面和变化，不编造时间码和现场细节。'
         if mode==c.OP:brief+='采用多张静态原画和本地二维补间，不用生成式视频。'
-    obj=chat(cfg,ORIGINAL_RULE+'写三条投稿标题后缀。'+style+'只根据用户提供的现场听感和核实的歌词，'
-             '不要编造听感、原唱、采访或歌词。不确定就只写简短副标题。后缀不要重复歌名、演唱者、歌切或MV。'+brief,
+    obj=chat(cfg,'你是音乐视频美术指导。'+brief,
              dict(歌名=t['song'],演唱者=c.byline(t),原唱=t['original'],用户备注=t['notes'],
                   视频形式=mode,画面要求=c.video_guide(t['artist'],mode),封面方式=c.art_policy(t),本曲分镜=cover_scene.visual_context(t),
                   转写仅作语境=' '.join(row[2] for row in excerpt(t))[:3500]))
-    prefix=title_prefix(t)
-    titles=[prefix+'｜'+s.strip('｜ ') for s in obj.get('titles',[]) if isinstance(s,str) and s.strip('｜ ')]
-    if not titles:raise ValueError('未收到候选标题。')
-    fields={} if t['original'] or t.get('original_edited') else c.credit(t['song'],obj.get('original'))
+    fields={}
     if mode!=c.LIVE and isinstance(obj.get('shots'),list):
         shots=[s.strip()[:250] for s in obj['shots'] if isinstance(s,str) and s.strip()]
         if shots:fields.update(shots=shots[:6],shots_key=c.plan_key(t))
-    if local:return dict(titles=titles[:5],**fields)
+    if local:return fields
     if c.art_policy(t)==c.PORTRAIT:
-        if cover_scene.manual(t):return dict(titles=titles[:5],**fields)
+        if cover_scene.manual(t):return fields
         text=obj.get('prompt')
         if not isinstance(text,str) or cover_scene.generic(text):
             picked=cover_scene.scene(t)
             text=picked[1] if picked else ''
-        return dict(titles=titles[:5],**cover_scene.automatic_fields(t,text.strip()),**fields)
+        return dict(**cover_scene.automatic_fields(t,text.strip()),**fields)
     if not isinstance(obj.get('prompt'),str) or not obj['prompt'].strip():raise ValueError('未收到封面提示词。')
-    return dict(titles=titles[:5],prompt=obj['prompt'],**fields)
+    return dict(prompt=obj['prompt'],**fields)
 
 
 def image_bytes(value):

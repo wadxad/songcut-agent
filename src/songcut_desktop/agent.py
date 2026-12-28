@@ -92,7 +92,7 @@ ACTIONS = {
     '开启精彩前置':'intro_on', '打开精彩前置':'intro_on', '加精彩前置':'intro_on',
     '关闭精彩前置':'intro_off', '不要精彩前置':'intro_off', '取消精彩前置':'intro_off',
     '调整精彩前置':'edit_intro', '精彩前置选段':'edit_intro', '查看精彩前置':'show_intro',
-    '投稿资料': 'art', '查看候选标题':'show_titles', '生成标题': 'titles', '拟标题': 'titles', '本地标题': 'local_title',
+    '投稿资料': 'art', '查看候选标题':'show_titles', '生成标题': 'titles', '重新生成标题':'titles', '换一批标题':'titles', '重新拟标题':'titles', '生成画面建议':'art_plan', '拟标题': 'titles', '本地标题': 'local_title',
     '生成封面': 'cover', '选择封面': 'pick_cover', '导入封面': 'pick_cover',
     '选择成片': 'pick_video', '查看封面': 'view_cover', '创作声明': 'statement',
     '另存投稿包': 'package', '投稿预检': 'check', '预检': 'check', '准备投稿': 'check',
@@ -307,6 +307,18 @@ def missing(t):
     if t['statement'] not in c.STATEMENTS[1:]:
         items.append('创作声明')
     return items
+
+
+def title_choices(t):
+    rows = ['## 投稿标题']
+    for i,title in enumerate(t['titles'],1):
+        prefix,sep,hook=title.partition('｜')
+        rows.append(f'**{i:02}**　{prefix}'+(sep+'**'+hook+'**' if sep else ''))
+    if t['titles']==[providers.title_prefix(t)]:
+        rows.append('> 当前为基础标题。可以先自动对词，或在备注中补充听感。')
+    else:
+        rows.append('> 发送「用第1个标题」选用，或说「换一批标题」。')
+    return '\n'.join(rows)
 
 
 def summary(t):

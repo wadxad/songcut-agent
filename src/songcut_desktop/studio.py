@@ -1976,9 +1976,12 @@ class ToolHost(QMainWindow,Production):
                 except OSError as e:return self.warn(str(e))
                 self.say('已保存制作单。')
                 dlg.accept()
-        lay.addLayout(row(hint('除直播原画外，点 DeepSeek 拟标题时会一并请求分镜建议。'),1,
-                          button('关闭',dlg.reject),button('另存制作单',save,'primary')))
-        dlg.exec()
+        suggest=button('生成画面建议',dlg.accept)
+        suggest.setVisible(not self.t['locked'] and (self.t['video_mode']!=c.LIVE or
+                           c.art_policy(self.t) in (c.PORTRAIT,c.BACKGROUND)))
+        lay.addLayout(row(suggest,1,button('关闭',dlg.reject),button('另存制作单',save,'primary')))
+        if dlg.exec()==QDialog.Accepted and not self.t['locked']:
+            self.art_plan()
 
     def configure_art(self):
         t=self.t or c.task(artist='')
@@ -2006,7 +2009,7 @@ class ToolHost(QMainWindow,Production):
         self.import_btn.style().unpolish(self.import_btn)
         self.import_btn.style().polish(self.import_btn)
         self.import_btn.setText('选择做好的 JPG / PNG 封面' if ready else '导入封面')
-        self.copy_btn.setToolTip('同步生成画面描述和分镜建议' if drawing else '根据实唱备注和歌曲资料拟标题')
+        self.copy_btn.setToolTip('根据实唱备注、强弱变化和单曲歌词拟标题。画面建议可在制作单中生成。')
         self.generate_btn.setText({c.PORTRAIT:'千问绘制整张封面',c.BACKGROUND:'千问画背景并合成',
                                    c.COMPOSE:'在本机合成封面',c.LOCAL:'导入封面'}[policy])
         self.source_title.setText('人设参考图' if upload else '人物原图')
@@ -2187,12 +2190,23 @@ class ToolHost(QMainWindow,Production):
 
     def copywriting(self):
         if not self.require_song():return
-        if not c.auto_services(self) and not ask(self,'生成标题',f"{self.t['video_mode']} · {c.art_policy(self.t)}\n向 DeepSeek 发送本曲信息、备注、选段内部分字幕及整张封面所需的分镜文字，缺少原唱时一并识别。除直播原画外会同时请求分镜建议，可能计费。继续？"):return
+        if not c.auto_services(self) and not ask(self,'生成标题',
+                '向 DeepSeek 发送歌曲资料、听感备注、整体强弱变化、部分唱词或选段转写和旧候选标题。可能计费，不上传音视频或图片。继续？'):return
         def done(result):
             if result.get('original'):self.invalidate()
+            self.update_task(**result,message='点击候选采用。请核对原唱和唱词。')
+        self.run('正在核对唱词和本场强弱变化，拟定标题…',lambda _:ai.write_copy(self.t,self.cfg),done)
+
+    def art_plan(self):
+        if not self.require_song() or self.t['locked']:return
+        if self.t['video_mode']==c.LIVE and c.art_policy(self.t) in (c.LOCAL,c.COMPOSE):
+            return self.say('直播原画和本地封面无需生成画面建议。')
+        if not c.auto_services(self) and not ask(self,'生成画面建议',
+                '向 DeepSeek 发送本曲信息、备注、选段内部分转写和分镜文字，生成制作建议，可能计费。继续？'):return
+        def done(result):
             if result.get('prompt'):result['auto_cover_prompt']=result['prompt']
-            self.update_task(**result,message=('已将分镜建议放入制作单。' if result.get('shots') else '')+'点击候选设为首选。请核对原唱、听感、歌词和图像提示。')
-        self.run('DeepSeek 正在拟定投稿资料…',lambda _:ai.write_copy(self.t,self.cfg),done)
+            self.update_task(**result,message='画面建议已更新，可在制作单和封面设置中查看。' if result else '未收到可用画面建议。')
+        self.run('正在拟定画面建议…',lambda _:ai.write_art_plan(self.t,self.cfg),done)
 
     def generate(self):
         t=self.t

@@ -314,7 +314,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         if not msg and t and t.get('titles') and (action=='show_titles' or
                 action in ('titles','local_title') and self.status.toolTip()):
             self.chat.update_guide(choosing_title=True)
-            msg = '\n'.join(f'{i}. {s}' for i,s in enumerate(t['titles'],1))+'\n回复“用第1个标题”即可选用。请核对原唱和歌词。'
+            msg = agent.title_choices(t)
         if not msg and action in ('export','raw') and t['video'] and t['video']!=self.previous_video:
             msg = '成片已导出并通过解码检查。\n'+t['video']
         elif not msg and action in ('export','raw','produce') and t['kind']=='clip':
@@ -1060,6 +1060,7 @@ class AgentStudio(PlannerMixin, ToolHost):
             self.prepare_art()
             return self.generate()
         actions = {'art':lambda:self.editor(1), 'titles':self.copywriting, 'local_title':self.local_title,
+                   'art_plan':self.art_plan,
                    'pick_cover':self.pick_cover,'pick_video':self.pick_video,'package':self.package}
         if action in actions:
             return actions[action]()
