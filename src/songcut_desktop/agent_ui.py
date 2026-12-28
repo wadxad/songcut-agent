@@ -2,13 +2,13 @@
 from PySide6.QtCore import Qt, Signal, QTimer, QPointF
 from PySide6.QtGui import QColor, QPainter, QPen, QLinearGradient
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame, QSizePolicy, QPushButton,
+    QWidget, QSplitter, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame, QSizePolicy, QPushButton,
     QPlainTextEdit, QComboBox, QTreeWidgetItem, QLabel, QScrollArea, QStackedWidget,
     QListWidget, QProgressBar, QGraphicsDropShadowEffect, QTreeWidget, QHeaderView, QMenu,
 )
 
 import json
-from . import agent
+from . import agent, workbench
 from .projects import ProjectsMixin
 from . import updates, __version__
 from . import audio_review
@@ -21,73 +21,84 @@ from .design import ProjectHeading, button, symbol, logo, row, divider, ask
 
 
 STYLE = """
-QFrame#chat, QWidget#messages, QStackedWidget, QScrollArea {background:#fdfdff;}
-QFrame#rail {background:#171b30;}
-QFrame#top {background:white;border-bottom:1px solid #ececf4;}
-QFrame#composer {background:white;border:1px solid #d9dcea;border-radius:20px;}
-QLineEdit#search {background:#232840;border:1px solid #343b56;color:#eff1ff;padding:8px 12px;border-radius:9px;}
-QLineEdit#search:focus {border-color:#8873e5;}
-QLabel#railTitle {color:white;font-size:20px;font-weight:bold;}
-QLabel#agent {color:#b5a3ff;font-size:15px;font-weight:bold;}
-QLabel#sub {font-size:13px;color:#787f98;}
-QLabel#tag {font-size:12px;color:#107b69;background:#e6f8f2;border-radius:9px;padding:4px 9px;}
-QLabel#title {font-size:18px;}
-QLabel#hello {font-size:27px;font-weight:700;color:#202440;}
-QLabel#intro {font-size:15px;color:#69708b;}
-QLabel#cardTitle {font-size:15px;color:#252947;font-weight:600;}
-QLabel#user {background:#edeaff;border-radius:15px;padding:12px 16px;font-size:15px;color:#30295b;}
-QLabel#answer {font-size:15px;padding:4px 2px;color:#272c44;}
-QPlainTextEdit#message, QPlainTextEdit#message:focus {border:0;background:white;font-size:16px;padding:1px;}
-QPushButton#new {background:#7655ea;border:none;color:white;font-size:15px;font-weight:600;border-radius:10px;padding:11px;}
-QPushButton#new:hover, QPushButton#send:hover {background:#8769f4;}
-QPushButton#plain {background:transparent;color:#d4d9ed;text-align:left;border:none;padding:7px 8px;}
-QPushButton#plain:hover {background:#303650;}
-QPushButton#planner, QPushButton#prompt, QPushButton#commands {
-    background:#f2efff;color:#5941ba;border:1px solid #e8e3fc;border-radius:10px;
-    padding:6px 11px;font-size:13px;font-weight:600;
-}
-QPushButton#planner {padding-right:24px;}
-QPushButton#planner::menu-indicator {subcontrol-position:right center;right:8px;}
-QPushButton#prompt, QPushButton#commands {background:white;color:#535a76;border-color:#dee0ef;}
-QPushButton#planner:hover, QPushButton#prompt:hover, QPushButton#commands:hover {
-    background:#ebe6ff;border-color:#b5a8ec;color:#5139b4;
-}
-QMenu {background:white;border:1px solid #dcdeec;padding:5px;}
-QMenu::item {padding:7px 18px 7px 28px;border-radius:6px;}
-QMenu::item:selected {background:#f0edff;color:#5139b4;}
-QListWidget#hints {border:1px solid #e1def6;border-radius:12px;background:white;padding:5px;outline:0;}
-QListWidget#hints::item {padding:6px 10px;border-radius:7px;color:#49446a;}
-QListWidget#hints::item:selected {color:#5537bf;background:#f1eeff;}
-QPushButton#send {background:#6946df;border:0;border-radius:18px;color:white;font-weight:600;font-size:21px;padding:0;}
-QPushButton#send:disabled {background:#e6e6f1;color:#9092ab;}
-QComboBox {background:#f6f6fb;border:0;font-size:13px;padding:7px 23px 7px 11px;color:#535a76;}
-QComboBox:hover {background:#efecff;}
+QFrame#chat, QWidget#messages, QStackedWidget, QScrollArea, QFrame#assistantColumn {background:#1b1d21;border:0;}
+QFrame#rail {background:#16181c;}
+QFrame#desk, QFrame#songPicker {background:#202227;border:0;}
+QSplitter::handle {background:#2b2e34;}
+QSplitter::handle:hover {background:#b49970;}
+QFrame#top {background:#1b1d21;border-bottom:1px solid #32353b;}
+QFrame#composer {background:#25282e;border:1px solid #3e414a;border-radius:13px;}
+QLabel {color:#e7e6e3;background:transparent;}
+QLabel#railTitle {color:#f8f4ed;font-size:20px;font-weight:700;}
+QLabel#agent {color:#dfc597;font-size:16px;font-weight:600;}
+QLabel#deskTitle {color:#f6f4ef;font-size:20px;font-weight:700;}
+QLabel#title {color:#f0eee9;font-size:16px;font-weight:600;}
+QLabel#sub,QLabel#dim,QLabel#section {font-size:12px;color:#abaeb8;}
+QLabel#tag,QLabel#songNumber {font-size:12px;color:#e4c590;background:#39342d;border-radius:5px;padding:3px 7px;}
+QLabel#hello {font-size:21px;font-weight:600;color:#f6f3ed;}
+QLabel#intro {font-size:13px;color:#b8b9be;}
+QLabel#user {background:#41392c;border-radius:11px;padding:9px 13px;font-size:14px;color:#f5dfb8;}
+QLabel#answer {font-size:14px;padding:1px 0;color:#d6d7da;}
+QLabel#monitor {background:#101115;color:#9a9ea9;font-size:13px;}
+QLineEdit#search,QLineEdit#trackSearch {background:#282b31;border:1px solid #373a41;color:#eeece9;padding:7px 10px;border-radius:7px;font-size:13px;}
+QLineEdit#search:focus,QLineEdit#trackSearch:focus {border-color:#b39b74;}
+QPlainTextEdit#message,QPlainTextEdit#message:focus {background:#25282e;color:#f4f3f1;border:0;font-size:14px;padding:2px;}
+QPushButton {border:none;background:transparent;color:#c4c7ce;font-size:13px;font-weight:500;padding:6px 9px;border-radius:6px;}
+QPushButton#plain {text-align:left;padding:7px 9px;}
+QPushButton#railAction,QPushButton#more {padding:4px 6px;font-size:12px;}
+QPushButton#new {background:#292b30;color:#eed4a8;border:1px solid #665841;padding:10px;font-size:14px;font-weight:600;}
+QPushButton#new:hover {background:#3a352d;}
+QPushButton#edge,QPushButton#prompt,QPushButton#planner,QPushButton#commands {border:1px solid #41444b;background:#292c32;color:#dddfe3;}
+QPushButton#planner {padding-right:20px;font-size:12px;}
+QPushButton#planner::menu-indicator {subcontrol-position:right center;right:5px;}
+QPushButton#edge:hover,QPushButton#prompt:hover,QPushButton#planner:hover,QPushButton#commands:hover,QPushButton#plain:hover,QPushButton#railAction:hover,QPushButton#more:hover,QPushButton#skip:hover {background:#383b42;color:#f6e3bf;}
+QPushButton#edge:checked {background:#40392e;color:#f2d299;border-color:#8d7653;}
+QPushButton#tabFilter {background:transparent;color:#a9acb6;border-radius:0;border-bottom:2px solid transparent;padding:7px 5px;}
+QPushButton#tabFilter:hover {color:#f7e2bd;}
+QPushButton#tabFilter:checked {color:#eacb96;border-bottom:2px solid #dfbd85;font-weight:600;}
+QPushButton#gold,QPushButton#send,QPushButton#deckPlay {background:#dfc08e;color:#211f1b;border:none;padding:7px 12px;font-weight:600;}
+QPushButton#send,QPushButton#deckPlay {border-radius:16px;padding:0;font-size:19px;}
+QPushButton#send {border-radius:18px;}
+QPushButton#skip {font-size:25px;padding:0;color:#dedee3;}
+QPushButton#gold:hover,QPushButton#send:hover,QPushButton#deckPlay:hover {background:#f4d7a7;}
+QPushButton#send:disabled,QPushButton#gold:disabled,QPushButton#edge:disabled {background:#2b2e34;color:#82858d;border-color:#363940;}
+QPushButton#danger,QPushButton#trashAction {background:#4c3031;color:#f7bbb4;}
+QPushButton#trashAction:disabled {color:#9b8583;}
+QMenu,QComboBox QAbstractItemView,QListWidget#hints {background:#292c32;color:#e9e6e1;border:1px solid #43464e;padding:4px;outline:0;}
+QMenu::item {padding:7px 18px 7px 24px;}
+QListWidget#hints::item {padding:5px 8px;}
+QListWidget#hints::item:selected,QMenu::item:selected,QComboBox QAbstractItemView::item:selected {color:#edd4a8;background:#423a2f;}
+QComboBox {background:#292c31;border:1px solid #3a3e44;color:#dfdee2;font-size:12px;border-radius:6px;padding:5px 20px 5px 8px;}
+QTreeWidget#tasks,QTreeWidget#tasks::branch {background:#16181c;color:#c7c9cf;border:0;outline:0;}
 QTreeWidget#tasks::item {padding:10px 2px;}
-QPushButton#more, QPushButton#railAction {border:none;background:transparent;color:#b7badd;padding:4px 7px;border-radius:6px;font-size:13px;}
-QPushButton#more {padding:0;font-size:12px;}
-QPushButton#railAction:hover,QPushButton#more:hover {background:#3a405f;color:white;}
-QPushButton#trashAction {background:#533346;color:#ffbdc8;padding:6px 12px;border:0;border-radius:7px;}
-QPushButton#trashAction:disabled {background:#272c44;color:#888da4;}
-QPushButton#trashAction:hover {background:#753d51;}
-QTreeWidget#tasks::indicator {width:15px;height:15px;border:1px solid #848cab;border-radius:4px;}
-QTreeWidget#tasks::indicator:checked {background:#ae96ff;border-color:#ae96ff;image:none;}
-QTreeWidget#tasks::indicator:disabled {border-color:#40455c;}
-QTreeWidget#tasks::item:selected {background:#393660;}
-QFrame#songPicker {background:white;border:1px solid #dadcec;border-radius:14px;}
-QFrame#songReview {background:#f6f7fc;border:1px solid #e6e8f3;border-radius:10px;}
-QLabel#songNumber {background:#e9e5ff;color:#5943bd;border-radius:6px;padding:3px 7px;font-size:13px;font-weight:600;}
-QLabel#songName {color:#262b47;font-size:14px;font-weight:600;}
-QLabel#reviewAlert {color:#954413;font-size:13px;font-weight:600;}
-QLabel#reviewLabel {color:#646d88;font-size:13px;font-weight:600;}
-QLabel#reviewText {color:#353d58;font-size:13px;}
-QLabel#cedDetail {color:#495470;font-size:12px;}
-QLabel#reviewCue {color:#5943bd;font-size:13px;font-weight:600;}
-QLabel#localCue {color:#186c67;font-size:13px;font-weight:600;}
-QTreeWidget#songs {background:white;border:0;outline:none;font-size:13px;}
-QTreeWidget#songs::item {height:36px;border-bottom:1px solid #f0f1f7;}
-QTreeWidget#songs::item:selected {color:#4935ad;background:#f1eeff;}
-QTreeWidget#songs::item:hover {background:#f6f5ff;}
-QTreeWidget#songs QHeaderView::section {background:#f5f5fa;border:none;padding:6px 3px;font-size:12px;}
+QTreeWidget#tasks::item:selected {background:#36312a;color:#f2d5a5;}
+QTreeWidget#tasks::item:hover {background:#292c31;}
+QTreeWidget#tasks::indicator,QTreeWidget#songs::indicator {width:14px;height:14px;border:1px solid #70737c;border-radius:4px;background:#23262c;}
+QTreeWidget#tasks::indicator:checked,QTreeWidget#songs::indicator:checked {background:#e3c28c;border:1px solid #e3c28c;}
+QTreeWidget#songs {background:#202227;color:#e9e9eb;border:0;outline:none;font-size:13px;}
+QTreeWidget#songs::item {height:45px;border-bottom:1px solid #303339;padding-left:3px;}
+QTreeWidget#songs::item:hover {background:#292c32;}
+QTreeWidget#songs::item:selected {background:#373229;color:#f6d59d;}
+QTreeWidget#songs QHeaderView {background:#292c32;border:0;}
+QTreeWidget#songs QHeaderView::section {background:#292c32;color:#b4b7be;border:0;padding:7px 3px;font-size:12px;}
+QFrame#deck {background:#191b1f;border:1px solid #35383e;border-radius:10px;}
+QFrame#deck QPushButton#edge {font-size:12px;padding:5px 7px;}
+QFrame#deck QSlider::groove:horizontal {height:3px;background:#44464e;}
+QFrame#deck QSlider::sub-page:horizontal {background:#d8b987;}
+QFrame#deck QSlider::handle:horizontal {width:10px;background:#ece3d5;margin:-4px 0;border-radius:5px;}
+QLabel#deckClock {color:#c4c6ce;font:12px Consolas;}
+QLabel#trackName {font-size:14px;color:#f0e9dc;font-weight:600;}
+QFrame#songReview {background:#26292f;border:0;}
+QLabel#songName {font-weight:600;}
+QLabel#reviewAlert {color:#efb18e;font-size:12px;}
+QLabel#reviewLabel,QLabel#cedDetail {color:#a9adb6;font-size:12px;}
+QLabel#reviewText {color:#d1d4da;font-size:13px;}
+QLabel#reviewCue {color:#e8c998;font-size:12px;}
+QLabel#localCue {color:#a0cdbe;font-size:12px;}
+QScrollBar::handle:vertical,QTreeWidget#tasks QScrollBar::handle:vertical {background:#50535c;border-radius:4px;}
+QFrame#sidebarLine {background:#32353a;}
+QProgressBar {background:#303239;border:0;}
+QProgressBar::chunk {background:#dfc08e;}
 """
 
 
@@ -116,7 +127,7 @@ class Wave(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         gradient = QLinearGradient(8, 0, 192, 0)
-        for pos, shade in [(0, '#dbd5ff'), (.38, '#8056ef'), (.58, '#643de1'), (1, '#82d8cd')]:
+        for pos, shade in [(0, '#5e564b'), (.38, '#c5a672'), (.58, '#e5c89c'), (1, '#8f7a5b')]:
             gradient.setColorAt(pos, QColor(shade))
         p.setPen(QPen(gradient, 5.4, Qt.SolidLine, Qt.RoundCap))
         for i, height in enumerate([2,5,12,21,12,4,16,32,50,28,14,38,64,48,23,9,28,40,26,8,4,13,7,2]):
@@ -201,7 +212,36 @@ class Input(QPlainTextEdit):
             super().keyPressEvent(event)
 
 
+class ChatMessage(QLabel):
+    """Qt may cache the old chat width while the splitter is moving."""
+    def __init__(self,text,user):
+        super().__init__()
+        self.setObjectName('user' if user else 'answer')
+        self.setTextFormat(Qt.PlainText)
+        self.setWordWrap(True)
+        self.setText(text)
+        self.setAlignment(Qt.AlignTop|Qt.AlignLeft)
+        self.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.setMinimumWidth(0)
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        height=self.heightForWidth(max(1,self.width()))
+        if height>0 and self.minimumHeight()!=height:
+            self.setMinimumHeight(height)
+
+
 class SongTree(QTreeWidget):
+    def mousePressEvent(self,event):
+        # Checking a different song must not move the current playback position.
+        point=event.position().toPoint()
+        item=self.itemAt(point)
+        if (event.button()==Qt.LeftButton and item and self.columnAt(point.x())==0
+                and point.x()<25 and item.data(0,Qt.CheckStateRole) is not None):
+            item.setCheckState(0,Qt.Unchecked if item.checkState(0)==Qt.Checked else Qt.Checked)
+            return
+        super().mousePressEvent(event)
+
     def keyPressEvent(self,event):
         if event.key() in (Qt.Key_Return,Qt.Key_Enter) and self.currentItem():
             self.itemDoubleClicked.emit(self.currentItem(),1)
@@ -306,11 +346,11 @@ class SongReview(QFrame):
 
 
 class SongPicker(QFrame):
-    """Only the latest candidate reply is interactive. Numbers always refer to the source order."""
+    """Persistent table. Numbers always refer to the recording order."""
     def __init__(self, chat, flags=None):
         super().__init__()
         self.setObjectName('songPicker')
-        self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
         self.host = h = chat.host
         self.chat = chat
         self.parts = h.t['candidates']
@@ -322,24 +362,27 @@ class SongPicker(QFrame):
         self.issues = [audio_review.concerns(p, note) for p,note in zip(self.parts,self.notes)]
         self.priority = recommended(h,self.flags)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(15,10,15,10)
-        layout.setSpacing(7)
-        count = len(self.priority)
-        title = '复听推荐' if self.flags.get('clean_only') else '待核对' if self.flags.get('attention_only') else '候选歌曲'
-        self.selection_count=caption('')
-        layout.addLayout(row(caption(f'{title}   {len(visible)}','cardTitle'),
-                             caption(f'{count} 首优先试听' if count else '按录播原编号排列'),1,self.selection_count))
+        layout.setContentsMargins(0,0,0,0)
+        layout.setSpacing(4)
+        self.base_numbers=visible.copy()
+        self.pending=set()
+        self.speech=set()
+        self.selection_count=chat.desk.selection
         self.songs = tree = SongTree()
         tree.setObjectName('songs')
+        tree.setItemDelegate(workbench.SongDelegate(tree))
         tree.setRootIsDecorated(False)
         tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        tree.setHeaderLabels(['编号','歌名 / 原唱','录播时间','初筛','核对'])
+        tree.setHeaderLabels(['编号','歌名 / 原唱','时长','录播起点','识曲状态','演唱状态'])
         tree.header().setStretchLastSection(False)
-        for i,width in [(0,64),(2,191),(3,81),(4,85)]:
+        for i,width in [(0,65),(2,64),(3,95),(4,90),(5,88)]:
             tree.header().setSectionResizeMode(i,QHeaderView.Fixed)
             tree.setColumnWidth(i,width)
         tree.header().setSectionResizeMode(1,QHeaderView.Stretch)
-        self.fit_list()
+        tree.setMinimumHeight(82)
+        tree.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
+        tree.setUniformRowHeights(True)
+        tree.setVerticalScrollMode(QTreeWidget.ScrollPerPixel)
         self.items = []
         for n,part in enumerate(self.parts,1):
             child = existing.get(c.interval(part))
@@ -347,27 +390,37 @@ class SongPicker(QFrame):
             name = source['song'] or '待识曲'
             if source.get('original'):
                 name += '  /  '+source['original']
-            verdict = '已建项目' if child else part.get('verdict','待试听')
-            note, issues = self.notes[n-1], self.issues[n-1]
-            label = '有疑点' if issues else ('推荐' if note else '待试听')
-            item = QTreeWidgetItem(tree,[f'{n:02}',name,agent.span(part),verdict,label])
-            item.setForeground(4,QColor({'有疑点':'#a45b42','推荐':'#047d66'}.get(label,'#67708c')))
+            note=self.notes[n-1]
+            verified=recognition.title_verified(part)
+            if not verified:self.pending.add(n)
+            state=workbench.state(part,note)
+            if (state in ('有插话','疑似插话') or (note or part).get('talk') in ('短句','频繁')
+                    or part.get('ced',{}).get('overlap')):
+                self.speech.add(n)
+            title='已建项目' if child else '已确认' if verified else '待核实' if part.get('song') else '待识曲'
+            item=QTreeWidgetItem(tree,[f'{n:02}',name,workbench.compact(part['end']-part['start']),
+                                       c.clock(part['start'])[:8],title,state])
+            item.setForeground(4,QColor('#9dcab8' if verified or child else '#dfbc86'))
+            item.setForeground(5,QColor('#ecae82' if state in ('有插话','疑似插话','可能缺段','疑似连唱') else '#b3b6bd'))
+            item.setForeground(2,QColor('#b9bdc5'))
+            item.setForeground(3,QColor('#b9bdc5'))
             item.setHidden(n not in visible)
-            if not child and n in visible:
+            if not child:
                 item.setCheckState(0,Qt.Unchecked)
-            item.setForeground(3,QColor({'优先试听':'#047d66','不选':'#a45b42'}.get(verdict,'#67708c')))
             self.items.append(item)
-        layout.addWidget(tree)
-        self.review = SongReview()
-        self.review.setVisible(bool(visible))
-        layout.addWidget(self.review)
-        self.status = SongReview.wrapped('reviewText')
+        layout.addWidget(tree,1)
+        self.review=SongReview()
+        self.info=QScrollArea()
+        self.info.setWidget(self.review)
+        self.info.setWidgetResizable(True)
+        self.info.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.info.setFixedHeight(139)
+        self.info.hide()
+        layout.addWidget(self.info)
+        self.status=SongReview.wrapped('reviewText')
+        self.status.setMaximumHeight(42)
         self.status.hide()
         layout.addWidget(self.status)
-        if visible:
-            hint = caption('双击调整歌名和切点  ·  勾选后可说“重查勾选的歌名”或“建立项目”')
-            hint.setWordWrap(True)
-            layout.addWidget(hint)
         tree.currentItemChanged.connect(self.focus_song)
         tree.itemChanged.connect(self.update_count)
         tree.itemDoubleClicked.connect(self.adjust)
@@ -378,8 +431,11 @@ class SongPicker(QFrame):
         self.update_count()
 
     def fit_list(self):
-        rows = 4 if self.chat.height()<700 else 5
-        self.songs.setFixedHeight(36+min(rows,len(self.visible_numbers))*37)
+        width=self.chat.desk.width()
+        self.songs.setColumnHidden(3,width<645)
+        self.songs.setColumnHidden(5,width<535)
+        self.songs.setColumnHidden(2,width<445)
+        self.info.setFixedHeight(112 if self.chat.height()<740 else 139)
 
     def show_status(self,text):
         self.status.setText(text)
@@ -402,6 +458,11 @@ class SongPicker(QFrame):
 
     def update_count(self):
         numbers=self.selected()
+        if self.chat.picker is self:
+            if self.chat.desk.group.checkedId()==3:
+                self.chat.desk.filter_rows()
+            else:
+                self.chat.desk.sync_count()
         self.selection_count.setText(f'已选 {len(numbers)} 首' if numbers else '可多选')
         self.selection_count.setToolTip('已勾选原编号 '+ '、'.join(map(str,numbers)) if numbers else '点编号旁的方框勾选，多选时保留原编号。')
         if numbers:
@@ -412,11 +473,12 @@ class SongPicker(QFrame):
     def focus_song(self, item, previous):
         if not item:
             return
-        if previous and not getattr(self.host,"restoring_picks",False):
-            self.host.pause_preview()
+        if self.chat.picker is self:
+            self.chat.desk.focus()
         index = self.songs.indexOfTopLevelItem(item)
         self.show_status('')
         self.review.show_song(item,self.parts[index],self.notes[index],self.issues[index])
+        self.review.setMinimumHeight(self.review.heightForWidth(max(200,self.info.viewport().width())))
 
 
 class Chat(ProjectsMixin, QFrame):
@@ -435,14 +497,21 @@ class Chat(ProjectsMixin, QFrame):
         layout.setSpacing(0)
         self.rail = QFrame()
         self.rail.setObjectName('rail')
-        self.rail.setFixedWidth(282)
-        layout.addWidget(self.rail)
+        self.rail.setMinimumWidth(205)
+        self.rail.setMaximumWidth(360)
+        self.split=QSplitter(Qt.Horizontal)
+        self.split.setChildrenCollapsible(False)
+        self.split.setHandleWidth(4)
+        layout.addWidget(self.split)
+        self.split.addWidget(self.rail)
+        self.desk=workbench.Workbench(self)
+        self.split.addWidget(self.desk)
         side = QVBoxLayout(self.rail)
-        side.setContentsMargins(16, 22, 16, 16)
+        side.setContentsMargins(12, 17, 12, 12)
         side.setSpacing(7)
         side.addLayout(row(brand(36), caption('声帧','railTitle'), caption('Agent','agent'), 1))
         side.addSpacing(14)
-        self.new_btn = new = button('＋   新建项目', lambda: self.submit('导入录播'), 'new')
+        self.new_btn = new = button('＋   导入录播', lambda: self.submit('导入录播'), 'new')
         new.setToolTip('选择录播文件，新建一个项目')
         side.addWidget(new)
         self.requests = button('MCP 待确认',lambda:host.mcp.review(),'new')
@@ -458,18 +527,26 @@ class Chat(ProjectsMixin, QFrame):
         update = button('检查更新  ·  v'+__version__, lambda: updates.request(host), 'plain')
         update.setIcon(symbol('window'))
         side.addWidget(update)
-        main = QVBoxLayout()
+        self.column=QFrame()
+        self.column.setObjectName('assistantColumn')
+        self.column.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Expanding)
+        self.column.setMinimumWidth(300)
+        self.split.addWidget(self.column)
+        main=QVBoxLayout(self.column)
+        main.setContentsMargins(0,0,0,0)
         main.setSpacing(0)
-        layout.addLayout(main, 1)
+        self.monitor=workbench.Monitor(self)
+        main.addWidget(self.monitor)
+        self.compact=None
         top = QFrame()
         self.top = top
         top.setObjectName('top')
         header = QHBoxLayout(top)
-        header.setContentsMargins(28, 16, 26, 16)
+        header.setContentsMargins(13, 12, 13, 12)
         self.heading = ProjectHeading()
         self.tag = caption('', 'tag')
         self.artist = QComboBox()
-        self.artist.setFixedWidth(140)
+        self.artist.setFixedWidth(112)
         self.artist.activated.connect(self.change_artist)
         for w in (self.heading,self.tag):
             header.addWidget(w)
@@ -477,9 +554,10 @@ class Chat(ProjectsMixin, QFrame):
         header.addWidget(self.artist)
         main.addWidget(top)
         center = QHBoxLayout()
-        center.setContentsMargins(32, 0, 32, 0)
+        center.setContentsMargins(13, 0, 13, 0)
         main.addLayout(center, 1)
-        self.column = column = QWidget()
+        column = QWidget()
+        column.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Expanding)
         column.setMaximumWidth(850)
         center.addWidget(column)
         body = QVBoxLayout(column)
@@ -500,7 +578,7 @@ class Chat(ProjectsMixin, QFrame):
         hero.addWidget(self.hello)
         hero.addWidget(self.intro)
         self.prompts = []
-        actions = QHBoxLayout()
+        self.actions = actions = QHBoxLayout()
         actions.addStretch()
         for _ in range(3):
             prompt = QPushButton()
@@ -519,8 +597,8 @@ class Chat(ProjectsMixin, QFrame):
         messages = QWidget()
         messages.setObjectName('messages')
         self.stream = QVBoxLayout(messages)
-        self.stream.setContentsMargins(0,26,12,16)
-        self.stream.setSpacing(22)
+        self.stream.setContentsMargins(0,14,7,12)
+        self.stream.setSpacing(15)
         self.stream.setAlignment(Qt.AlignTop)
         self.scroll.setWidget(messages)
         self.scroll.verticalScrollBar().rangeChanged.connect(self.follow_bottom)
@@ -548,11 +626,11 @@ class Chat(ProjectsMixin, QFrame):
         self.composer.setObjectName('composer')
         shadow = QGraphicsDropShadowEffect(self.composer)
         shadow.setBlurRadius(24)
-        shadow.setColor(QColor(45,36,97,20))
+        shadow.setColor(QColor(0,0,0,15))
         shadow.setOffset(0,4)
         self.composer.setGraphicsEffect(shadow)
         box = QVBoxLayout(self.composer)
-        box.setContentsMargins(17,13,15,13)
+        box.setContentsMargins(10,9,10,9)
         self.input = Input(self)
         self.hints.itemClicked.connect(self.input.fill)
         self.input.setObjectName('message')
@@ -579,8 +657,11 @@ class Chat(ProjectsMixin, QFrame):
         self.compose_state()
         self.fee_status=caption('付费免确认','sub')
         self.fee_status.setToolTip('已允许按需自动调用付费服务。发送“恢复逐次确认”即可关闭。')
-        box.addLayout(row(self.planning_badge,self.commands,self.fee_status,1,
-                          caption('Enter 发送   ·   Shift + Enter 换行','sub'),self.send_btn))
+        self.shortcuts=caption('Enter 发送   ·   Shift + Enter 换行','sub')
+        self.planning_badge.setMinimumWidth(60)
+        self.planning_badge.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
+        self.planning_badge.setMaximumWidth(190)
+        box.addLayout(row((self.planning_badge,1),self.commands,self.fee_status,self.shortcuts,self.send_btn))
         body.addWidget(self.composer)
 
     def compose_state(self):
@@ -726,20 +807,85 @@ class Chat(ProjectsMixin, QFrame):
         self.hello.setText(title)
         self.intro.setText(intro[:110])
         clear(self.stream)
-        self.picker = None
-        recent = self.history.recent(key)
-        for i,(role, body) in enumerate(recent):
-            if role in ('picker','filtered') and i<len(recent)-1:
-                self.bubble('assistant','已列出候选歌曲。回复“候选歌曲”可重新查看。')
-            else:
-                self.bubble(role,body)
-        saved=self.history.checked(key)
-        if saved and t and t['kind']=='recording' and not h.action:
-            if not self.picker and any(c.interval(p) in saved for p in t['candidates']):
-                self.bubble('picker','')
-            if self.picker:
-                self.picker.restore_selection([n for n,p in enumerate(self.picker.parts,1) if c.interval(p) in saved])
+        compact=bool(t and t['kind']=='recording')
+        if key!=self.desk.project:
+            self.remove_picker()
+            self.desk.reset(key)
+        if compact!=self.compact:
+            self.compact=compact
+            self.desk.setVisible(compact)
+            self.monitor.setVisible(compact)
+            self.column.show()
+            self.rail.show()
+            self.shortcuts.setVisible(not compact)
+            self.actions.setDirection(QVBoxLayout.TopToBottom if compact else QVBoxLayout.LeftToRight)
+            self.hello.setWordWrap(True)
+            self.commands.setText('/' if compact else '/  常用指令')
+            self.fit_panels()
+        if compact:
+            self.heading.setText('声帧助手')
+            self.tag.hide()
+            self.hello.setText('从这场录播开始')
+            self.intro.setText(agent.project_name(t))
+            self.input.setPlaceholderText('输入指令，或按 / 查看常用操作…')
+        if compact and t['candidates']:
+            self.set_picker(self.picker.flags if self.picker else {},preserve=True)
+        else:
+            self.remove_picker()
+            self.desk.stop_wave()
+            self.desk.sync_count()
+        # Older versions stored both table snapshots and transient dismissals
+        # as messages. Keep the database intact and show the useful conversation.
+        for role,body in self.history.recent(key):
+            if role in ('picker','filtered'):
+                continue
+            if compact and role=='assistant' and c.re.fullmatch(r'已取消调整，第 [0-9]+ 首保持原样。',body):
+                continue
+            self.bubble(role,body)
         self.show_stream()
+
+    def fit_panels(self):
+        width=self.width() if self.width()>800 else self.host.width()
+        side=min(265,max(212,round(width*.165)))
+        assistant=max(315,round(width*.267))
+        self.split.setSizes([side,width-side-assistant if self.compact else 0,
+                             assistant if self.compact else width-side])
+
+    def remove_picker(self):
+        if self.picker:
+            self.desk.slot.removeWidget(self.picker)
+            self.picker.hide()
+            self.picker.deleteLater()
+            self.picker=None
+
+    def set_picker(self,flags,preserve=False):
+        old=self.picker
+        h=self.host
+        children=[(k,t.get('song'),t.get('original')) for k,t in h.existing().items()]
+        revision=c.encode([h.t['candidates'],h.t.get('audio_notes'),children])
+        if (preserve and old and old.parts is h.t['candidates'] and old.flags==flags
+                and old.revision==revision):
+            old.update_count()
+            return
+        current=old.songs.currentItem() if old else None
+        span=old.intervals[old.songs.indexOfTopLevelItem(current)] if current else None
+        offset=old.songs.verticalScrollBar().value() if old else 0
+        saved=self.history.checked(self.project) if preserve else set()
+        if preserve and old:
+            saved={old.intervals[n-1] for n in old.selected()}
+        self.remove_picker()
+        p=SongPicker(self,flags)
+        p.revision=revision
+        self.desk.slot.addWidget(p)
+        if span in p.intervals:
+            p.songs.setCurrentItem(p.items[p.intervals.index(span)])
+        p.restore_selection([n for n,x in enumerate(p.intervals,1) if x in saved])
+        if not preserve:p.restore_selection(getattr(self.host,'retry_picks',()))
+        self.picker=p
+        p.fit_list()
+        self.desk.filter_rows()
+        if offset:
+            p.songs.verticalScrollBar().setValue(offset)
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
@@ -763,44 +909,43 @@ class Chat(ProjectsMixin, QFrame):
         self.last_maximum = maximum
 
     def bubble(self, role, text):
-        if role in ('picker','filtered') and self.host.t and self.host.t['candidates']:
-            if self.picker:
-                self.stream.removeWidget(self.picker)
-                self.picker.hide()
-                self.picker.deleteLater()
-            self.picker = SongPicker(self, json.loads(text) if role=='filtered' else None)
-            self.stream.addWidget(self.picker)
+        if role in ('picker','filtered'):
+            if self.compact and self.host.t['candidates']:
+                if getattr(self.host,'request_goal','') in ('全部候选','候选歌曲','查看全部候选') or role=='filtered':
+                    self.desk.tabs[0].setChecked(True)
+                    self.desk.search.clear()
+                self.set_picker(json.loads(text) if role=='filtered' else {})
             return
-        if role=='filtered':
-            text = '候选已变化，请重新筛选。'
         user = role == 'user'
         line = QWidget()
         layout = QHBoxLayout(line)
         layout.setContentsMargins(0,0,0,0)
         layout.setSpacing(12)
         if user:
-            layout.addSpacing(94)
+            layout.addSpacing(18 if self.compact else 94)
             layout.addStretch()
         else:
-            layout.addWidget(brand(30),0,Qt.AlignTop)
-        msg = caption(text,'user' if user else 'answer')
-        msg.setWordWrap(True)
-        msg.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        msg.setMinimumWidth(0)
+            layout.addWidget(brand(22 if self.compact else 30),0,Qt.AlignTop)
+        msg=ChatMessage(text,user)
         layout.addWidget(msg)
         if not user:
-            layout.addSpacing(36)
+            layout.addSpacing(3 if self.compact else 36)
             layout.setStretch(1,1)
         self.stream.addWidget(line)
 
     def append(self, role, text):
-        self.history.add(self.project,role,text)
+        if role=='assistant' and self.compact and c.re.fullmatch(r'已取消调整，第 [0-9]+ 首保持原样。',text):
+            return
+        if role not in ('picker','filtered'):
+            self.history.add(self.project,role,text)
         self.bubble(role,text)
         self.show_stream()
 
     def running(self, busy):
-        if self.picker:
-            self.picker.setEnabled(not busy)
+        if busy and self.compact and self.column.isHidden():
+            self.column.show()
+            self.fit_panels()
+        self.desk.setEnabled(not busy)
         for w in (self.top,self.rail,self.composer,self.hints):
             w.setEnabled(not busy)
         self.working.setVisible(busy)

@@ -739,6 +739,8 @@ class DesktopTests(unittest.TestCase):
                                                               talk="频繁",sound="清晰",cue_sec=293)}
         self.submit_wait(w,"候选歌曲")
         p=w.chat.picker
+        w.chat.desk.details.click()
+        self.app.processEvents()
         review=p.review
         rows=review.rows
         self.assertIn("00:00:00.000",rows["initial"][2].text())
@@ -769,6 +771,88 @@ class DesktopTests(unittest.TestCase):
         p.songs.setCurrentItem(p.items[1])
         self.assertTrue(rows["cut"][1].isHidden())
         self.assertTrue(rows["ced"][1].isVisible())
+
+    def test_permanent_desk_controls_keep_numbers_and_checks(self):
+        w,t,parts=self.dispute()
+        chat=w.chat
+        desk=chat.desk
+        self.assertTrue(desk.isVisible())
+        self.assertIsNotNone(chat.picker)
+        chat.picker.restore_selection([2,4])
+        from PySide6.QtTest import QTest
+        from PySide6.QtCore import Qt,QPoint
+        tree=chat.picker.songs
+        focused=tree.currentItem()
+        point=QPoint(12,tree.visualItemRect(chat.picker.items[1]).center().y())
+        QTest.mouseClick(tree.viewport(),Qt.LeftButton,pos=point)
+        self.assertIs(tree.currentItem(),focused)
+        self.assertEqual(chat.picker.selected(),[4])
+        QTest.mouseClick(tree.viewport(),Qt.LeftButton,pos=point)
+        desk.tabs[1].click()
+        self.assertEqual(chat.picker.visible_numbers,{4,14,15,17})
+        self.assertEqual(chat.picker.selected(),[2,4])
+        desk.search.setText("14")
+        self.assertEqual(chat.picker.visible_numbers,{14})
+        desk.all.click()
+        self.assertEqual(chat.picker.selected(),[2,4,14])
+        desk.search.clear()
+        desk.tabs[3].click()
+        self.assertEqual(chat.picker.visible_numbers,{2,4,14})
+        self.submit_wait(w,'帮助')
+        self.assertIs(tree,chat.picker.songs)
+        from songcut_desktop.agent_ui import ChatMessage
+        chat.append("assistant","这是一条很长的自动分段结果，用来校验窄栏中的换行内容。" * 28)
+        w.resize(1000,700)
+        QTest.qWait(60)
+        msg=chat.scroll.findChildren(ChatMessage)[-1]
+        self.assertGreaterEqual(msg.height(),msg.heightForWidth(msg.width()))
+        self.assertTrue(desk.isVisible())
+        self.assertEqual(chat.picker.selected(),[2,4,14])
+        self.assertEqual(chat.picker.visible_numbers,{2,4,14})
+        desk.clear.click()
+        self.assertEqual(chat.picker.selected(),[])
+        self.assertTrue(desk.deck.isHidden())
+        desk.tabs[0].click()
+        self.assertFalse(desk.deck.isHidden())
+        desk.right.click()
+        self.assertTrue(chat.column.isHidden())
+        desk.right.click()
+        self.assertTrue(chat.column.isVisible())
+        desk.left.click()
+        self.assertTrue(chat.rail.isHidden())
+        desk.left.click()
+        self.assertTrue(chat.rail.isVisible())
+
+    def test_desk_wave_seek_trim_and_undo(self):
+        from songcut_desktop import polish
+        from PySide6.QtTest import QTest
+        from PySide6.QtCore import Qt,QPoint
+        w=self.window()
+        source=self.video()
+        parts=[dict(start=100,end=1500,song="甲"),dict(start=1800,end=3800,song="乙")]
+        t=self.core.task(kind="recording",source=str(source),identity=self.core.stamp(source),
+                         duration=4000,end=4000,candidates=parts)
+        w.new(t)
+        w.conversation()
+        self.app.processEvents()
+        desk=w.chat.desk
+        desk.next.click()
+        wave=desk.wave
+        self.assertEqual(wave.region,(1800,3800))
+        with patch.object(w,"pause_preview",side_effect=AssertionError("seek paused playback")):
+            QTest.mouseClick(wave,Qt.LeftButton,pos=QPoint(wave.x_at(2400),30))
+            self.assertLess(abs(w.slider.value()-2400),20)
+        desk.trim(False,1000)
+        self.assertEqual(wave.region,(1800,3800))
+        desk.trim(False,2100)
+        self.assertEqual(wave.region,(2100,3800))
+        self.assertEqual(t['candidates'][1]['start'],1800)
+        desk.save.click()
+        self.assertEqual(t['candidates'][1]['start'],2100)
+        self.assertTrue(desk.save.isHidden())
+        with patch.object(polish,'ask',return_value=True):
+            desk.undo.click()
+        self.assertEqual(t['candidates'][1]['start'],1800)
 
     def test_double_click_adjust_and_undo(self):
         from songcut_desktop import candidate_editor,autocut,polish
@@ -807,7 +891,9 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(opened,[1])
         def count_pickers():
             stream=w.chat.stream
-            return sum(isinstance(stream.itemAt(i).widget(),type(picker)) for i in range(stream.count()))
+            self.assertFalse(any(isinstance(stream.itemAt(i).widget(),type(picker)) for i in range(stream.count())))
+            slot=w.chat.desk.slot
+            return sum(isinstance(slot.itemAt(i).widget(),type(picker)) for i in range(slot.count()))
         self.assertEqual(count_pickers(),1)
         self.assertEqual(len(w.tasks),1)
         self.assertEqual(w.chat.input.toPlainText(),"未发送的草稿")

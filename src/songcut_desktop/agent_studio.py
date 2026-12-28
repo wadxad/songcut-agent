@@ -45,6 +45,8 @@ class AgentStudio(PlannerMixin, ToolHost):
         super().closeEvent(event)
         if event.isAccepted():
             self.chat.save_checks()
+            self.chat.desk.stop_wave()
+            self.chat.monitor.reset()
             self.mcp.timer.stop()
             self.workflow.close()
 
@@ -768,6 +770,22 @@ class AgentStudio(PlannerMixin, ToolHost):
             return
         if action=='artist':
             self.reply = '在右上角选择主播，或回复“主播：名字”。'
+            return
+        if action=='desk_trim':
+            from . import candidate_editor,polish
+            index,key,(a,b)=arg
+            picker=self.chat.picker
+            if (not picker or picker.parts is not t['candidates'] or
+                    key!=(t['id'],*c.interval(t['candidates'][index])) or key[1:] in self.existing()):
+                raise ValueError('当前候选已变化，请重新选择。')
+            selection.ensure_source(t)
+            name=t['candidates'][index]['song']
+            data=candidate_editor.revise(t,index,name,a,b)
+            selected=picker.selected()
+            polish.commit(self,data,f'第 {index+1} 首切点已保存，可撤销。',automatic=autocut.awaiting_pick(t))
+            self.chat.desk.drafts.pop(key,None)
+            self.focus_number=index+1
+            self.retry_picks=selected
             return
         if action=='candidate_scope':
             return candidate_commands.start(self,arg)

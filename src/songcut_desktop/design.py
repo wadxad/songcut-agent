@@ -270,14 +270,14 @@ class ProjectTree(QTreeWidget):
         if node and (not node.parent() or node.parent().isExpanded()):self.scrollToItem(node)
 
     def drawBranches(self,p,rect,index):
-        p.fillRect(rect,QColor('#171b30'))
+        p.fillRect(rect,QColor('#16181c'))
         if not self.model().hasChildren(index):return
         from PySide6.QtGui import QPen
         p.save()
         p.setRenderHint(QPainter.Antialiasing)
         p.translate(rect.right()-self.indentation()//2,rect.center().y())
         if not self.isExpanded(index):p.rotate(-90)
-        p.setPen(QPen(QColor('#c8baff'),2,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin))
+        p.setPen(QPen(QColor('#ccb690'),2,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin))
         p.drawLine(-4,-2,0,2)
         p.drawLine(0,2,4,-2)
         p.restore()
@@ -304,10 +304,10 @@ class ProjectItem(QStyledItemDelegate):
         hover=bool(option.state & QStyle.State_MouseOver)
         if active or hover:
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor('#3b386c' if active else '#292e4c'))
+            p.setBrush(QColor('#38332c' if active else '#292b31'))
             p.drawRoundedRect(r,9,9)
             if active:
-                p.setBrush(QColor('#ad94ff'))
+                p.setBrush(QColor('#dec090'))
                 p.drawRoundedRect(r.x()+1,r.y()+10,3,r.height()-20,1.5,1.5)
         icon=index.data(Qt.DecorationRole)
         if icon:icon.paint(p,QRect(r.x()+8,r.y()+9,16,16))
@@ -315,7 +315,7 @@ class ProjectItem(QStyledItemDelegate):
         font.setPixelSize(14)
         font.setBold(active)
         p.setFont(font)
-        p.setPen(QColor('#ffffff' if active else '#e4e2f4'))
+        p.setPen(QColor('#ffffff' if active else '#e0e0e2'))
         text_rect=r.adjusted(30,5,-7,-26)
         p.drawText(text_rect,Qt.AlignVCenter,p.fontMetrics().elidedText(title,Qt.ElideRight,text_rect.width()))
         font.setBold(False)
@@ -324,11 +324,11 @@ class ProjectItem(QStyledItemDelegate):
         metrics=p.fontMetrics()
         subtitle=r.adjusted(30,26,-8,-5)
         if status:
-            color='#72dbc6' if status in ('已预检','已登记发布') else '#ffce97' if status=='待预检' else '#c6bcf9'
+            color='#72dbc6' if status in ('已预检','已登记发布') else '#ffce97' if status=='待预检' else '#cbb797'
             p.setPen(QColor(color))
             p.drawText(subtitle,Qt.AlignRight|Qt.AlignVCenter,status)
             subtitle.adjust(0,0,-metrics.horizontalAdvance(status)-6,0)
-        p.setPen(QColor('#dad5fc' if active else '#acaac4'))
+        p.setPen(QColor('#e6dac6' if active else '#a2a5ad'))
         if index.parent().isValid() and metrics.horizontalAdvance(detail)>subtitle.width():
             # Keep the clip's start time legible when the sidebar is narrow.
             detail=detail.strip().rsplit('  ',1)[-1]
@@ -449,10 +449,10 @@ def logo():
     p.fill(Qt.transparent)
     q=QPainter(p)
     q.setRenderHint(QPainter.Antialiasing)
-    q.setBrush(QColor('#7954ed'))
+    q.setBrush(QColor('#ddbd89'))
     q.setPen(Qt.NoPen)
     q.drawRoundedRect(0,0,128,128,32,32)
-    q.setBrush(QColor('white'))
+    q.setBrush(QColor('#232328'))
     for i,h in enumerate([25,54,86,49,28]):
         q.drawRoundedRect(22+18*i,64-h//2,12,h,6,6)
     q.end()

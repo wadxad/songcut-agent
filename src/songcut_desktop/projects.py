@@ -182,8 +182,8 @@ class ProjectsMixin:
             item.setText(0, ('★ ' if t.get('pinned') else '')+name)
             item.setToolTip(0,'  ·  '.join(filter(None,dict.fromkeys(info))))
             if not self.managing:
-                item.setData(0,KEY+1,(item.text(0),detail,status))
-            item.setIcon(0,symbol('record' if t['kind']=='recording' else 'song','#beb4ff'))
+                item.setData(0,KEY+1,(item.text(0),detail,'' if detail==status else status))
+            item.setIcon(0,symbol('record' if t['kind']=='recording' else 'song','#d3bc97'))
 
     def projects(self):
         h = self.host
