@@ -153,7 +153,7 @@ class Gallery(QFrame):
                 self.thumbs[p.key]=thumb
             self.fit_cards()
             if pics:
-                self.select(self.key if self.key in self.thumbs else pics[0].key)
+                self.select(self.key if self.key in self.thumbs else pics[0].key, automatic=True)
             else:
                 self.key=''
                 self.now.clear()
@@ -179,11 +179,14 @@ class Gallery(QFrame):
         self.fit_cards()
 
     def hint(self):
-        if not self.chat.host.t['locked']:
-            self.chat.input.setPlaceholderText('试试「这张调亮一点」，或直接指定要改的图…')
-        self.chat.picture_context.setText('当前图片   ·   '+self.thumbs[self.key].text())
+        self.chat.picture_context.setText('当前图片   ·   '+self.thumbs[self.key].text()+'    ×')
 
-    def select(self,key):
+    def activate(self):
+        self.chat.picture_focus=True
+        self.chat.picture_context.show()
+        self.chat.update_guide()
+
+    def select(self,key,*,automatic=False):
         if key not in self.thumbs:return
         self.key=key
         self.pic=next(p for p in self.pics if p.key==key)
@@ -202,6 +205,7 @@ class Gallery(QFrame):
         self.cards.activate()
         self.scroll.ensureWidgetVisible(self.thumbs[key],8,0)
         self.hint()
+        if not automatic:self.activate()
 
     def comparison(self,enabled):
         old=self.pic.previous if enabled else None
@@ -216,6 +220,7 @@ class Gallery(QFrame):
 
     def edit_prompt(self):
         if not self.chat.host.busy:
+            self.activate()
             self.chat.fill_prompt(self.pic.label+'：')
             self.chat.input.setFocus()
 

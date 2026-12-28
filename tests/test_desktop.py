@@ -389,6 +389,128 @@ class DesktopTests(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(chat.input.height(),before)
 
+    def test_next_steps_follow_real_selection_and_preserve_draft(self):
+        from PySide6.QtCore import Qt
+        w,t,parts=self.dispute()
+        chat=w.chat
+        p=chat.picker
+        p.songs.setCurrentItem(p.items[3])
+        self.assertEqual(chat.command_list[:2],['试听这首','重查这首'])
+        p.items[2].setCheckState(0,Qt.Checked)
+        self.assertEqual(chat.command_list[0],'建立项目')
+        self.assertNotIn('合并勾选片段',chat.command_list)
+        chat.input.setPlainText('留给这场录播的草稿')
+        p.items[1].setCheckState(0,Qt.Checked)
+        self.assertIn('合并勾选片段',chat.command_list)
+        self.assertTrue(chat.next_bar.isHidden())
+        chat.desk.search.setText('旧歌名')
+        self.assertEqual(chat.command_list[0],'查看勾选的歌曲')
+        self.assertEqual(chat.input.toPlainText(),'留给这场录播的草稿')
+        chat.input.clear()
+        self.assertTrue(chat.next_bar.isVisible())
+        chat.desk.uncheck()
+        self.assertNotIn('建立项目',chat.command_list)
+        chat.running(True)
+        self.assertTrue(chat.next_bar.isHidden())
+        chat.running(False)
+        self.assertTrue(chat.next_bar.isVisible())
+
+    def test_export_steps_take_priority_over_auto_selected_cover(self):
+        from PIL import Image
+        from songcut_desktop import agent
+        w=self.window()
+        chat=w.chat
+        cover=self.folder/'cover.png'
+        old=self.folder/'old.png'
+        for path in (cover,old):
+            Image.new('RGB',(40,30),'red').save(path)
+        video=self.folder/'finished.mkv'
+        video.touch()
+        t=self.core.task(kind='clip',song='测试',artist='测试主播',cover=str(cover),covers=[str(old)],
+                         sample=str(video),source='demo.mkv',start=0,end=5000,duration=6000)
+        w.new(t)
+        w.conversation()
+        chat.append('assistant','已有对话')
+        self.assertTrue(chat.next_bar.isVisible())
+        self.assertEqual(chat.command_list[:2],['播放小样','导出正片'])
+        chat.gallery.thumbs['cover'].click()
+        self.assertEqual(chat.command_list[:2],['对比上一版','撤销改图'])
+        with patch.object(w,'export',side_effect=lambda:t.update(video=str(video),rendered_mode=t['video_mode'])):
+            self.submit_wait(w,'导出成品')
+        expected=['播放成片','打开目录','生成标题']
+        self.assertEqual([b.text() for b in chat.prompts],expected)
+        self.assertTrue(chat.picture_context.isHidden())
+        self.assertIn('待补原唱、标题',chat.stage_label.text())
+        self.assertIn('撤销改图',chat.command_list)
+        self.assertEqual(len(chat.command_list),len(set(chat.command_list)))
+        self.assertTrue(all(agent.parse(s) for s in chat.command_list))
+        with patch.object(w,'request') as request:
+            chat.input.setPlainText('／')
+            self.assertEqual([chat.hints.item(i).text() for i in range(3)],expected)
+            chat.input.setPlainText('/导出成品')
+            self.assertEqual(chat.hints.currentItem().text(),'导出正片')
+            chat.input.clear()
+            chat.gallery.thumbs['cover'].click()
+            chat.picture_context.click()
+            self.assertEqual(chat.command_list[:3],expected)
+            chat.prompts[2].click()
+            self.assertEqual(chat.input.toPlainText(),'生成标题')
+            request.assert_not_called()
+        chat.input.clear()
+        t['titles']=['标题甲','标题乙']
+        chat.refresh()
+        self.assertEqual(chat.command_list[2],'查看候选标题')
+        self.submit_wait(w,'查看候选标题')
+        self.assertIn('标题乙',chat.history.recent(t['id'])[-1][1])
+        self.assertEqual(chat.command_list[:2],['用第1个标题','用第2个标题'])
+        self.submit_wait(w,'用第2个标题')
+        self.assertEqual(t['title'],'标题乙')
+        self.assertEqual(chat.command_list[0],'播放成片')
+        video.unlink()
+        chat.refresh()
+        self.assertNotIn('播放成片',chat.command_list)
+
+    def test_posting_steps_require_current_preflight_and_respect_locks(self):
+        from songcut_desktop import next_steps,agent
+        w=self.window()
+        cfg=dict(w.cfg,uid='12345',profiles={'主播':{'mention':'昵称'}})
+        cover=self.folder/'cover.jpg'
+        video=self.folder/'finished.mp4'
+        cover.touch()
+        video.touch()
+        t=self.core.task(kind='product',song='曲名',artist='主播',title='标题',original='原唱',
+                         video=str(video),folder=str(self.folder),statement=self.core.STATEMENTS[1])
+        def steps():
+            step,menu=next_steps.guide(t,cfg=cfg)
+            self.assertTrue(all(agent.parse(s) for s in menu))
+            self.assertNotIn('导出正片',menu)
+            self.assertEqual(list(step.commands),menu[:len(step.commands)])
+            return step.commands
+        self.assertNotIn('投稿预检',steps())
+        t['cover']=str(cover)
+        self.assertIn('投稿预检',steps())
+        t.update(check={'ok':True},snap=self.core.snapshot(t,cfg))
+        self.assertIn('发布视频',steps())
+        cover.write_bytes(b'changed')
+        self.assertNotIn('发布视频',steps())
+        t.update(locked=True,state='待人工发布')
+        self.assertIn('核验原页',steps())
+        t.update(bv='BV123',state='已登记发布')
+        self.assertNotIn('核验原页',steps())
+        for name in ('发布视频','生成标题','导出正片','撤销改图','这张调亮一点','登记BV'):
+            self.assertNotIn(name,next_steps.guide(t,focus=True,cfg=cfg)[1])
+
+    def test_export_report_keeps_paths_and_repair_times_collapsed(self):
+        from songcut_desktop import chat_report
+        path=r'E:\folder\测试.mkv'
+        text='成片已导出并通过解码检查。\n'+path+'\n可以播放成片，或继续准备标题和封面。'
+        text+='\n已自动处理 2 处插话，保留伴奏和原时长。\n单曲位置　00:01–00:02、00:03–00:04'
+        report=chat_report.report(text)
+        self.assertIn('测试.mkv',report.markdown)
+        self.assertIn('处理 2 处',report.markdown)
+        self.assertNotIn(path,report.markdown)
+        self.assertEqual(report.sections,(('文件位置',path),('插话处理位置','00:01–00:02\n00:03–00:04')))
+
     def test_key_buttons_open_only_official_pages_without_saving(self):
         from PySide6.QtWidgets import QPushButton
         from songcut_desktop import providers, studio

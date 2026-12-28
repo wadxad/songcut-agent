@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 import json
-from . import agent, workbench, chat_report, pictures, picture_ui
+from . import agent, workbench, chat_report, pictures, picture_ui, next_steps
 from .projects import ProjectsMixin
 from . import updates, __version__
 from . import audio_review
@@ -34,7 +34,8 @@ QLabel#agent {color:#dfc597;font-size:16px;font-weight:600;}
 QLabel#deskTitle {color:#f6f4ef;font-size:20px;font-weight:700;}
 QLabel#title {color:#f0eee9;font-size:16px;font-weight:600;}
 QLabel#sub,QLabel#dim,QLabel#section {font-size:12px;color:#abaeb8;}
-QLabel#tag,QLabel#songNumber {font-size:12px;color:#e4c590;background:#39342d;border-radius:5px;padding:3px 7px;}
+QPushButton#pictureContext:hover {color:#f5dfb8;background:#514430;}
+QLabel#tag,QLabel#songNumber,QPushButton#pictureContext {font-size:12px;color:#e4c590;background:#39342d;border-radius:5px;padding:3px 7px;}
 QLabel#hello {font-size:21px;font-weight:600;color:#f6f3ed;}
 QLabel#intro {font-size:13px;color:#b8b9be;}
 QLabel#user {background:#41392c;border-radius:11px;padding:9px 13px;font-size:14px;color:#f5dfb8;}
@@ -51,6 +52,10 @@ QPushButton#railAction,QPushButton#more {padding:4px 6px;font-size:12px;}
 QPushButton#new {background:#292b30;color:#eed4a8;border:1px solid #665841;padding:10px;font-size:14px;font-weight:600;}
 QPushButton#new:hover {background:#3a352d;}
 QPushButton#edge,QPushButton#prompt,QPushButton#planner,QPushButton#commands {border:1px solid #41444b;background:#292c32;color:#dddfe3;}
+QLabel#nextStage {font-size:12px;color:#b9bcc4;}
+QPushButton#prompt {font-size:12px;padding:5px 6px;border-radius:7px;}
+QPushButton#prompt[primary="true"] {background:#39332b;color:#f1d29e;border-color:#65543c;}
+QPushButton#prompt[primary="true"]:hover {background:#514430;border-color:#aa8b5c;}
 QPushButton#planner {padding-right:20px;font-size:12px;}
 QPushButton#planner::menu-indicator {subcontrol-position:right center;right:5px;}
 QPushButton#edge:hover,QPushButton#prompt:hover,QPushButton#planner:hover,QPushButton#commands:hover,QPushButton#plain:hover,QPushButton#railAction:hover,QPushButton#more:hover,QPushButton#skip:hover {background:#383b42;color:#f6e3bf;}
@@ -157,30 +162,7 @@ class Wave(QWidget):
 
 
 def suggestions(t):
-    general=['导入录播','导入成品','主播管理','设置','帮助','停止云端规划']
-    if not t:
-        return general
-    if t['kind']=='recording':
-        actions=['自动歌切','候选歌曲','试听第1首','调整第1首','第1首开头提前2秒','查看疑点',
-                 '勾选的歌名重新识别','查看勾选的歌曲','合并勾选片段','重查这首','勾选推荐','清空勾选','建立项目','选1、3建项目',
-                 '全部候选','复核待定歌名','撤销调整','撤销合并',
-                 '本地分段','精修分段','智能精修','自动选曲','录播选曲']
-        if t.get('audio_notes'):
-            actions.append('查看复听结果')
-    elif t['locked']:
-        actions=['项目进度','投稿核验','核验原页','原页续填','登记BV','播放成片']
-    else:
-        actions=['标题与封面','生成标题','选择封面','生成封面','换个封面','查看封面','创作声明',
-                 '选择成片','播放成片','投稿资料','投稿预检','投稿核验','另存投稿包','继续制作','发布视频']
-        if t['kind']=='clip':
-            actions=['自动歌切','自主制作歌切','切点与正片','成片设置','自动对词','消除说话声',
-                     '查看歌切方案','规划歌切形式','查看分镜','补画分镜','生成背景','自动判断精彩前置',
-                     '调整精彩前置','关闭精彩前置','制作小样','播放小样','导出正片','返回录播']+actions
-    if pictures.items(t) or t['kind']=='recording':
-        actions=['查看图片']+actions
-    if pictures.items(t) and not t['locked']:
-        actions=['这张调亮一点','对比上一版','撤销改图']+actions
-    return actions+['打开目录','项目进度']+general
+    return next_steps.guide(t)[1]
 
 
 class Input(QPlainTextEdit):
@@ -202,13 +184,16 @@ class Input(QPlainTextEdit):
         text=self.toPlainText()
         menu=self.chat.hints
         menu.clear()
-        if not text.startswith('/'):
+        if not text.startswith(('/', '／')):
             menu.hide()
             return
         term=text[1:].strip().casefold()
-        menu.addItems([s for s in dict.fromkeys(suggestions(self.chat.host.t)) if term in s.casefold()])
+        aliases={'导出正片':'导出成品 导出成片 导出视频','播放成片':'播放成品 预览成片',
+                 '打开目录':'打开成片目录 打开成品目录','勾选的歌名重新识别':'重新识曲'}
+        matches=[s for s in self.chat.command_list if term in s.casefold() or term in aliases.get(s,'')]
+        menu.addItems(matches)
         menu.setVisible(bool(menu.count()))
-        menu.setFixedHeight(14+min(4,menu.count())*31)
+        menu.setFixedHeight(12+min(4,menu.count())*max(28,menu.sizeHintForRow(0)))
         menu.setCurrentRow(0)
 
     def fill(self,item):
@@ -480,22 +465,18 @@ class SongPicker(QFrame):
         self.host.request('',approved=('adjust_candidate',n))
 
     def update_count(self):
-        numbers=self.selected()
         if self.chat.picker is self:
             if self.chat.desk.group.checkedId()==3:
                 self.chat.desk.filter_rows()
             else:
                 self.chat.desk.sync_count()
-        if numbers:
-            self.chat.input.setPlaceholderText('输入指令，例如“重新识曲”或“建立项目”…')
-        else:
-            self.chat.input.setPlaceholderText('试试“试听第2首”“第二首重新识别歌名”或“查看疑点”…')
 
     def focus_song(self, item, previous):
         if not item:
             return
         if self.chat.picker is self:
             self.chat.desk.focus()
+            self.chat.update_guide()
         index = self.songs.indexOfTopLevelItem(item)
         self.show_status('')
         self.review.show_song(item,self.parts[index],self.notes[index],self.issues[index])
@@ -530,6 +511,8 @@ class Chat(ProjectsMixin, QFrame):
         self.gallery=picture_ui.Gallery(self)
         self.split.addWidget(self.gallery)
         self.show_gallery=False
+        self.picture_focus=False
+        self.command_list=[]
         side = QVBoxLayout(self.rail)
         side.setContentsMargins(12, 17, 12, 12)
         side.setSpacing(7)
@@ -603,19 +586,6 @@ class Chat(ProjectsMixin, QFrame):
         self.intro.setWordWrap(True)
         hero.addWidget(self.hello)
         hero.addWidget(self.intro)
-        self.prompts = []
-        self.actions = actions = QHBoxLayout()
-        actions.addStretch()
-        for _ in range(3):
-            prompt = QPushButton()
-            prompt.setObjectName('prompt')
-            prompt.setCursor(Qt.PointingHandCursor)
-            prompt.clicked.connect(lambda checked=False, btn=prompt: self.fill_prompt(btn.text()))
-            self.prompts.append(prompt)
-            actions.addWidget(prompt)
-        actions.addStretch()
-        hero.addSpacing(6)
-        hero.addLayout(actions)
         hero.addStretch(5)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -643,6 +613,28 @@ class Chat(ProjectsMixin, QFrame):
         work.addWidget(bar)
         self.working.hide()
         body.addWidget(self.working)
+        self.next_bar=QWidget()
+        self.next_bar.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
+        steps=QVBoxLayout(self.next_bar)
+        steps.setSpacing(6)
+        steps.setContentsMargins(0,0,0,0)
+        self.stage_label=caption('', 'nextStage')
+        self.stage_label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        steps.addWidget(self.stage_label)
+        actions=QHBoxLayout()
+        actions.setSpacing(5)
+        self.prompts=[]
+        for i in range(3):
+            prompt=QPushButton()
+            prompt.setObjectName('prompt')
+            prompt.setProperty('primary', i==0)
+            prompt.setCursor(Qt.PointingHandCursor)
+            prompt.clicked.connect(lambda checked=False, btn=prompt: self.fill_prompt(btn.property('command')))
+            self.prompts.append(prompt)
+            actions.addWidget(prompt)
+        actions.addStretch()
+        steps.addLayout(actions)
+        body.addWidget(self.next_bar)
         self.hints=QListWidget()
         self.hints.setObjectName('hints')
         self.hints.setFocusPolicy(Qt.NoFocus)
@@ -659,7 +651,8 @@ class Chat(ProjectsMixin, QFrame):
         box = QVBoxLayout(self.composer)
         box.setContentsMargins(10,9,10,9)
         box.addWidget(self.desk.context)
-        self.picture_context=caption('','tag')
+        self.picture_context=button('',self.leave_picture,'pictureContext')
+        self.picture_context.setToolTip('返回当前制作阶段的推荐，保留选中的图片')
         self.picture_context.hide()
         box.addWidget(self.picture_context,0,Qt.AlignLeft)
         self.input = Input(self)
@@ -699,8 +692,33 @@ class Chat(ProjectsMixin, QFrame):
         filled = bool(self.input.toPlainText().strip())
         self.send_btn.setEnabled(filled)
         self.commands.setVisible(not filled)
-        for prompt in self.prompts:
-            prompt.setEnabled(not filled)
+        self.next_bar.setVisible(not filled and self.working.isHidden())
+
+    def leave_picture(self):
+        self.picture_focus=False
+        self.picture_context.hide()
+        self.update_guide()
+        self.input.setFocus()
+
+    def update_guide(self, *, choosing_title=False):
+        step,self.command_list=next_steps.guide(
+            self.host.t, picker=self.picker, picture=self.gallery.key,
+            focus=self.picture_focus, siblings=not self.pictures_btn.isHidden(),
+            cfg=self.host.cfg, choosing_title=choosing_title)
+        self.stage_label.setText('下一步   ·   '+step.stage)
+        self.stage_label.setToolTip(step.stage)
+        self.stage_label.setWordWrap(True)
+        self.input.setPlaceholderText(step.placeholder)
+        short={'勾选的歌名重新识别':'重新识曲','查看勾选的歌曲':'查看勾选'}
+        for i,btn in enumerate(self.prompts):
+            command=step.commands[i] if i<len(step.commands) else ''
+            btn.setVisible(bool(command))
+            btn.setText(short.get(command,command))
+            btn.setProperty('command',command)
+            btn.setAccessibleName(command)
+            btn.setToolTip(command+'  ·  点击填入，按 Enter 发送')
+        self.input.hints()
+        self.compose_state()
 
     def fill_prompt(self, text):
         if not self.host.busy and not self.input.toPlainText().strip():
@@ -787,6 +805,7 @@ class Chat(ProjectsMixin, QFrame):
         t = h.t
         key = t['id'] if t else ''
         if self.project != key:
+            self.picture_focus=False
             self.drafts[self.project] = self.input.toPlainText()
             self.input.setPlainText(self.drafts.get(key,''))
             self.project = key
@@ -807,35 +826,12 @@ class Chat(ProjectsMixin, QFrame):
             self.tag.setText('录播' if t['kind']=='recording' else t['state'])
         if not t:
             title, intro = '今天想剪哪首歌？', '导入录播后可以挑歌和调整切点，也可以直接导入成品准备投稿。'
-            placeholder = '输入“导入录播”开始，或问我能做什么…'
         elif t['kind']=='recording':
             title, intro = '从这场录播里选一首歌', agent.summary(t).splitlines()[0]
-            placeholder = '试试“自动歌切”，分段、补查歌名，再由你选歌…'
         elif t['kind']=='clip' and not t['video']:
             title, intro = '一起完成这首歌切', agent.span(t)+'    ·    '+t['video_mode']
-            placeholder = '试试“自主制作歌切”，也可以单独说“自动对词”或“换个封面”…'
         else:
             title, intro = '检查投稿进度' if t['locked'] else '准备发布这首歌切', agent.summary(t).splitlines()[-1]
-            placeholder = '输入“项目进度”查看当前状态…' if t['locked'] else '试试“生成标题”“投稿预检”或“发布视频”…'
-        if not t:
-            prompts = ('导入录播','导入成品','帮助')
-        elif t['kind']=='recording':
-            prompts = ('自动歌切','本地分段','自动选曲')
-            if t['candidates']:
-                prompts = ('候选歌曲','查看疑点','试听第1首')
-                placeholder='说“候选歌曲”查看列表，或“调整第2首”…'
-        elif t['locked']:
-            prompts = ('项目进度','投稿核验','播放成片')
-        elif t['kind']=='clip' and not t['video']:
-            prompts = ('自主制作歌切','切点与正片','自动对词')
-        else:
-            prompts = ('播放成片','标题与封面','投稿预检')
-        for prompt, text in zip(self.prompts,prompts):
-            prompt.setVisible(not (t and t['kind']=='recording'))
-            prompt.setText(text)
-            prompt.setToolTip('填入输入框，按 Enter 发送')
-        self.input.setPlaceholderText(placeholder)
-        self.input.hints()
         self.hello.setText(title)
         self.intro.setText(intro[:110])
         clear(self.stream)
@@ -845,7 +841,8 @@ class Chat(ProjectsMixin, QFrame):
             self.remove_picker()
             self.desk.reset(key)
         gallery=self.gallery.refresh(t)
-        self.picture_context.setVisible(gallery)
+        if not gallery:self.picture_focus=False
+        self.picture_context.setVisible(gallery and self.picture_focus)
         self.pictures_btn.setVisible(bool(compact and pictures.siblings(h)))
         if compact!=self.compact or gallery!=self.show_gallery:
             self.show_gallery=gallery
@@ -855,7 +852,6 @@ class Chat(ProjectsMixin, QFrame):
             self.column.show()
             self.rail.show()
             self.shortcuts.setVisible(not (compact or gallery))
-            self.actions.setDirection(QVBoxLayout.TopToBottom if compact or gallery else QVBoxLayout.LeftToRight)
             self.hello.setWordWrap(True)
             self.commands.setText('/' if compact or gallery else '/  常用指令')
             self.fit_panels()
@@ -871,7 +867,6 @@ class Chat(ProjectsMixin, QFrame):
             self.tag.hide()
             self.hello.setText('从这场录播开始')
             self.intro.setText(agent.project_name(t))
-            self.input.setPlaceholderText('输入指令，或按 / 查看常用操作…')
         if compact and t['candidates']:
             self.set_picker(self.picker.flags if self.picker else {},preserve=True)
         else:
@@ -1030,6 +1025,7 @@ class Chat(ProjectsMixin, QFrame):
         for w in (self.top,self.rail,self.composer,self.hints):
             w.setEnabled(not busy)
         self.working.setVisible(busy)
+        self.compose_state()
         self.stop.setVisible(not self.host.cancel_btn.isHidden())
         self.stop.setEnabled(self.host.cancel_btn.isEnabled())
         if not busy:
@@ -1037,12 +1033,12 @@ class Chat(ProjectsMixin, QFrame):
 
     def send(self):
         text = self.input.toPlainText().strip()
-        if text.startswith('/') and not self.hints.isHidden():
+        if text.startswith(('/', '／')) and not self.hints.isHidden():
             self.input.fill(self.hints.currentItem())
             return
         if text and not self.host.busy:
             self.input.clear()
-            text=text.removeprefix('/').strip() or '帮助'
+            text=text.removeprefix('/').removeprefix('／').strip() or '帮助'
             self.submit(text)
 
     def submit(self, text):

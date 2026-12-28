@@ -76,6 +76,17 @@ def report(text):
     lines = text.splitlines()
     if not lines:
         return Report(text)
+    if len(lines)>=2 and lines[0] in ('成片已导出并通过解码检查。','已生成带声小样。'):
+        sample = lines[0]=='已生成带声小样。'
+        name = re.split(r'[\\/]',lines[1])[-1]
+        body = ['## '+('小样已生成' if sample else '成片已导出'), '**'+name+'**'+('' if sample else '　·　解码检查通过')]
+        details = [('文件位置',lines[1])]
+        for line in lines[2:]:
+            if line.startswith('单曲位置　'):
+                details.append(('插话处理位置',line[5:].replace('、','\n')))
+            elif line!='可以播放成片，或继续准备标题和封面。':
+                body.append(line)
+        return Report('\n'.join(body),tuple(details))
     if lines[0]=='复核待定歌名已完成。' and len(lines)>1 and _RECHECK.match(lines[1]):
         lines=lines[1:]
     if len(lines)>2 and (one:=re.fullmatch(r"仅复核第 (\d+) 首，本次采样 (\d+) 处。",lines[1])):

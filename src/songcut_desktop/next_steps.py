@@ -1,0 +1,188 @@
+"""Local composer suggestions. Only explicit input can start production or posting."""
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import agent, core as c, pictures, scenes, songbook, stage
+
+
+@dataclass(frozen=True)
+class Guide:
+    stage: str
+    commands: tuple[str, ...]
+    placeholder: str
+
+
+def recording(t, picker):
+    if not t['candidates']:
+        return Guide('录播已导入', ('自动歌切','本地分段','自动选曲'), '说「自动歌切」，或直接指定切点…')
+    checked = picker.selected() if picker else []
+    if checked:
+        if set(checked) - picker.visible_numbers:
+            return Guide('有勾选项被隐藏', ('查看勾选的歌曲','全部候选','清空勾选'), '先核对筛选范围，勾选已保留…')
+        return Guide('处理勾选歌曲', ('建立项目','勾选的歌名重新识别','清空勾选'),
+                     '可以说「重新识曲」或「建立项目」…')
+    if picker and not picker.visible_numbers:
+        return Guide('没有匹配的歌曲', ('全部候选','项目进度'), '试试清空搜索或查看全部候选…')
+    if not picker:
+        return Guide('候选已就绪', ('候选歌曲','查看疑点','试听这首'), '勾选后可以建立项目…')
+    n = picker.songs.indexOfTopLevelItem(picker.songs.currentItem()) + 1
+    if n not in picker.visible_numbers:
+        return Guide('选择歌曲', ('候选歌曲','查看疑点'), '选择一行试听，或勾选要制作的歌曲…')
+    pending = n in picker.pending
+    third = '勾选推荐' if picker.priority and picker.priority <= picker.visible_numbers else '查看疑点'
+    return Guide(f'第 {n:02} 首' + (' · 歌名待核' if pending else ' · 试听选歌'),
+                 ('试听这首','重查这首' if pending else '调整这首',third),
+                 f'可以说「{n:02}重新识曲」或勾选后建项目…')
+
+
+def posting(t):
+    missing = agent.missing(t)
+    if t['cover'] and not Path(t['cover']).is_file():
+        return '封面文件已移动', '标题与封面'
+    if not missing:
+        return '资料已齐', '投稿预检'
+    if not t['artist']:
+        command = '选择主播'
+    elif not t['song']:
+        command = '投稿资料'
+    elif not t['title']:
+        command = '查看候选标题' if t.get('titles') else '生成标题'
+    elif not t['cover']:
+        command = '生成封面' if t['kind']=='clip' or c.art_policy(t)!=c.LOCAL else '标题与封面'
+    elif '创作声明' in missing:
+        command = '创作声明'
+    else:
+        command = '投稿资料'
+    return '待补'+'、'.join(missing), command
+
+
+def checked(t, cfg):
+    if not t.get('check') or not t.get('snap') or not cfg:
+        return False
+    try:
+        return c.snapshot(t,cfg)==t['snap']
+    except (OSError,ValueError,KeyError,TypeError):
+        return False
+
+
+def production(t, pics, cfg):
+    if t['locked']:
+        if c.can_release(t):
+            return Guide('稿件已锁定', ('投稿核验','核验原页','项目进度'), '核对原稿件，避免重复上传…')
+        return Guide(t['state'], ('项目进度','投稿核验','打开目录'), '查看进度或核对投稿资料…')
+    if t['video']:
+        if not Path(t['video']).is_file():
+            return Guide('成片文件已移动', ('打开目录','选择成片','项目进度'), '请先检查成片所在目录…')
+        if checked(t,cfg):
+            return Guide('预检通过 · 待核对', ('播放成片','投稿资料','发布视频'), '核对无误后，可发送「发布视频」…')
+        status, command = posting(t)
+        state = '成片已导出' if t.get('rendered_mode') else '已有成片'
+        if command=='投稿预检' and t.get('check'):
+            status='资料有变，需重新预检'
+        return Guide(state+' · '+status, ('播放成片','打开目录',command),
+                     '输入「原唱：歌手名」补全原唱…' if status=='待补原唱' else '直接说你的要求，或按 / 查看指令…')
+    if t['kind']=='product':
+        return Guide('待关联成片', ('选择成片','打开目录','投稿资料'), '先选择要投稿的视频…')
+    if t.get('sample') and Path(t['sample']).is_file():
+        return Guide('小样已就绪', ('播放小样','导出正片','查看图片' if pics else '成片设置'),
+                     '试听满意后，可发送「导出正片」…')
+    if not t['artist']:
+        return Guide('待选主播', ('选择主播','切点与正片','项目进度'), '选择主播，或输入「主播：名字」…')
+    if not t['song']:
+        return Guide('待确认歌名', ('切点与正片','项目进度','返回录播') if t['parent_id'] else
+                     ('切点与正片','项目进度'), '输入「歌名：曲名」补全歌曲信息…')
+    if t['video_mode'] in c.ILLUSTRATED:
+        rows = scenes.boards(t)
+        if rows and any(not r.get('path') for r in rows):
+            return Guide('待补分镜', ('补画分镜','查看分镜','自动歌切'), '可以补画缺少的分镜，或继续自动歌切…')
+    if not (pics or t.get('subtitle') or t.get('agent_direction') or t.get('sample')):
+        return Guide('单曲已建立', ('自动歌切','切点与正片','成片设置'), '说「自动歌切」制作小样和封面…')
+    if stage.needs_lyrics(t) and not songbook.available(t):
+        return Guide('待对词', ('自动对词','自动歌切','成片设置'), '可以说「自动对词」校准歌词…')
+    if t['video_mode']==c.STAGE and not Path(stage.scene(t)).is_file():
+        return Guide('待准备背景', ('生成背景','成片设置','自动歌切'), '说「生成背景」准备画面…')
+    if t['video_mode'] in c.ILLUSTRATED:
+        try:
+            scenes.validate(t)
+        except (ValueError,OSError):
+            return Guide('待检查分镜', ('查看分镜','自动歌切','成片设置'), '检查原画和分镜时间…')
+    return Guide('待制作小样', ('制作小样','导出正片','查看图片' if pics else '成片设置'),
+                 '先制作小样，或直接导出正片…')
+
+
+def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, choosing_title=False):
+    """Return the visible steps and the same ranking for the slash menu."""
+    general = ['导入录播','导入成品','主播管理','设置','帮助','停止云端规划']
+    if not t:
+        step = Guide('开始创作', ('导入录播','导入成品','帮助'), '输入「导入录播」开始，或问我能做什么…')
+        actions = []
+    elif t['kind']=='recording':
+        step = recording(t,picker)
+        actions = ['自动歌切','本地分段','精修分段','智能精修','自动选曲','录播选曲']
+        if siblings:
+            actions.insert(0,'查看图片')
+        if t['candidates']:
+            actions += ['候选歌曲','试听这首','调整这首','重查这首','查看疑点','勾选推荐','全部候选',
+                        '复核待定歌名','撤销调整','撤销合并','试听第1首','调整第1首','第1首开头提前2秒']
+            if picker and picker.selected():
+                actions += ['建立项目','勾选的歌名重新识别','查看勾选的歌曲','清空勾选']
+                if len(picker.selected())>1:
+                    actions.append('合并勾选片段')
+            if t.get('audio_notes'):
+                actions.append('查看复听结果')
+    else:
+        pics = pictures.items(t)
+        step = production(t,pics,cfg)
+        workflow = step.commands
+        current = next((p for p in pics if p.key==picture), pics[0] if pics else None)
+        actions = []
+        if t['locked']:
+            actions += ['项目进度','投稿核验']
+            if c.can_release(t):
+                actions += ['核验原页','原页续填','登记BV']
+        else:
+            actions += ['标题与封面','生成标题','生成封面','创作声明','投稿资料','选择成片','选择封面','继续制作']
+            if t['cover']:
+                actions += ['查看封面','换个封面']
+            if t['video']:
+                actions += ['投稿预检','另存投稿包','投稿核验','发布视频']
+            if t.get('titles'):
+                choices = [f'用第{i+1}个标题' for i in range(len(t['titles']))]
+                actions += ['查看候选标题',*choices]
+                if choosing_title:
+                    step = Guide('选择投稿标题', tuple(choices[:3]), '可说「用第1个标题」或「标题：自定义内容」…')
+                    actions = [*choices,*workflow,*actions]
+            if t['kind']=='clip':
+                actions += ['切点与正片','成片设置','自动对词','消除说话声','查看歌切方案','规划歌切形式',
+                            '自动判断精彩前置','调整精彩前置','关闭精彩前置','制作小样','导出正片']
+                if not t['video']:
+                    actions += ['自动歌切','自主制作歌切']
+                if t['video_mode'] in c.ILLUSTRATED:
+                    actions += ['查看分镜','补画分镜']
+                if t['video_mode']==c.STAGE:
+                    actions.append('生成背景')
+                if t.get('sample') and Path(t['sample']).is_file():
+                    actions.append('播放小样')
+                if t['parent_id']:
+                    actions.append('返回录播')
+        if t['video'] and Path(t['video']).is_file():
+            actions.append('播放成片')
+        if current:
+            options = []
+            editable = not t['locked'] and (current.role=='cover' or not t['video'] or t.get('rendered_mode'))
+            if current.previous:
+                options.append('对比上一版')
+                if editable:
+                    options.append('撤销改图')
+            if editable and Path(current.path).is_file():
+                options += ['这张调亮一点','这张调暖一点']
+            if len(pics)>1:
+                options += ['下一张图','上一张图']
+            if focus and options:
+                step = Guide('调整图片' if editable else '查看图片', (*options[:2],step.commands[0]),
+                             '直接说怎么改这张图…' if editable else '可以查看其他图片…')
+            actions = [*workflow, *options, *actions] if focus else [*actions, *options]
+            actions.append('查看图片')
+    if t:
+        actions += ['打开目录','项目进度']
+    return step, list(dict.fromkeys([*step.commands,*actions,*general]))

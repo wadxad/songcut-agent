@@ -44,7 +44,7 @@ class History:
 
 
 ACTIONS = {
-    '查看图片':'pictures','这张调亮一点':'pictures','对比上一版':'pictures','撤销改图':'pictures',
+    '查看图片':'pictures','这张调亮一点':'pictures','这张调暖一点':'pictures','上一张图':'pictures','下一张图':'pictures','对比上一版':'pictures','撤销改图':'pictures',
     '导入录播': 'import', '新建项目': 'import', '导入成品': 'product', '导入已有成品': 'product',
     '帮助': 'help', '你能做什么': 'help', '项目工具': 'editor', '剪辑工具': 'editor',
     '录播选曲': 'editor', '切点与正片': 'editor', '标题与封面': 'art',
@@ -79,7 +79,8 @@ ACTIONS = {
     '本地分段': 'local_scan', '候选歌曲': 'candidates', '查看候选': 'candidates',
     '一键建曲': 'batch', '建立项目': 'batch', '确认建曲': 'batch', '返回录播': 'parent', '选择主播': 'artist',
     '制作小样': 'sample', '生成小样': 'sample', '播放小样': 'play_sample', '播放修复音轨':'play_speech', '试听修复音轨':'play_speech',
-    '导出正片': 'export', '导出视频': 'export', '导出': 'export', '制作歌切': 'make',
+    '导出正片': 'export', '导出成品':'export', '导出成片':'export',
+    '播放成品':'play', '打开成品目录':'folder', '打开成片目录':'folder', '导出视频': 'export', '导出': 'export', '制作歌切': 'make',
     '做歌切': 'make', '原画导出': 'raw', '播放成片': 'play', '预览成片': 'play',
     '生成背景': 'background', '一键对歌词': 'lyrics', '对歌词': 'lyrics',
     '自动对词':'review_lyrics','自动找歌词':'review_lyrics','自动对歌词':'review_lyrics','重新找歌词':'find_lyrics',
@@ -91,7 +92,7 @@ ACTIONS = {
     '开启精彩前置':'intro_on', '打开精彩前置':'intro_on', '加精彩前置':'intro_on',
     '关闭精彩前置':'intro_off', '不要精彩前置':'intro_off', '取消精彩前置':'intro_off',
     '调整精彩前置':'edit_intro', '精彩前置选段':'edit_intro', '查看精彩前置':'show_intro',
-    '投稿资料': 'art', '生成标题': 'titles', '拟标题': 'titles', '本地标题': 'local_title',
+    '投稿资料': 'art', '查看候选标题':'show_titles', '生成标题': 'titles', '拟标题': 'titles', '本地标题': 'local_title',
     '生成封面': 'cover', '选择封面': 'pick_cover', '导入封面': 'pick_cover',
     '选择成片': 'pick_video', '查看封面': 'view_cover', '创作声明': 'statement',
     '另存投稿包': 'package', '投稿预检': 'check', '预检': 'check', '准备投稿': 'check',

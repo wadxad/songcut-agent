@@ -160,6 +160,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         if self.busy or self.action:
             return
         self.action = 'request'
+        self.chat.picture_focus = False
         self.scope_queue=[]
         self.scope_results=[]
         self.scope_ok=False
@@ -310,10 +311,12 @@ class AgentStudio(PlannerMixin, ToolHost):
         if not msg and action in ('scan','local_scan','refine','choose_after_scan','pick'):
             self.show_candidates = True
             msg = self.status.toolTip()
-        if not msg and action in ('titles','local_title') and t.get('titles') and self.status.toolTip():
+        if not msg and t and t.get('titles') and (action=='show_titles' or
+                action in ('titles','local_title') and self.status.toolTip()):
+            self.chat.update_guide(choosing_title=True)
             msg = '\n'.join(f'{i}. {s}' for i,s in enumerate(t['titles'],1))+'\n回复“用第1个标题”即可选用。请核对原唱和歌词。'
         if not msg and action in ('export','raw') and t['video'] and t['video']!=self.previous_video:
-            msg = '成片已导出并通过解码检查。\n'+t['video']+'\n可以播放成片，或继续准备标题和封面。'
+            msg = '成片已导出并通过解码检查。\n'+t['video']
         elif not msg and action in ('export','raw','produce') and t['kind']=='clip':
             msg = '未完成导出，原文件保留。\n'+agent.summary(t)
         if not msg and action in ('publish','resume','verify','register') and t['locked']:
@@ -1031,6 +1034,10 @@ class AgentStudio(PlannerMixin, ToolHost):
                                           c.STATEMENTS[1:],0,False)
             if ok:
                 self.set_field('statement',value)
+            return
+        if action=='show_titles':
+            if not t.get('titles'):
+                self.reply='还没有候选标题。可以发送「生成标题」。'
             return
         if action=='title_choice':
             if not 1 <= arg <= len(t.get('titles',[])):

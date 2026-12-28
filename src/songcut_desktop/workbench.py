@@ -518,6 +518,7 @@ class Workbench(QFrame):
         self.details.setEnabled(bool(p))
         if p:
             self.tabs[0].setText('取消筛选' if p.flags else self.tabs[0].text())
+        self.chat.update_guide()
 
     def select_visible(self):
         p=self.chat.picker
