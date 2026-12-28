@@ -47,21 +47,20 @@ def mark(t,key):
     t.setdefault('render_marks',{})[key]=[t[key],stamp(t[key]),signature(t)]
 
 
-def remember(t,previous=None):
+def remember(t):
     """Call before replacing an output or changing any input."""
     if t.get('kind')!='clip' or t.get('locked'):
         return
-    source=previous if previous is not None else t
-    video=source.get('video') if source.get('rendered_mode') else ''
-    sample=source.get('sample','')
+    video=t.get('video') if t.get('rendered_mode') else ''
+    sample=t.get('sample','')
     if not (video or sample):
         return
-    mode=source.get('rendered_mode') if video else source['video_mode']
-    row=dict(mode=mode,video=video,sample=sample,preview=source.get('intro_preview'),
-             inputs=signature(source) if mode==source['video_mode'] else None,
+    mode=t.get('rendered_mode') if video else t['video_mode']
+    row=dict(mode=mode,video=video,sample=sample,preview=t.get('intro_preview'),
+             inputs=signature(t) if mode==t['video_mode'] else None,
              video_stamp=stamp(video),sample_stamp=stamp(sample))
     for key in ('video','sample'):
-        mark=source.get('render_marks',{}).get(key)
+        mark=t.get('render_marks',{}).get(key)
         if mark and row[key] and mark[0]==row[key]:
             row[key+'_stamp']=mark[1]
             if mark[2]!=row['inputs']:

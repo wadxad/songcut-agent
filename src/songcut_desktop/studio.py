@@ -827,6 +827,10 @@ class ToolHost(QMainWindow,Production):
         dialog.deleteLater()
 
     def save_performer(self,key,values,use=False):
+        clip_edits={}
+        if (use and self.t and self.t['kind']=='clip' and self.t['artist']==key
+                and not self.t['locked'] and self.t['state'] not in (*c.ACTIVE,'已登记发布')):
+            clip_edits=performers.clip_changes(self.t,self.cfg,values)
         cfg=copy.deepcopy(self.cfg)
         cfg.setdefault('profiles',{})[key]=values
         if key not in c.ARTISTS and key not in cfg.get('performers',[]):cfg.setdefault('performers',[]).append(key)
@@ -845,12 +849,14 @@ class ToolHost(QMainWindow,Production):
         if self.t and use and not self.t['locked'] and self.t['artist']!=key:
             self.artist.setCurrentIndex(self.artist.findData(key))
         elif self.t and self.t['artist']==key and not self.t['locked']:
-            if use and self.t['kind']=='clip':
-                before=self.t['video_mode'],stage.profile(self.t)
-                previous=dict(self.t)
-                performers.apply_profile(self.t,cfg,defaults=True)
-                if before!=(self.t['video_mode'],stage.profile(self.t)):
-                    self.reset_render(previous)
+            if clip_edits:
+                if 'video_mode' in clip_edits or 'matte' in clip_edits:
+                    self.reset_render()
+                if 'matte' in clip_edits:
+                    self.t.pop('stage_method',None)
+                    self.t.pop('frame_box',None)
+                self.t.update(clip_edits)
+                if 'video_mode' in clip_edits:
                     render_history.reconnect(self.t)
                 self.load()
             self.persist()
@@ -1727,10 +1733,10 @@ class ToolHost(QMainWindow,Production):
             return False
         return True
 
-    def reset_render(self,previous=None):
+    def reset_render(self):
         t=self.t
         if t['kind']!='clip' or t['locked']:return
-        render_history.remember(t,previous)
+        render_history.remember(t)
         t['sample']=''
         t.pop('intro_preview',None)
         if t['video'] and t.get('rendered_mode'):

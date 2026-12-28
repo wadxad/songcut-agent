@@ -95,6 +95,65 @@ class DesktopTests(unittest.TestCase):
         w.conversation()
         return w,t
 
+    def test_apply_performer_tags_preserves_clip_production(self):
+        from songcut_desktop import performers,stage
+        w,t=self.rendered_clip()
+        c=self.core
+        key=t['artist']
+        defaults=performers.profile(w.cfg,key)
+        defaults.update(mode=c.STAGE,policy=c.LOCAL,default_tags='测试')
+        w.cfg['profiles']={key:defaults}
+        t.update(art_policy=c.PORTRAIT,art_custom=True,matte=stage.KEYS[-1],
+                 frame_box=[0,0,150,250],check={'ok':True},snap={'posting':c.posting(t,w.cfg)})
+        before=dict(t)
+        dialog=performers.Manager(w)
+        dialog.default_tags.setText('测试，标签')
+        with patch.object(performers,'ask',side_effect=AssertionError('unrelated prompt')):
+            dialog.save(True)
+            self.assertIsNotNone(dialog.change,dialog.error.text())
+            w.save_performer(*dialog.change)
+        self.assertEqual(w.cfg['profiles'][key]['default_tags'],'测试，标签')
+        self.assertNotIn('check',t)
+        self.assertNotIn('render_history',t)
+        for field in ('video_mode','matte','frame_box','art_policy','video','sample','state','title'):
+            self.assertEqual(t[field],before[field],field)
+        new=c.task(kind='clip',artist=key)
+        performers.apply_profile(new,w.cfg,defaults=True)
+        self.assertEqual(new['video_mode'],c.STAGE)
+
+    def test_apply_performer_changes_only_edited_production_fields(self):
+        from songcut_desktop import performers
+        w,t=self.rendered_clip()
+        c=self.core
+        key=t['artist']
+        defaults=performers.profile(w.cfg,key)
+        defaults.update(mode=c.STAGE,policy=c.LOCAL)
+        w.cfg['profiles']={key:defaults}
+        dialog=performers.Manager(w)
+        dialog.policy.setCurrentText(c.COMPOSE)
+        with patch.object(performers,'ask',side_effect=AssertionError('cover only')):
+            dialog.save(True)
+            w.save_performer(*dialog.change)
+        self.assertEqual(t['art_policy'],c.COMPOSE)
+        self.assertEqual(t['video_mode'],c.PV)
+        self.assertTrue(t['video'])
+        dialog=performers.Manager(w)
+        dialog.mode.setCurrentText(c.MV)
+        with patch.object(performers,'ask',return_value=False) as ask:
+            dialog.save(True)
+            self.assertIn(c.PV,ask.call_args.args[2])
+            self.assertIn(c.MV,ask.call_args.args[2])
+            self.assertIsNone(dialog.change)
+            self.assertEqual(t['video_mode'],c.PV)
+            ask.return_value=True
+            dialog.save(True)
+            w.save_performer(*dialog.change)
+        self.assertEqual(t['video_mode'],c.MV)
+        self.assertFalse(t['video'])
+        self.assertEqual(t['render_history'][0]['mode'],c.PV)
+        w.request('恢复PV')
+        self.assertTrue(t['video'] and t['sample'])
+
     def test_pv_round_trip_history_and_playback(self):
         import json
         c=self.core

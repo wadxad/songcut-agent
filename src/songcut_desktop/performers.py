@@ -55,6 +55,19 @@ def validate(cfg,keys,key,values):
             raise ValueError('找不到目录，请检查路径或留空。')
 
 
+def clip_changes(t,cfg,values):
+    """Apply only production defaults edited in this save to the current clip."""
+    previous=profile(cfg,t['artist'])
+    changes={}
+    if values['mode']!=previous['mode'] and values['mode']!=t['video_mode']:
+        changes['video_mode']=values['mode']
+    if values['matte']!=previous['matte'] and values['matte']!=stage.profile(t):
+        changes['matte']=values['matte']
+    if values['policy']!=previous['policy'] and values['policy']!=c.art_policy(t):
+        changes.update(art_policy=values['policy'],art_custom=True)
+    return changes
+
+
 def apply_profile(t,cfg,defaults=False):
     if t.get('locked') or t.get('state') in (*c.ACTIVE,'已登记发布'):return
     key=t['artist']
@@ -134,6 +147,7 @@ class Manager(QDialog):
         self.framing_labels(self.mode.currentText())
         for box in (self.mode,self.policy,self.matte):
             box.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
+            box.installEventFilter(self)
         names=[c.posting_defaults(studio.cfg,k)['collection'] for k in studio.performers]
         self.collection=combo(list(dict.fromkeys(x for x in [*names,*c.DEFAULT_COLLECTIONS.values()] if x)))
         self.collection.setEditable(True)
@@ -239,7 +253,10 @@ class Manager(QDialog):
         self.full_tags.setVisible(field.fontMetrics().horizontalAdvance(text)>max(0,field.width()-28))
 
     def eventFilter(self,watched,event):
-        if watched is self.default_tags and event.type()==QEvent.Resize:self.fit_tag_preview()
+        if event.type()==QEvent.Wheel and watched in (self.mode,self.policy,self.matte) and not watched.view().isVisible():
+            event.ignore()
+            return True
+        if event.type()==QEvent.Resize and watched is getattr(self,'default_tags',None):self.fit_tag_preview()
         return super().eventFilter(watched,event)
 
     def restore_tags(self):
@@ -333,7 +350,8 @@ class Manager(QDialog):
         t=self.host.t
         same_clip=bool(t and t['kind']=='clip' and key and t['artist']==key)
         can_use=bool(t and not t['locked'] and t['kind']!='product' and (not key or t['artist']!=key or same_clip))
-        self.apply_btn.setText('保存并应用到本曲' if same_clip else '保存并选用')
+        self.apply_btn.setText('保存并应用改动到本曲' if same_clip else '保存并选用')
+        self.apply_btn.setToolTip('只应用本次改动的制作选项。只改标签或简介会保留本曲画面和成片。' if same_clip else '')
         self.apply_btn.setVisible(can_use)
         self.save_btn.setToolTip('保留当前单曲的制作设置，新建单曲使用新默认值')
         self.save_btn.setObjectName('' if can_use else 'primary')
@@ -355,9 +373,14 @@ class Manager(QDialog):
             return
         t=self.host.t
         if use and t and t['kind']=='clip' and self.key and self.key==t['artist']:
-            changed=t['video_mode']!=values['mode'] or stage.profile(t)!=values['matte']
-            if changed and (t['video'] or t.get('sample')) and not ask(self,'更新本曲的制作设置',
-                    '更改人物位置会重置本曲取景。应用后需要重新导出，旧文件会保留。要继续吗？'):
+            changes=clip_changes(t,self.host.cfg,values)
+            details=[]
+            if 'video_mode' in changes:
+                details.append(f"视频形式将从「{t['video_mode']}」切换为「{changes['video_mode']}」。")
+            if 'matte' in changes:
+                details.append(f"人物画面将改为「{changes['matte']}」，并重置本曲取景。")
+            if details and (t['video'] or t.get('sample')) and not ask(self,'更新本曲的制作设置',
+                    '\n'.join(details)+'\n旧版本会保留在历史记录中。继续应用到本曲吗？'):
                 return
         self.change=(self.key or values['name'],values,use)
         self.accept()
