@@ -15,7 +15,8 @@ from urllib.parse import urlsplit
 from . import core as c
 
 UPLOAD = "https://member.bilibili.com/platform/upload/video/frame"
-VIDEO = '.upload-wrp .upload input[type="file"]'
+VIDEO = 'input[name="buploader"][type="file"][accept*="mkv"]'
+QUEUE = ".upload-queue .task"
 TITLE = ".video-title .video-title-content input"
 DESC = ".desc-container .ql-editor:visible"
 COVER = ".cover-module-main .cover-slot"
@@ -64,7 +65,10 @@ def connect(pw,open_window):
         try:
             port,route,*_=(profile/"DevToolsActivePort").read_text().splitlines()
             if port.isdecimal() and re.fullmatch(r"/devtools/browser/[\da-fA-F-]+",route):
-                return pw.chromium.connect_over_cdp(f"ws://127.0.0.1:{int(port)}{route}",timeout=2500)
+                # The dedicated Chrome and this process share the local filesystem.
+                # Otherwise Playwright tries to transfer the file and rejects large MKVs.
+                return pw.chromium.connect_over_cdp(f"ws://127.0.0.1:{int(port)}{route}",
+                                                    timeout=2500,is_local=True,no_defaults=True)
         except (OSError,ValueError):
             pass
         except Exception as exc:
@@ -121,11 +125,41 @@ def browser(uid,open_window=False,action=None):
         raise ValueError("网页未按预期响应，请检查专用 Chrome 的登录、上传进度或未填项。保留原页，不重复上传。") from None
 
 
-def draft_frame(ctx,t,mode):
+def draft_record(t):
     key=hashlib.sha256(c.encode(t["snap"]).encode()).hexdigest()
-    folder=c.HOME/"draft-tabs"
-    folder.mkdir(parents=True,exist_ok=True)
-    record=folder/(key+".json")
+    return c.HOME/"draft-tabs"/(key+".json")
+
+
+def select_video(frame,video,record,target):
+    from playwright.sync_api import Error
+    page=frame.page
+    if frame.locator(f"{QUEUE}, .file-item-content-status, {TITLE}").count():
+        raise ValueError("投稿页已有其他稿件。")
+    try:
+        with page.expect_file_chooser(timeout=8000) as picker:
+            frame.locator(".upload-area").filter(has_text="上传视频").click(timeout=7000)
+        chooser=picker.value
+        if (page.url.split("?")[0].split("#")[0]!=UPLOAD or
+                not chooser.element.evaluate("el => el.type === 'file' && el.accept.includes('.mkv')")):
+            raise ValueError("未找到视频文件选择框。")
+    except Error:
+        raise ValueError("未能打开 B 站的视频文件选择框。") from None
+    # Reserve the tab immediately before handing the file to Chrome. Once that
+    # call starts, even a timeout may mean the upload has already begun.
+    record.parent.mkdir(parents=True,exist_ok=True)
+    with record.open("x") as out:
+        json.dump(dict(tab=target),out)
+    try:
+        chooser.set_files(video,timeout=15000)
+    except Error as exc:
+        if "Cannot transfer files larger than 50Mb to a browser not co-located" in str(exc):
+            record.unlink()
+            raise ValueError("浏览器连接不支持本机大文件，请重启专用 Chrome。") from None
+        raise ValueError("未能确认 Chrome 是否接收了成片，请核对原页的上传队列，勿重传。") from None
+
+
+def draft_frame(ctx,t,mode):
+    record=draft_record(t)
     def tab_id(page):
         session=ctx.new_cdp_session(page)
         try:return session.send("Target.getTargetInfo")["targetInfo"]["targetId"]
@@ -146,13 +180,12 @@ def draft_frame(ctx,t,mode):
         if len(frames)==1:
             frame=frames[0]
             if mode=="fill":
-                if frame.locator(".upload-queue .task, "+TITLE).count():
-                    raise ValueError("投稿页已有其他稿件。")
-                with record.open("x") as out:json.dump(dict(tab=tab_id(page)),out)
-                frame.locator(VIDEO).set_input_files(t["check"]["video"])
+                select_video(frame,t["check"]["video"],record,tab_id(page))
             return frame,record
         page.wait_for_timeout(250)
-    raise ValueError("未找到可信的 B 站稿件表单，请手动核对。")
+    if mode=="fill":
+        raise ValueError("未找到 B 站视频上传控件。")
+    raise ValueError("原页未出现投稿表单，请检查上传进度，未再次选择视频。")
 
 
 def fill(frame,d):
@@ -222,7 +255,7 @@ def verify(frame,d,record,mode):
     expected=d["tags"]+([d["activity"]] if d["activity"] else [])
     cover=json.loads(record.read_text()).get("cover")
     items={
-        "成片":loc(".upload-queue .task").count()==1 and Path(d["video"]).stem in loc("body").inner_text().splitlines(),
+        "成片":loc(QUEUE).count()==1 and Path(d["video"]).stem in loc("body").inner_text().splitlines(),
         "封面":bool(cover and "/bfs/archive/" in cover and loc(COVER+" .cover-img").get_attribute("style")==cover),
         "标题":loc(TITLE).input_value()==d["title"],
         "分区":loc(CATEGORY).inner_text().strip()==d["category"],
@@ -241,17 +274,27 @@ def verify(frame,d,record,mode):
 
 
 def upload(t,cfg,mode):
+    from playwright.sync_api import Error
     if mode not in ("fill","resume","verify"):raise ValueError("未知投稿操作。")
     def run(ctx):
         if c.snapshot(t,cfg)!=t["snap"]:raise ValueError("核对期间素材已变化。")
         frame,record=draft_frame(ctx,t,mode)
-        frame.locator(TITLE).wait_for(timeout=40000)
-        if mode!="fill" and (frame.locator(".upload-queue .task").count()!=1 or
+        try:
+            frame.locator(TITLE).wait_for(timeout=40000)
+        except Error:
+            raise ValueError("已选择成片，未等到投稿表单。请检查原页上传进度，勿重传。") from None
+        if (frame.locator(QUEUE).count()!=1 or
                 Path(t["check"]["video"]).stem not in frame.locator("body").inner_text().splitlines()):
-            raise ValueError("原标签页的成片已变化，停止续填。")
+            raise ValueError("上传队列与本次成片不符，已停止填稿，请核对原页。")
         if mode!="verify":
             saved=json.loads(record.read_text())
             saved["cover"]=fill(frame,t["check"])
             record.write_text(json.dumps(saved))
         return verify(frame,t["check"],record,mode)
-    return browser(cfg["uid"],action=run)
+    try:
+        return browser(cfg["uid"],action=run)
+    except (ValueError,OSError) as exc:
+        if mode!="fill" or draft_record(t).exists():
+            raise
+        return dict(locked=False,job="",state="已预检",
+                    message=f"本次未选择视频，尚未上传。{exc}核对后可重试「上传并填稿」。")

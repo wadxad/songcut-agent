@@ -317,7 +317,7 @@ class PlannerMixin:
         elif name == 'titles':
             detail = agent.title_choices(t)
         elif name == 'check':
-            detail = '投稿预检通过，尚未上传。\n'+self.report_text(t)+'\n如需上传，请发送“发布视频”并确认。'
+            detail = '投稿预检通过，尚未上传。\n'+self.report_text(t)+'\n如需上传，请发送“上传并填稿”并确认。'
         elif name in ('sample','export','cover'):
             detail = t[{'sample':'sample','export':'video','cover':'cover'}[name]]
             if name in ('sample','export'):

@@ -119,6 +119,8 @@ class AgentStudio(PlannerMixin, ToolHost):
 
         def complete(result):
             done(result)
+            if self.action=='publish' and isinstance(result,dict) and result.get('locked') is False:
+                self.reply=result['message']
             if (not self.busy and self.action=='produce' and self.step and
                     self.step.action=='export' and self.t['video']):
                 self.advance('export')
@@ -322,7 +324,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         if not msg and action in ('publish','resume','verify','register') and t['locked']:
             msg = agent.summary(t)
         if not msg and action == 'check' and t.get('check'):
-            msg = agent.materials(t,self.cfg)+'\n> 核对无误后，可以说「发布视频」。'
+            msg = agent.materials(t,self.cfg)+'\n> 核对无误后，可以说「上传并填稿」。最后由你在 B 站发布。'
         if not msg and action == 'sample' and t.get('sample') and t['sample']!=self.previous_sample:
             msg = '已生成带声小样。\n'+t['sample']
             if t.get('intro_enabled'):
@@ -734,7 +736,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         def ready(result):
             self.update_task(**result,state='已预检',message='预检通过，请核对资料。')
             self.advance('preflight')
-            self.reply = '预检通过，尚未上传。确认后可再说“发布视频”。'
+            self.reply = '预检通过，尚未上传。确认后可再说“上传并填稿”。'
             self.send('fill')
             if self.busy:
                 self.reply = ''

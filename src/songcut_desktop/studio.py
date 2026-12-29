@@ -2302,13 +2302,15 @@ class ToolHost(QMainWindow,Production):
         self.run('核对专用 Chrome 账号…',work,self.say)
 
     def record(self,t,values):
+        unlocked=t['locked'] and values.get('locked') is False
         t.update(values)
         msg=values.get('message','')
         if msg and (not t['log'] or msg not in t['log'][-1]):
             t['log']=(t['log']+[datetime.now().strftime('%H:%M:%S')+'  '+msg])[-50:]
         self.store.save(t['id'],t)
         if self.t is t:
-            self.summary()
+            if unlocked:self.load()
+            else:self.summary()
             self.say(msg or t['state'])
         else:
             self.update_node(t)

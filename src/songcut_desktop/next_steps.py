@@ -74,7 +74,7 @@ def production(t, pics, cfg):
         if not Path(t['video']).is_file():
             return Guide('成片文件已移动', ('打开目录','选择成片','项目进度'), '请先检查成片所在目录…')
         if checked(t,cfg):
-            return Guide('预检通过 · 待核对', ('播放成片','投稿资料','发布视频'), '核对无误后，可发送「发布视频」…')
+            return Guide('预检通过 · 待核对', ('播放成片','投稿资料','上传并填稿'), '上传并填稿后，由你在 B 站发布…')
         status, command = posting(t)
         state = '成片已导出' if t.get('rendered_mode') else '已有成片'
         if command=='投稿预检' and t.get('check'):
@@ -147,7 +147,7 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
             if t['cover']:
                 actions += ['查看封面','换个封面']
             if t['video']:
-                actions += ['投稿预检','另存投稿包','发布视频']
+                actions += ['投稿预检','另存投稿包','上传并填稿']
             if t.get('titles'):
                 choices = [f'用第{i+1}个标题' for i in range(len(t['titles']))]
                 actions += ['查看候选标题','换一批标题',*choices]

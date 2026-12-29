@@ -735,14 +735,15 @@ class DesktopTests(unittest.TestCase):
         t['cover']=str(cover)
         self.assertIn('投稿预检',steps())
         t.update(check={'ok':True},snap=self.core.snapshot(t,cfg))
-        self.assertIn('发布视频',steps())
+        self.assertIn('上传并填稿',steps())
+        self.assertEqual(agent.parse('发布视频'),agent.parse('上传并填稿'))
         cover.write_bytes(b'changed')
-        self.assertNotIn('发布视频',steps())
+        self.assertNotIn('上传并填稿',steps())
         t.update(locked=True,state='待人工发布')
         self.assertIn('核验原页',steps())
         t.update(bv='BV123',state='已登记发布')
         self.assertNotIn('核验原页',steps())
-        for name in ('发布视频','生成标题','导出正片','撤销改图','这张调亮一点','登记BV'):
+        for name in ('上传并填稿','发布视频','生成标题','导出正片','撤销改图','这张调亮一点','登记BV'):
             self.assertNotIn(name,next_steps.guide(t,focus=True,cfg=cfg)[1])
 
     def test_export_report_keeps_paths_and_repair_times_collapsed(self):
