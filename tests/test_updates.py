@@ -23,7 +23,8 @@ class Updates(unittest.TestCase):
         sums = Response(f"{checksum}  {name}\r\n".encode())
         data = Response(b"test")
         data.getheader = lambda key: "4"
-        with patch.object(updates, "read_url", side_effect=[OSError("403"), page, sums, data]):
+        with patch.object(updates, "__version__", "1.20.0"), patch.object(
+                updates, "read_url", side_effect=[OSError("403"), page, sums, data]):
             version, choices = updates.latest()
             self.assertEqual(version, "2.0.0")
             asset, = choices.values()

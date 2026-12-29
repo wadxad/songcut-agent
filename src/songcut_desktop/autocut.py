@@ -10,7 +10,7 @@ from songcut_agent.autocut import recording_loop
 from songcut_agent.listening import concerns
 from . import agent_direction, core as c, cut_review, kling, polish, providers, recognition, selection
 from .design import ask
-from . import song_evidence
+from . import song_evidence, agenda
 
 
 def pick_token(root):
@@ -365,7 +365,7 @@ def skip_reason(t):
     return ''
 
 
-def cut_projects(host):
+def cut_projects(host, *, clips=None, styles=None, goal='', skipped=(), approved=False):
     root = host.t
     if root['kind']!='recording':
         host.reply = '请在左侧选择录播，再说「做已建项目歌切」。只做当前单曲可以说「自动歌切」。'
@@ -373,20 +373,25 @@ def cut_projects(host):
     if host.mcp.job:
         host.reply = '请在录播对话中直接发送「做已建项目歌切」。'
         return
-    clips = sorted((t for t in host.tasks if t['kind']=='clip' and t['parent_id']==root['id']),
-                   key=lambda t:t['start'])
+    if clips is None:
+        clips = sorted((t for t in host.tasks if t['kind']=='clip' and t['parent_id']==root['id']),
+                       key=lambda t:t['start'])
     if not clips:
         host.reply = '这场录播还没有单曲项目。请勾选歌曲并发送「建立项目」。'
         return
     batch = ProjectBatch(root,clips)
+    batch.styles=styles or {}
+    batch.goal=goal
+    batch.skipped.extend(skipped)
     if batch.queue:
         message = (f'本场已建 {len(clips)} 首，将依次为 {len(batch.queue)} 首补齐小样和封面。'
                    '不会导出或上传。付费调用会另行确认。')
-        if not c.auto_services(host) and not ask(host,'批量歌切',message):
+        if not approved and not c.auto_services(host) and not ask(host,'批量歌切',message):
             host.reply = '已取消批量歌切，原项目保留。'
             return
         host.chat.append('assistant',f'**批量歌切**　待制作 {len(batch.queue)} 首，跳过 {len(batch.skipped)} 首。')
     host.project_batch = batch
+    agenda.checkpoint(host,batch)
     host.auto_batch = True
     host.plan_cancelled = False
 
@@ -400,6 +405,12 @@ class ProjectBatch:
         self.completed = []
         self.pending = []
         self.current = None
+        self.retry=[]
+        self.paused=False
+        self.styles={}
+        self.notes={}
+        self.goal=''
+        self.original={t['id']:agenda.stamp(t) for t in clips}
         for t in clips:
             reason = skip_reason(t)
             if reason:
@@ -410,7 +421,7 @@ class ProjectBatch:
 
     def progress(self):
         if self.current:
-            return f'{self.total-len(self.queue)}/{self.total} 《{self.current["song"]}》 · '
+            return f'{len(self.completed)+len(self.pending)+1}/{self.total} 《{self.current["song"]}》 · '
         return ''
 
     def advance(self,host,error):
@@ -424,16 +435,19 @@ class ProjectBatch:
             else:
                 reason = '已停止' if host.plan_cancelled else (detail.strip() or '请打开单曲检查素材').splitlines()[-1]
                 self.pending.append(f'{t["song"]} · {reason[:90]}')
+                self.retry.append(t)
             self.current = None
-        while self.queue and not host.plan_cancelled:
+        while self.queue and not (host.plan_cancelled or self.paused):
             t,scope = self.queue.pop(0)
             if (host.nodes.get(t['id']) is not t or t['parent_id']!=self.root['id']
-                    or t['kind']!='clip' or agent_direction.scope(t)!=scope or skip_reason(t)):
+                    or t['kind']!='clip' or agent_direction.scope(t)!=scope or skip_reason(t)
+                    or agenda.stamp(t)!=self.original[t['id']]):
                 self.skipped.append(f'{c.clip_name(t)} · 项目状态有变化')
                 continue
             host.select_project(t['id'])
             host.enter_clip()
             self.current = t
+            agenda.checkpoint(host,self)
             host.chat.append('assistant','**批量歌切**　'+self.progress()+'开始制作')
             host.reply = ''
             try:
@@ -446,12 +460,18 @@ class ProjectBatch:
             detail = host.reply or '未能启动制作'
             host.chat.append('assistant',detail)
             self.pending.append(f'{t["song"]} · {detail[:90]}')
+            self.retry.append(t)
             self.current = None
+        agenda.checkpoint(host,self)
         if host.t is not self.root:
             host.select_project(self.root['id'])
         host.chat.expand_project = self.root['id']
         host.action = 'cut_projects'
         host.reply = self.report(host.plan_cancelled)
+        if self.paused and self.queue:
+            host.reply=host.reply.replace('批量歌切结果','批量歌切已暂停')
+        if self.retry or self.queue:
+            host.reply+='\n> 已保存进度。说「继续任务」只处理未完成的歌曲。'
         return False
 
     def report(self,stopped):
@@ -483,6 +503,8 @@ def continue_after_pick(host, root, clips, *, explicit=False):
         text += f"\n另有 {len(clips)-len(ready)} 首未识曲，保留项目，补全歌名后可单独制作。"
     if not c.auto_services(host) and not ask(host, "自动歌切 · 继续制作",text+"\n付费调用会另行确认，不会自动导出或上传。"):
         return
+    if len(ready)>1:
+        return cut_projects(host,clips=clips,approved=True)
     host.auto_queue = [(t,agent_direction.scope(t)) for t in ready]
     host.auto_batch = len(ready)>1
     next_clip(host)
@@ -524,5 +546,23 @@ def start_clip(host, *, preview=False):
     if preview:
         from . import clip_review
         return clip_review.prepare(host)
-    host.start_plan("自动歌切，按主播授权与已有素材选择形式，判断精彩前置，制作小样和封面。",
+    batch=host.project_batch
+    goal="自动歌切，按主播授权与已有素材选择形式，判断精彩前置，制作小样和封面。"
+    if batch:
+        mode=batch.styles.get(t['id'])
+        goal+=batch.goal
+        if batch.notes.get(t['id']):
+            goal+='。本曲要求：'+batch.notes[t['id']]
+        if batch.goal:
+            goal+='。已做形式供参考：'+'、'.join(s['video_mode'] for s in host.tasks
+                if s['parent_id']==batch.root['id'] and (s.get('sample') or s.get('video')))[:250]
+        if mode and mode!=t['video_mode'] and (t.get('sample') or agent_direction.current(t) or t.get('boards',{}).get(t['video_mode'])):
+            raise ValueError('已有方案或小样，请在单曲中确认换形式。')
+        if mode==c.STAGE:
+            from . import stage
+            if not Path(stage.scene(t)).is_file() and not (can_draw(host) and deep_enabled(host)):
+                raise ValueError('指定的常规歌切需要背景，当前没有可用素材或授权。')
+    else:
+        agenda.save(host,t['id'],dict(kind='sample',todo=agenda.sample_key(t)))
+    host.start_plan(goal,
                     clip_creation=True, automatic=True)

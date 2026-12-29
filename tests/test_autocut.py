@@ -43,6 +43,17 @@ class AutoPolicyTests(unittest.TestCase):
         self.assertEqual(step.action,"finish")
         self.assertTrue(step.done)
 
+    def test_agent2_model_can_schedule_independent_jobs_only(self):
+        for choice,expected in [('cover','cover'),('publish','sample'),('export','sample')]:
+            choose=Mock(return_value=choice)
+            loop=clip_loop(choose)
+            step=loop.start('自动歌切',{'需要歌词':True},tools=['sample','review_lyrics','cover'])
+            self.assertEqual(step.action,'review_lyrics')
+            choose.assert_not_called()
+            step=loop.resume(step,{},dict(已有单曲字幕=True),tools=['sample','cover'])
+            self.assertEqual(step.action,expected)
+            self.assertEqual(choose.call_args.args[0]['tools'],['sample','cover'])
+
 
 @unittest.skipUnless(desktop,"desktop dependencies are optional")
 class AutoRecordingTests(unittest.TestCase):

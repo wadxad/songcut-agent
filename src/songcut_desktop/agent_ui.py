@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 import json
-from . import agent, workbench, chat_report, pictures, picture_ui, next_steps
+from . import agent, workbench, chat_report, pictures, picture_ui, next_steps, agenda, memory
 from .projects import ProjectsMixin
 from . import updates, __version__
 from . import audio_review
@@ -28,6 +28,10 @@ QSplitter::handle {background:#2b2e34;}
 QSplitter::handle:hover {background:#b49970;}
 QFrame#top {background:#1b1d21;border-bottom:1px solid #32353b;}
 QFrame#composer {background:#25282e;border:1px solid #3e414a;border-radius:13px;}
+QWidget#mission {background:#24272d;border:1px solid #3b3e45;border-radius:10px;}
+QListWidget#queue {background:transparent;color:#c4c7ce;font-size:12px;border:0;}
+QListWidget#queue::item {padding:3px;}
+QListWidget#queue::item:selected {background:#40392e;color:#f4d6a0;border-radius:4px;}
 QLabel {color:#e7e6e3;background:transparent;}
 QLabel#railTitle {color:#f8f4ed;font-size:20px;font-weight:700;}
 QLabel#agent {color:#dfc597;font-size:16px;font-weight:600;}
@@ -492,6 +496,7 @@ class Chat(ProjectsMixin, QFrame):
         super().__init__()
         self.host = host
         self.history = agent.History(host.store)
+        memory.initialize(host.store.conn)
         self.drafts = {}
         self.project = None
         self.picker = None
@@ -610,13 +615,24 @@ class Chat(ProjectsMixin, QFrame):
         self.reading_section = False
         self.pages.addWidget(self.scroll)
         self.working = QWidget()
+        self.working.setObjectName('mission')
         work = QVBoxLayout(self.working)
-        work.setContentsMargins(0,0,0,0)
+        work.setContentsMargins(10,7,10,8)
+        self.mission=caption('','nextStage')
+        self.mission.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        self.queue=QListWidget()
+        self.queue.setObjectName('queue')
+        self.queue.setFocusPolicy(Qt.NoFocus)
+        self.queue.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        work.addWidget(self.mission)
+        work.addWidget(self.queue)
         self.progress = caption('')
         self.progress.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         self.stop = button('停止任务',host.cancel_work,'danger')
         work.addLayout(row((self.progress,1),self.stop))
-        bar = QProgressBar()
+        bar = self.task_bar = QProgressBar()
+        bar.setTextVisible(False)
+        bar.setFixedHeight(4)
         bar.setRange(0,0)
         work.addWidget(bar)
         self.working.hide()
@@ -717,6 +733,14 @@ class Chat(ProjectsMixin, QFrame):
             self.host.t, picker=self.picker, picture=self.gallery.key,
             focus=self.picture_focus, siblings=not self.pictures_btn.isHidden(),
             cfg=self.host.cfg, choosing_title=choosing_title, clip_count=clip_count)
+        self.command_list=list(self.command_list)+['查看记忆','查看任务','质量检查']
+        if root and root['kind']=='clip':
+            self.command_list.append('检查人设一致性')
+        if (root and not root.get('clip_proposal') and not root.get('video')
+                and agenda.read(self.host,root['id']).get('todo')):
+            self.command_list.insert(0,'继续任务')
+            step=next_steps.Guide('有未完成任务',('继续任务','查看任务',step.commands[0]),
+                                  '说「继续任务」，从已保存的进度接着做…')
         self.stage_label.setText('下一步   ·   '+step.stage)
         self.stage_label.setToolTip(step.stage)
         self.stage_label.setWordWrap(True)
@@ -746,7 +770,7 @@ class Chat(ProjectsMixin, QFrame):
         self.input.fill(item)
 
     def fill_prompt(self, text):
-        if text in ('投稿资料','上传并填稿','确认制作','换一个形式','查看歌切方案'):
+        if text in ('投稿资料','上传并填稿','确认制作','换一个形式','查看歌切方案','查看任务','更新方案'):
             return self.submit(text)
         if not self.host.busy and not self.input.toPlainText().strip():
             self.input.setPlainText(text)
@@ -804,7 +828,7 @@ class Chat(ProjectsMixin, QFrame):
             return True
         if not self.cloud_allowed:
             self.cloud_allowed=ask(self.host,'使用 DeepSeek 自主规划',
-                '本次运行中，复杂请求会把当前消息、同项目最近 3 条发给规划模型的请求、项目状态和工具摘要发给 DeepSeek，每个目标最多 6 次规划请求，可能计费。请勿输入密钥。\n\n'
+                '本次运行中，复杂请求会把当前消息、同项目最近 3 条规划请求、创作偏好、歌名、项目状态和工具摘要发给 DeepSeek，每个目标最多 6 次规划请求，可能计费。请勿输入密钥。\n\n'
                 '常用操作在本机理解。云端规划不会自动上传。发送“停止云端规划”可撤回本次授权。继续？')
         if not self.cloud_allowed:
             self.host.reply='未发送给 DeepSeek。仍可直接说“自动歌切”或“第二首重新识别歌名”。'
@@ -1049,6 +1073,38 @@ class Chat(ProjectsMixin, QFrame):
         self.bubble(role,text)
         self.show_stream()
 
+    def show_task(self):
+        h=self.host
+        b=h.project_batch
+        self.queue.clear()
+        self.queue.setVisible(bool(b))
+        if b:
+            current=b.current
+            self.mission.setText(('本首结束后暂停' if b.paused else '批量歌切')+
+                f'    完成 {len(b.completed)}  ·  待查 {len(b.pending)}  ·  跳过 {len(b.skipped)}')
+            self.task_bar.setRange(0,b.total)
+            self.task_bar.setValue(max(0,b.total-len(b.queue)-int(bool(current))))
+            for mark,items in [('完成',b.completed),('待查',b.pending),('跳过',b.skipped)]:
+                self.queue.addItems([mark+'   '+s for s in items])
+            i=self.queue.count()
+            if current:
+                self.queue.addItem('制作   '+current['song']+'  ·  '+(b.styles.get(current['id']) or current['video_mode']))
+            for t,_ in b.queue:
+                self.queue.addItem('等待   '+t['song']+'  ·  '+(b.styles.get(t['id']) or '待规划'))
+            self.queue.setFixedHeight(min(4,self.queue.count())*max(25,self.queue.sizeHintForRow(0))+6)
+            if current:
+                self.queue.setCurrentRow(i)
+                self.queue.scrollToItem(self.queue.currentItem())
+            example='、'.join('「'+t['song'][:18]+suffix+'」' for (t,_),suffix in zip(
+                b.queue,('先别做','用多图 PV')))
+            self.input.setPlaceholderText('可说「暂停任务」「查看任务」'+('，或说'+example if example else ''))
+        else:
+            self.task_bar.setRange(0,0)
+            self.mission.setText('声帧 Agent   ·   '+(getattr(h,'request_goal','') or '正在执行任务')[:60])
+            if h.plan_loop and h.plan_log:
+                self.mission.setText('  ›  '.join(h.plan_log[-3:]))
+        self.mission.setToolTip(self.mission.text())
+
     def running(self, busy):
         if busy and self.compact and self.column.isHidden():
             self.column.show()
@@ -1056,8 +1112,11 @@ class Chat(ProjectsMixin, QFrame):
         self.desk.setEnabled(not busy)
         self.gallery.songs.setEnabled(not busy)
         self.gallery.edit.setEnabled(not busy)
-        for w in (self.top,self.rail,self.composer,self.hints):
+        for w in (self.top,self.rail,self.hints,self.commands,self.planning_badge):
             w.setEnabled(not busy)
+        self.composer.setEnabled(not busy or bool(self.host.project_batch))
+        if busy:
+            self.show_task()
         self.working.setVisible(busy)
         self.compose_state()
         self.stop.setVisible(not self.host.cancel_btn.isHidden())
@@ -1067,6 +1126,10 @@ class Chat(ProjectsMixin, QFrame):
 
     def send(self):
         text = self.input.toPlainText().strip()
+        if text and self.host.busy and self.host.project_batch:
+            self.input.clear()
+            agenda.steer(self.host,text)
+            return
         if text.startswith(('/', '／')) and not self.hints.isHidden():
             self.input.fill(self.hints.currentItem())
             return
@@ -1077,6 +1140,8 @@ class Chat(ProjectsMixin, QFrame):
 
     def submit(self, text):
         if self.host.busy:
+            if self.host.project_batch:
+                agenda.steer(self.host,text)
             return
         if text == '指定切点':
             self.input.setPlaceholderText('例如，剪 01:20 到 04:30《歌名》并导出')

@@ -44,6 +44,8 @@ class History:
 
 
 ACTIONS = {
+    '查看记忆':'memory','查看任务':'task_status','质量检查':'inspect','检查人设一致性':'inspect_art','继续任务':'resume_task',
+    '更新方案':'refresh_proposal',
     '查看图片':'pictures','这张调亮一点':'pictures','这张调暖一点':'pictures','上一张图':'pictures','下一张图':'pictures','对比上一版':'pictures','撤销改图':'pictures',
     '导入录播': 'import', '新建项目': 'import', '导入成品': 'product', '导入已有成品': 'product',
     '帮助': 'help', '你能做什么': 'help', '项目工具': 'editor', '剪辑工具': 'editor',

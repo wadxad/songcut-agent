@@ -427,7 +427,8 @@ def render(t,cfg,progress,preview=None):
         encoder=video_encoder.encode(cfg,progress,temp,write)
         progress('检查音视频解码…')
         if abs(c.probe(temp)['duration']-duration)>300:raise ValueError('成片时长不符，请检查录播时间轴。')
-        c.run(['ffmpeg','-v','error','-progress','pipe:1','-xerror','-nostdin','-i',temp,'-f','null','-'],progress=progress)
+        from . import inspection
+        inspection.verify_render(t,temp,progress)
         if c.stamp(t['source'])!=t['identity']:raise ValueError('录播已改变，请重新导入。')
         (work/'合成参数.json').write_text(c.encode(dict(source=t['source'],start=a+offset,end=a+offset+body,
             intro=intro.info() if intro else None,output_duration=duration,

@@ -8,7 +8,9 @@ FILTERS = {'complete_only':'疑似完整且未标为不选', 'skip_existing':'�
            'verified_only':'歌名已核实', 'priority_only':'优先试听',
            'attention_only':'有疑点', 'listened_only':'已复听', 'clean_only':'复听推荐',
            'singing_only':'复听有演唱', 'no_talk_only':'复听无明显插话'}
-LABELS = {'count_candidates':'统计候选', 'show_candidates':'展示选歌列表',
+LABELS = {'inspect':'本机质量检查','materials':'整理投稿资料','proposal':'预览歌切方案',
+          'task_status':'查看任务进度','render_history':'查看历史成片',
+          'count_candidates':'统计候选', 'show_candidates':'展示选歌列表',
           'scan':'综合选曲', 'local_scan':'本地分段', 'refine':'精修分段', 'retry_titles':'复核待定歌名',
           'polish':'智能精修', 'repair_speech':'处理单曲插话',
           'plan_video':'规划歌切形式和分镜', 'draw_board':'补画分镜',
@@ -49,6 +51,9 @@ sample 制作小样，export 导出，titles 拟标题待用户选，cover 准�
 review_lyrics 自动查找歌词、按实唱选版本、校准并保存，无需用户提供字幕文件。单曲制作需要歌词且无单曲字幕时，先调用它再画图。
 只要求换封面或校时，就只做对应的一项然后结束，不得擅自重做其他部分。取消或缺少授权时停下。
 除上述筛选及复核参数外 args 必须为空对象。缺少必要信息、需要用户选择标题或声明时用 ask。
+inspect 本机核对已有分段或音视频、字幕和封面，结果是技术提示，不能保证演唱质量。
+materials 展示投稿资料，task_status 查看上次任务，render_history 查找旧版本，proposal 为单曲准备封面和形式交给用户确认。以上展示类工具直接结束，最后再调。
+仅咨询当前数据时可使用只读工具。不能自己确认方案。只根据本轮真实结果说明进度，工具失败后不要重复付费。
 只能准备到预检，上传需用户另发“发布视频”并确认。不要虚构执行结果、发布状态或文件。"""
 
 

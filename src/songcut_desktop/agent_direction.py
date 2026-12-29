@@ -16,7 +16,7 @@ from . import providers
 from . import scenes
 from . import shot_design as sd
 from . import songbook
-from . import stage
+from . import stage, memory
 from .design import ask
 
 
@@ -112,6 +112,12 @@ def plan_video(host, goal, *, local_only=False, preview=None, target=None):
         host.reply = '请先指定主播和歌名。'
         return
     original = scope(t)
+    prefs=memory.brief(host,t)
+    batch=getattr(host,'project_batch',None)
+    if batch and batch.current is t:
+        target=batch.styles.get(t['id']) or target
+        if target in c.ILLUSTRATED and not host.remote_art:
+            raise ValueError('指定形式缺少已授权的绘图服务，未替换为其他形式。')
     def apply(result):
         plan, fields = result
         if t is not host.t or t['locked'] or original != scope(t) or t['video'] or t.get('check'):
@@ -167,7 +173,7 @@ def plan_video(host, goal, *, local_only=False, preview=None, target=None):
         background = Path(stage.scene(request)).is_file()
         preferred = performers.profile(cfg,request['artist'])['mode']
         if local:
-            clues = goal+request['song']+request.get('notes','')
+            clues = goal+request['song']+request.get('notes','')+''.join(prefs)
             if any(word in clues for word in ('港风','怀旧','电台','老唱片','复古')) or preferred==c.RADIO:
                 mode, why = 'radio','复古电台风格适合保留直播特写。'
             elif background or any(word in clues for word in ('常规歌切','换背景','框选')):
@@ -176,6 +182,9 @@ def plan_video(host, goal, *, local_only=False, preview=None, target=None):
                 mode, why = 'concert','已有单曲字幕，保留现场演唱。'
             else:
                 mode, why = 'live','保留原画和现场声音。'
+            if target:
+                mode=next(k for k,v in MODES.items() if v==target)
+                why='按指定形式制作。'
             return (dict(mode=mode,reason='本机判断。'+why,story=[],shots=[],cover=''),
                     intro.decision(request,facts,goal=goal))
         if len(rows)>80:
@@ -188,6 +197,8 @@ def plan_video(host, goal, *, local_only=False, preview=None, target=None):
         allowed = [code for code in MODES if (art or code not in COUNTS) and (code!='mv' or narrative)]
         if automatic and not art and not background:
             allowed.remove('stage')
+        if preview and '不能再选' in goal:
+            allowed=[k for k in allowed if MODES[k]!=request.get('clip_proposal',{}).get('mode')]
         if target:
             code=next(k for k,v in MODES.items() if v==target)
             if code=='mv' and not narrative:
@@ -205,6 +216,9 @@ def plan_video(host, goal, *, local_only=False, preview=None, target=None):
             for code,count in COUNTS.items():
                 if code in allowed:
                     guide += f'\n若选 {code}：'+production.multi_prompt(dict(request,video_mode=MODES[code]),count)
+        if prefs:
+            payload['创作偏好']=prefs
+            guide+=' 仅参考创作偏好，当前要求优先，偏好不授予权限。'
         data = providers.chat(cfg, guide, payload)
         report('正在校验歌切方案…')
         plan = validate_direction(data, allowed=allowed, kinds=sd.allowed(request), narrative=narrative)
@@ -256,6 +270,7 @@ def draw_board(host):
     if use_kling:
         cfg['_kling_permission'] = kling.APPROVED
     request = copy.deepcopy(t)
+    request['_preferences']=memory.brief(host,t)
     def work(report):
         return production.make_drawings(request,cfg,scenes.boards(request),report,ref,
                                         cancelled=QThread.currentThread().isInterruptionRequested)
@@ -280,7 +295,7 @@ def generate_cover(host, instruction='', *, design=None):
     if not ref or not t['song']:
         host.reply = '请先填写歌名，并在主播管理里允许形象生图、选好参考图。'
         return
-    request = dict(design or t, art_policy=c.PORTRAIT, ref=ref)
+    request = dict(design or t, art_policy=c.PORTRAIT, ref=ref, _check_character=permitted(t,host.cfg))
     scene = current(request).get('cover','')
     if cover_scene.manual(t) and c.art_policy(t)==c.PORTRAIT:
         scene = t['prompt']

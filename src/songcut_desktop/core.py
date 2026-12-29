@@ -332,7 +332,7 @@ def parse_time(s):
     return round(val*1000)
 
 
-def run(args, timeout=60, progress=None, cwd=None, env=None):
+def run(args, timeout=60, progress=None, cwd=None, env=None, observe=None):
     opts=dict(creationflags=subprocess.CREATE_NO_WINDOW, encoding='utf-8', errors='replace', cwd=cwd,env=env,
               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if progress:
@@ -340,6 +340,8 @@ def run(args, timeout=60, progress=None, cwd=None, env=None):
             tail=[]
             try:
                 for line in p.stdout:
+                    if observe:
+                        observe(line)
                     if line.startswith(('PROGRESS','out_time=')):
                         progress(line.strip())
                     else:
@@ -527,7 +529,8 @@ def export_cut(t, cfg, progress):
     if abs(meta['duration']-(b-a))>500:
         raise ValueError('实际导出时长与所选区间不符，请检查录播时间戳。')
     progress('复查音视频解码')
-    run(['ffmpeg','-v','error','-progress','pipe:1','-xerror','-nostdin','-i',temp,'-f','null','-'],progress=progress)
+    from . import inspection
+    inspection.verify_render(t,temp,progress)
     if stamp(t['source'])!=t['identity']:
         raise ValueError('导出期间录播发生变化，请重新导入。')
     temp.rename(out)

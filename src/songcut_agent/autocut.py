@@ -55,7 +55,16 @@ def clip_policy(request):
     return {"tool":"finish","message":"请先播放小样核对音画。可说“导出正片”，或说“继续制作”确认导出并准备投稿。"}
 
 
-def clip_loop():
-    return PlanningLoop(clip_policy, {k:() for k in (
+def clip_loop(choose=None):
+    def policy(request):
+        default=clip_policy(request)
+        if choose and default['tool'] in ('sample','background','draw_board') and 'cover' in request['tools']:
+            # Independent jobs only. No override of prerequisites, handoffs or approval.
+            options=[default['tool'],'cover']
+            name=choose(dict(request,tools=options))
+            if name in options:
+                return {'tool':name}
+        return default
+    return PlanningLoop(policy, {k:() for k in (
         "plan_video","auto_intro","draw_board","background","review_lyrics","sample","cover")},
         max_turns=9)

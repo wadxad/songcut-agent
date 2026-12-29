@@ -9,7 +9,7 @@ from . import agent_intro
 from . import audio_review
 from . import core as c
 from . import providers
-from . import recognition
+from . import recognition, memory
 
 
 LIMIT = 6
@@ -107,17 +107,29 @@ class PlannerMixin:
         self.plan_used = set()
         self.plan_step = None
         self.plan_cancelled = False
+        self.plan_log=[]
+        self.plan_inspection=''
+        prefs=memory.brief(self,self.t)
         cfg = self.cfg.copy()
         if automatic:
             from songcut_agent.autocut import clip_loop
             from . import autocut
             self.remote_direction = autocut.deep_enabled(self)
             self.remote_art = self.remote_direction and autocut.can_draw(self)
-            self.plan_loop = clip_loop()
+            def choose(request):
+                try:
+                    data=providers.chat(cfg,'根据当前歌曲素材、用户偏好和已完成步骤选择下一项独立任务。'
+                        'cover 做封面，sample 做小样，background 制作背景，draw_board 补画分镜。'
+                        '只从 tools 里选一个，返回 {"tool":"名称"}。',dict(request,preferences=prefs))
+                    return data.get('tool') if set(data)=={'tool'} else None
+                except (OSError,ValueError):
+                    return None
+            enabled=self.remote_direction and c.auto_services(self) and not self.chat.planning_revoked
+            self.plan_loop = clip_loop(choose if enabled else None)
         else:
             previous = self.chat.previous_goals(goal)
             def decide(guide,request):
-                return providers.chat(cfg,guide,dict(request,previous_goals=previous))
+                return providers.chat(cfg,guide,dict(request,previous_goals=previous,preferences=prefs))
             self.plan_loop = song_planner(decide,max_turns=LIMIT)
         self.next_plan()
 
@@ -148,6 +160,23 @@ class PlannerMixin:
                     tools=[name for name in tools if name not in ('scan','local_scan','refine','polish')]
                 if not c.re.search('整场|全场|所有|全部|待核|待定|未核实|没识别|未识别|未确认',goal) or not song_intent.LOOKUP.search(goal):
                     tools=[name for name in tools if name!='retry_titles']
+        if not self.clip_creation:
+            from .director import QUESTION, BLOCK
+            read=['inspect','task_status']
+            if self.t['kind']!='recording':
+                read.append('materials')
+            if self.t['kind']=='clip':
+                read.append('render_history')
+                # Creative requests must return a proposal, never bypass the review.
+                tools=[k for k in tools if k not in ('plan_video','export','sample','draw_board','background')]
+                if not self.t.get('video') and not self.t.get('check'):
+                    tools.append('proposal')
+            if QUESTION.search(self.plan_goal) or BLOCK.search(self.plan_goal) or c.re.search(
+                    '不要|不需要|别改|不改|不动|不要动|不能|不用|不允许|别再|不准|无需',self.plan_goal):
+                tools=[k for k in tools if k in ('show_candidates','count_candidates')]
+            if self.t.get('clip_proposal'):
+                tools=[]
+            tools.extend(read)
         if self.clip_creation:
             allowed = {'plan_video','draw_board','cover','review_lyrics','sample','background','auto_intro'}
             tools = [name for name in tools if name in allowed]
@@ -197,6 +226,9 @@ class PlannerMixin:
             if (context, available) != self.plan_state():
                 raise ValueError('项目状态已变化，请重新发起规划。')
             self.handle_plan(decision)
+            if self.plan_loop and self.plan_step and not self.busy:
+                # Some tools finish synchronously (including declined actions).
+                self.observe_plan('')
         self.run(msg, work, ready, cancellable=True)
 
     def handle_plan(self, step):
@@ -220,7 +252,18 @@ class PlannerMixin:
         label = LABELS[name]
         if flags:
             label += '（' + '、'.join(FILTERS[k] for k in flags) + '）'
-        self.chat.append('assistant', f'第 {step.turn} 步 · {label}')
+        self.plan_log.append(label)
+        self.say('正在执行 · '+label)
+        if name in ('materials','task_status','render_history','proposal'):
+            self.plan_loop=None
+            if name=='proposal':
+                from . import clip_review,selection
+                if not self.t['artist'] or not self.t['song']:
+                    self.reply='请先选择主播并填写歌名。'
+                    return
+                selection.ensure_source(self.t)
+                return clip_review.prepare(self,goal=self.plan_goal)
+            return self.execute(name,None)
         if name in ('show_candidates', 'count_candidates'):
             numbers = matching(self.t, self.existing(), flags)
             summary = f'符合条件的片段有 {len(numbers)} 段。'
@@ -275,6 +318,10 @@ class PlannerMixin:
                                if c.interval(s) in self.checked_spans]
         context, _ = self.plan_state()
         detail = self.reply or self.status.toolTip()
+        if name=='inspect':
+            self.chat.append('assistant',detail)
+            self.next_plan({'已完成':name,'检查结果':self.plan_inspection})
+            return True
         if self.plan_unavailable:
             self.chat.append('assistant', detail)
             self.next_plan({'未执行':name, '原因':self.plan_unavailable})
@@ -322,8 +369,12 @@ class PlannerMixin:
             detail = t[{'sample':'sample','export':'video','cover':'cover'}[name]]
             if name in ('sample','export'):
                 from .speech_edit import render_summary
+                from .inspection import receipt
+                qc=receipt(detail)
                 if summary := render_summary(detail):
                     detail += '\n'+summary
+                if qc:
+                    detail+='\n'+qc
             if name=='sample' and t.get('intro_enabled'):
                 detail += '\n'+agent_intro.describe(t)
         elif name in ('refine','polish'):

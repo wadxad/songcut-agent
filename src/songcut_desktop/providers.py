@@ -293,6 +293,8 @@ def auto_description(t,cfg,lyrics,use_deep):
 def write_copy(t,cfg):
     from . import title_copy
     payload=title_copy.context(t,title_prefix(t))
+    if t.get('_preferences'):
+        payload['创作偏好']=t['_preferences']
     rules=title_copy.RULES
     if t.get('video_mode')==c.MV:
         rules+='本次为 MV，只写本场听感或歌曲感想，line 全部填 0。'
@@ -422,6 +424,8 @@ def edit_image(t,cfg,source,instruction,role,*,character=''):
 
 def _render_image(t,cfg,prompt,*,shot,scene,background,editing=False,character=""):
     policy=c.art_policy(t)
+    if t.get('_preferences') and not background:
+        prompt+='\n仅参考与画面有关的偏好，以本次明确要求和人设图为准：'+'。'.join(t['_preferences'])
     content=[]
     refs=[] if background else [t['ref']]
     if character:refs.append(character)

@@ -69,6 +69,19 @@ def scope(t):
     return [t['id'],*direction.scope(t),t.get('identity'),t.get('source'),t.get('sample','')]
 
 
+def stale_message(t):
+    draft=t['clip_proposal']
+    old=draft.get('scope',[])
+    lines=['## 旧方案 · 项目已变化','**原方案**　'+draft['mode']]
+    if len(old)>=5 and all(type(x) is int for x in old[3:5]) and old[3:5]!=[t['start'],t['end']]:
+        lines.extend(['**原切点**　'+c.clock(old[3])+' — '+c.clock(old[4]),
+                      '**当前切点**　'+c.clock(t['start'])+' — '+c.clock(t['end'])])
+    if draft.get('reason'):
+        lines.append('**原依据**　'+draft['reason'])
+    lines.append('> 旧方案不能直接制作。说「更新方案」按当前项目重新规划，已有封面会保留。')
+    return '\n'.join(lines)
+
+
 def design(t,draft):
     """Materialize a preview without replacing the active mode, sample or storyboard."""
     mode=draft['mode']
@@ -118,7 +131,7 @@ def show(host):
     t=host.t
     draft=t['clip_proposal']
     if draft['scope']!=scope(t):
-        host.reply='单曲信息已变化，请重新发送「自动歌切」查看新方案。'
+        host.reply=stale_message(t)
         return
     stamp=render_history.stamp(t.get('cover'))
     if not stamp:
@@ -144,15 +157,25 @@ def cover(host,*,replace=False):
         autocut.local_cover(host,alternate=replace)
 
 
-def prepare(host,target=None):
+def prepare(host,target=None,*,goal='',force=False,intro_change='keep',tone=None):
     t=host.t
     pending=t.get('clip_proposal')
-    if pending and pending['scope']==scope(t) and not target:
+    if pending and pending['scope']==scope(t) and not target and not goal:
         return cover(host)
-    if target and (not pending or pending['scope']!=scope(t)):
+    if (target and not pending and not goal) or ((target or goal) and pending and pending['scope']!=scope(t)):
         host.reply='单曲已变化，请重新发送「自动歌切」。'
         return
     original=copy.deepcopy(scope(t))
+    def apply_edits():
+        if intro_change!='keep':
+            t['clip_proposal']['intro']=dict(intro_enabled=intro_change=='on',intro_policy='manual')
+        host.persist()
+        if tone:
+            from . import pictures
+            return pictures.execute(host,('edit','cover','封面'+tone))
+        return cover(host)
+    if goal and pending and not force and (not target or pending['mode']==target):
+        return apply_edits()
     def proposed(mode,plan,fields):
         if host.t is not t or t['locked'] or t.get('video') or t.get('check') or scope(t)!=original:
             raise ValueError('项目状态变化，请重新查看方案。')
@@ -164,10 +187,9 @@ def prepare(host,target=None):
             if pending['intro'].get('intro_policy')=='manual':
                 draft['intro']=pending['intro']
         t['clip_proposal']=draft
-        host.persist()
-        cover(host)
+        apply_edits()
     mode=target or t['video_mode']
-    if target and pending.get('previous',{}).get('mode')==mode:
+    if target and pending and pending.get('previous',{}).get('mode')==mode:
         previous=pending['previous']
         return proposed(mode,dict(previous,cover=previous['scene']),previous['intro'])
     rows=t.get('boards',{}).get(mode,[])
@@ -177,8 +199,8 @@ def prepare(host,target=None):
             return
         reasons={c.LIVE:'保留现场演唱，不需要另画背景。',c.CONCERT:'保留现场画面，让观众跟着歌词听歌。',
                  c.RADIO:'用复古电台版式突出人声和歌名。',c.STAGE:'保留主播动作，用场景背景烘托歌曲氛围。'}
-        return proposed(mode,dict(reason=reasons[mode]),pending['intro'])
-    if rows or (not target and (direction.current(t) or t.get('sample'))):
+        return proposed(mode,dict(reason=reasons[mode]),(pending or {}).get('intro',{}))
+    if not force and (rows or (not target and (direction.current(t) or t.get('sample')))):
         plan=direction.current(t) if mode==t['video_mode'] else {}
         return proposed(mode,plan or dict(reason='沿用当前单曲已有的画面设置。'),{})
     host.automatic_plan=True
@@ -186,7 +208,7 @@ def prepare(host,target=None):
     if target and not host.remote_art:
         host.reply='此形式需要分镜。请先配置规划和生图服务，在主播管理中授权并选择人设图。当前方案保留。'
         return
-    goal='只规划这首歌的形式、封面场景和精彩前置，先供用户确认。'
+    goal='只规划这首歌的形式、封面场景和精彩前置，先供用户确认。'+goal
     if target:goal+='用户指定使用'+target+'。'
     direction.plan_video(host,goal,local_only=not autocut.deep_enabled(host),preview=proposed,target=target)
 
@@ -194,7 +216,10 @@ def prepare(host,target=None):
 def confirm(host):
     t=host.t
     draft=t['clip_proposal']
-    if draft['scope']!=scope(t) or t.get('video') or t.get('check') or t['locked']:
+    if draft['scope']!=scope(t):
+        host.reply=stale_message(t)
+        return
+    if t.get('video') or t.get('check') or t['locked']:
         host.reply='单曲或切点已变化，没有开始制作。请重新发送「自动歌切」。'
         return
     selection.ensure_source(t)
@@ -231,7 +256,7 @@ def execute(host,arg):
         host.reply='已取消本次方案，保留封面和原制作设置。'
         return
     if draft['scope']!=scope(t):
-        host.reply='当前单曲已变化。请重新发送「自动歌切」。'
+        host.reply=stale_message(t)
         return
     if arg=='show':return show(host)
     if arg=='choices':
@@ -250,9 +275,10 @@ def execute(host,arg):
             return
         arg=draft['previous']['mode']
     if arg=='next':
+        if autocut.deep_enabled(host):
+            selection.ensure_source(t)
+            return prepare(host,goal='结合这首歌和素材，换一个形式，不能再选'+draft['mode']+'。',force=True)
         choices=[c.LIVE,c.CONCERT,c.RADIO]
-        if autocut.deep_enabled(host) and autocut.can_draw(host):
-            choices.extend([c.PV,c.STAGE,c.OP])
         index=choices.index(draft['mode']) if draft['mode'] in choices else -1
         arg=choices[(index+1)%len(choices)]
     if arg in c.VIDEO_GUIDES:

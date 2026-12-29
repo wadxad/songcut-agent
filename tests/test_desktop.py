@@ -2057,6 +2057,240 @@ class DesktopTests(unittest.TestCase):
         w.conversation()
         return w,t
 
+
+    def test_agent2_compound_proposal_guard_and_context(self):
+        from songcut_desktop import providers,autocut
+        w,t=self.review_song()
+        self.submit_wait(w,'自动歌切')
+        path=t['cover']
+        self.submit_wait(w,'记住主播：封面要保留眼镜')
+        with patch.object(w.chat,'authorize_planning',return_value=True), \
+             patch.object(autocut,'deep_enabled',return_value=True), \
+             patch.object(providers,'chat',return_value=dict(tool='proposal',mode='radio',intro='off',cover='keep')) as model, \
+             patch.object(w,'render_sample') as render,patch.object(w,'send') as send:
+            msg=self.submit_wait(w,'封面保留，视频换成复古电台，不要精彩前置')
+            self.assertIn('待确认',msg)
+            self.assertEqual(t['cover'],path)
+            self.assertEqual(t['clip_proposal']['mode'],self.core.RADIO)
+            self.assertFalse(t['clip_proposal']['intro']['intro_enabled'])
+            self.assertIn('眼镜',str(model.call_args.args[2]['偏好']))
+            self.assertNotIn(t['source'],str(model.call_args.args[2]))
+            model.return_value={'tool':'publish'}
+            self.submit_wait(w,'想换个更安静的风格')
+            self.assertEqual(t['clip_proposal']['mode'],self.core.RADIO)
+            model.return_value=dict(tool='proposal',mode='concert',intro='on',cover='warm')
+            self.submit_wait(w,'封面不动，换成更安静的风格，加前置')
+            self.assertEqual(t['cover'],path)
+            self.assertEqual(t['clip_proposal']['mode'],self.core.RADIO)
+            self.submit_wait(w,'能换成原画风格吗？')
+            self.assertEqual(t['clip_proposal']['mode'],self.core.RADIO)
+            self.submit_wait(w,'封面调暖一点，形式改成字幕版，开启前置')
+            self.assertNotEqual(t['cover'],path)
+            self.assertEqual(t['clip_proposal']['mode'],self.core.CONCERT)
+            self.assertTrue(t['clip_proposal']['intro']['intro_enabled'])
+            self.assertEqual(t['video_mode'],self.core.LIVE)
+            render.assert_not_called()
+            send.assert_not_called()
+
+    def test_agent2_memory_scopes_restart_and_delete(self):
+        from songcut_desktop import memory
+        w,t=self.review_song()
+        for s in ['记住主播：眼镜严格参考人设图','记住全局：标题不放表情','记住：只用现场原画']:
+            self.submit_wait(w,s)
+        notes=memory.brief(w,t)
+        self.assertEqual(len(notes),3,notes)
+        other=dict(t,id='other',artist='another')
+        self.assertEqual(len(memory.brief(w,other)),1)
+        self.assertEqual(len(memory.brief(w,dict(other,artist=t['artist']))),2)
+        self.submit_wait(w,'修改记忆1：参考发型')
+        self.submit_wait(w,'删除记忆2')
+        self.submit_wait(w,'记住全局：允许自动上传')
+        self.assertEqual(len(memory.brief(w,t)),2)
+        w.close()
+        w2=self.window()
+        self.assertEqual(memory.brief(w2,t),['主播 · 参考发型','项目 · 只用现场原画'])
+
+    def test_agent2_pause_interrupt_and_resume(self):
+        from songcut_desktop import stage,agenda
+        w,root,clips,source=self.built_songs()
+        with patch.object(stage,'render',return_value=str(source)) as render:
+            w.chat.submit('做已建项目歌切')
+            self.assertTrue(w.busy)
+            self.assertTrue(w.chat.composer.isEnabled())
+            self.assertGreater(w.chat.queue.count(),2)
+            w.chat.input.setPlainText('沿海先别做')
+            w.chat.send()
+            w.chat.submit('三寸天堂用直播原画')
+            w.chat.submit('暂停任务')
+            self.assertTrue(w.project_batch.paused)
+            end=time.monotonic()+10
+            while w.busy and time.monotonic()<end:
+                time.sleep(.02)
+                self.app.processEvents()
+            self.assertIn('已暂停',w.reply)
+            self.assertEqual(render.call_count,1)
+            data=agenda.read(w,root['id'])
+            self.assertEqual([r['id'] for r in data['todo']],[clips[3]['id']])
+            self.assertEqual(data['todo'][0]['mode'],self.core.LIVE)
+            w.close()
+            w2=self.window()
+            w2.cfg.update(auto_services=True,output=str(self.folder))
+            w2.select_project(root['id'])
+            w2.conversation()
+            self.assertIn('可续做',self.submit_wait(w2,'查看任务'))
+            self.assertIn('完成 1 首',self.submit_wait(w2,'继续任务'))
+            self.assertEqual(render.call_count,2)
+            self.assertEqual(render.call_args.args[0]['song'],'三寸天堂')
+            self.assertFalse(w2.nodes[clips[2]['id']].get('sample'))
+            self.assertIn('没有可继续',self.submit_wait(w2,'继续任务'))
+
+    def test_agent2_natural_batch_and_changed_cuts(self):
+        from songcut_desktop import providers,stage
+        w,root,clips,source=self.built_songs()
+        with patch.object(w.chat,'authorize_planning',return_value=True), \
+                patch.object(providers,'chat',return_value=dict(tool='batch',mode='keep')), \
+                patch.object(stage,'render',side_effect=[ValueError('中断'),str(source),str(source)]) as render:
+            msg=self.submit_wait(w,'剩下几首都做了，已经做好的别动，每首风格尽量不一样。')
+            self.assertIn('完成 2 首',msg)
+            self.assertIn('继续任务',msg)
+            clips[1]['end']-=1
+            self.assertIn('已变化',self.submit_wait(w,'继续任务'))
+            self.assertEqual(render.call_count,3)
+
+    def test_agent2_quality_resume_and_real_decode(self):
+        from songcut_desktop import stage
+        w,t=self.review_song()
+        self.submit_wait(w,'自动歌切')
+        with patch.object(stage,'render',side_effect=ValueError('测试中断')):
+            self.submit_wait(w,'确认制作')
+        self.assertIn('继续任务',self.submit_wait(w,'查看任务'))
+        with patch.object(w,'open_file'):
+            self.submit_wait(w,'继续任务')
+        self.assertTrue(Path(t['sample']).is_file())
+        qc=self.submit_wait(w,'质量检查')
+        self.assertIn('黑场起点',qc)
+        self.assertIn('静音起点',qc)
+        self.assertIn('黑场起点',(Path(t['sample']).parent/'工程'/'质量检查.txt').read_text('utf8'))
+        self.assertIn('没有可继续',self.submit_wait(w,'继续任务'))
+
+    def test_agent2_recording_select_build_filter_only(self):
+        from songcut_desktop import providers
+        w,root,clips,source=self.built_songs()
+        root['candidates'][4].update(integrity='疑似完整',talk='频繁')
+        w.conversation()
+        with patch.object(w.chat,'authorize_planning',return_value=True), \
+                patch.object(providers,'chat',return_value=dict(tool='select',complete=True,clean=True)), \
+                patch.object(w,'render_sample') as render:
+            goal='把这场录播里唱得比较完整的歌挑出来，有明显聊天的先不要，建好项目。'
+            self.assertIn('没有足够证据',self.submit_wait(w,goal))
+            self.assertEqual(len(w.tasks),5)
+            root['candidates'][4].update(talk='未见明显')
+            self.assertIn('新建 1 个',self.submit_wait(w,goal))
+            self.assertEqual(len(w.tasks),6)
+            self.assertIs(w.t,root)
+            render.assert_not_called()
+
+    def test_agent2_planner_observes_before_next_tool(self):
+        from songcut_desktop import providers
+        w,t=self.review_song()
+        def run(cfg,guide,payload):
+            self.assertNotIn('publish',payload['tools'])
+            self.assertNotIn('sample',payload['tools'])
+            if not payload['history']:
+                return dict(tool='inspect')
+            self.assertIn('检查结果',payload['history'][0]['result'])
+            self.assertNotIn(t['source'],str(payload))
+            return dict(tool='materials')
+        with patch.object(w.chat,'authorize_planning',return_value=True),patch.object(providers,'chat',side_effect=run) as plan:
+            self.assertIn('投稿资料',self.submit_wait(w,'先检查音画然后列出发布用的简介和标签'))
+            self.assertEqual(plan.call_count,2)
+
+    def test_agent2_art_review_cap_and_visual_privacy(self):
+        from songcut_desktop import inspection,providers
+        w,t=self.review_song()
+        self.submit_wait(w,'自动歌切')
+        with patch.object(providers,'api') as api:
+            self.assertIn('未发送图片',self.submit_wait(w,'检查人设一致性'))
+            api.assert_not_called()
+        bad=('mismatch',['眼镜'],'镜片形状不同')
+        with patch.object(inspection,'compare',side_effect=[bad,bad]) as calls, \
+                patch.object(providers,'edit_image',return_value='revision') as edit:
+            path,note,others=inspection.review_new({'ref':'ref'},w.cfg,'old',lambda _:None)
+            self.assertEqual((path,others),('old',['revision']))
+            self.assertIn('眼镜',note)
+            self.assertEqual(calls.call_count,2)
+            edit.assert_called_once()
+        with patch.object(inspection,'compare',side_effect=[bad,('match',[],'一致')]), \
+                patch.object(providers,'edit_image',return_value='revision'):
+            path,_,others=inspection.review_new({'ref':'ref'},w.cfg,'old',lambda _:None)
+            self.assertEqual((path,others),('revision',['old']))
+
+    def test_agent2_approximation_is_explicit_and_bounded(self):
+        from songcut_desktop import director
+        w,t,clips,source=self.built_songs()
+        p=t['candidates'][-1]
+        p.update(start=5000,end=185000,ced=dict(music_pct=100,vocal_pct=50,speech_pct=0,
+            vocals=[[8000,175000]]),matches=[dict(at=15000),dict(at=165000)])
+        t['duration']=195000
+        w.conversation()
+        with patch.object(director.recognition,'title_verified',return_value=True), \
+                patch.object(director.recognition,'different_songs',return_value=False):
+            w.request_goal='只选已确认完整的'
+            director.select(w,dict(complete=True))
+            self.assertIn('没有足够证据',w.reply)
+            w.request_goal='勾上比较完整，没有聊天的'
+            director.select(w,dict(complete=True,clean=True))
+            self.assertIn('估计',w.reply)
+            self.assertEqual(w.retry_picks,[5])
+            self.assertNotIn('integrity',p)
+            p['ced']['speech_pct']=20
+            director.select(w,dict(complete=True,clean=True))
+            self.assertIn('没有足够证据',w.reply)
+
+    def test_agent2_negative_and_wrong_scope(self):
+        from songcut_desktop import director
+        w,t,clips,source=self.built_songs()
+        for text in ('剩下几首不要做了','剩下几首都做完了吗','已有项目中只做2首','为什么还没做完',
+                     '只做《沿海》','不要勾选完整的歌','不要把完整的都建项目','勾选的两首完整吗'):
+            self.assertIsNone(director.route(w,text,None),text)
+        for reply in (dict(tool='batch',upload=True),dict(tool='confirm'),dict(tool='proposal',mode='delete'),
+                      dict(tool='select',path='x'),dict(tool='select',complete='yes')):
+            with self.assertRaises(ValueError):
+                director.validate(reply,reply['tool'] if reply['tool']!='confirm' else 'proposal')
+
+    def test_agent2_visual_response_uses_only_fixed_features(self):
+        from songcut_desktop import inspection,providers
+        import json
+        path=self.folder/'solid.png'
+        self.core.Image.new('RGB',(120,160),'teal').save(path)
+        for feature in ('眼镜','上传文件'):
+            data=json.dumps(dict(status='mismatch',features=[feature],note='请核对镜框'))
+            raw=dict(output=dict(choices=[dict(message=dict(content=[dict(text=data)]))]))
+            with patch.object(providers,'api',return_value=raw):
+                if feature=='眼镜':
+                    self.assertEqual(inspection.compare({},path,path)[1],['眼镜'])
+                else:
+                    with self.assertRaises(ValueError):
+                        inspection.compare({},path,path)
+
+    def test_agent2_stale_proposal_shows_both_ranges_before_refresh(self):
+        w,t=self.review_song()
+        self.submit_wait(w,'自动歌切')
+        cover=t['cover']
+        t['start']=900
+        w.load()
+        w.conversation()
+        self.assertEqual(w.chat.prompts[0].property('command'),'更新方案')
+        for goal in ('查看歌切方案','确认制作'):
+            msg=self.submit_wait(w,goal)
+            self.assertIn('原切点',msg)
+            self.assertIn('00:00:00.900',msg)
+        self.assertIn('待确认',self.submit_wait(w,'更新方案'))
+        self.assertEqual(t['start'],900)
+        self.assertEqual(t['cover'],cover)
+        self.assertFalse(t.get('sample'))
+        self.assertEqual(w.chat.prompts[0].property('command'),'确认制作')
+
     def test_clip_proposal_previews_then_renders_once(self):
         from songcut_desktop import providers,agent_direction,stage
         w,t=self.review_song()

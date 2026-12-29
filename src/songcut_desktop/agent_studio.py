@@ -11,7 +11,7 @@ from . import agent_direction as direction
 from . import agent_intro, render_history
 from . import audio_review
 from . import autocut
-from . import clip_review
+from . import clip_review, agenda, director, memory
 from . import candidate_commands
 from . import song_evidence
 from . import core as c
@@ -107,7 +107,10 @@ class AgentStudio(PlannerMixin, ToolHost):
         if self.chatting():
             prefix = self.project_batch.progress() if self.project_batch else ''
             self.chat.progress.setText(prefix+self.status.text())
-            self.chat.progress.setToolTip(text)
+            if self.project_batch and self.project_batch.current:
+                self.chat.progress.setToolTip(agenda.status_for_batch(self.project_batch)+'\n'+text)
+            else:
+                self.chat.progress.setToolTip(text)
             if self.chat.picker and not self.action and text:
                 self.chat.picker.show_status(text)
 
@@ -183,6 +186,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         self.previous_subtitle = self.t and self.t.get('subtitle')
         self.previous_cover = self.t and self.t.get('cover')
         self.request_goal = text
+        self.after_candidates=None
         self.direct_upload = approved is None and text.strip()=='上传并填稿'
         self.show_candidates = False
         self.picker_flags = {}
@@ -230,6 +234,8 @@ class AgentStudio(PlannerMixin, ToolHost):
             self.title_focus = None
             if self.chat.picker and not command and c.re.fullmatch(r'\d+(?:\s*[,，、 ]\s*\d+)*',text):
                 command = agent.parse('选'+text)
+            if not approved and not self.mcp.job:
+                command=director.route(self,text,command)
             # Navigation and cancelled file pickers should not clutter the old project.
             if text and (not command or command[0] not in ('import','product','editor','settings','people','art','draft','rename')):
                 self.chat.append('user', text)
@@ -266,6 +272,14 @@ class AgentStudio(PlannerMixin, ToolHost):
         if not self.action:
             return
         self.mcp.finish(error)
+        follow=getattr(self,'after_candidates',None)
+        self.after_candidates=None
+        if follow and not error and self.t is follow[0] and self.t['candidates'] and not self.t['locked']:
+            try:
+                self.chat.refresh()
+                director.select(self,follow[1])
+            except Exception as exc:
+                error=str(exc)
         if getattr(self,'scope_queue',None) or getattr(self,'scope_results',None):
             try:
                 if candidate_commands.resume(self,error):
@@ -280,6 +294,9 @@ class AgentStudio(PlannerMixin, ToolHost):
             except Exception as exc:
                 self.plan_loop = None
                 error = str(exc)
+        if self.automatic_plan and not self.project_batch and self.t and self.t.get('sample') and self.t.get('cover'):
+            if agenda.read(self,self.t['id']).get('kind')=='sample':
+                agenda.save(self,self.t['id'],dict(kind='sample',todo=''))
         if self.project_batch:
             try:
                 if self.project_batch.advance(self,error):
@@ -361,6 +378,9 @@ class AgentStudio(PlannerMixin, ToolHost):
             path,old=(t.get('sample'),self.previous_sample) if action=='sample' else (t.get('video'),self.previous_video)
             if path and path!=old and (summary:=render_summary(path)):
                 msg += '\n'+summary
+            from .inspection import receipt
+            if path and path!=old and (qc:=receipt(path)):
+                msg+='\n'+qc
         if self.show_candidates and not error:
             if action in ('refine','scan','pick','choose_after_scan','local_scan') and self.checked_spans and not self.retry_picks:
                 self.retry_picks = [i for i,s in enumerate(t['candidates'],1) if c.interval(s) in self.checked_spans]
@@ -797,7 +817,12 @@ class AgentStudio(PlannerMixin, ToolHost):
             self.reply='已撤回本次云端规划授权并清除临时上下文，下一次需要使用时会重新询问。'
             return
         if action=='help':
-            self.reply = agent.HELP
+            self.reply = '## 可以直接告诉我目标\n- 挑出完整、没插话的歌，建好项目\n- 剩下几首都做了，每首风格尽量不同\n- 封面不动，换成电台，不要精彩前置\n- 记住主播：眼镜严格参考人设图\n- 查看任务、继续任务、质量检查\n\n'+agent.HELP
+            return
+        if action=='memory':
+            return memory.execute(self,arg or ('list',0,''))
+        if action=='task_status' and t:
+            self.reply=agenda.status(self)
             return
         if action=='status':
             self.reply = agent.summary(t)
@@ -866,6 +891,18 @@ class AgentStudio(PlannerMixin, ToolHost):
             return
         if action=='clip_review':
             return clip_review.execute(self,arg)
+        if action=='refresh_proposal':
+            if t['kind']=='clip' and t.get('clip_proposal'):
+                return autocut.start_clip(self,preview=True)
+            self.reply='没有待更新的单曲方案。请先在单曲中发送「自动歌切」。'
+            return
+        if action=='resume_task':
+            return agenda.resume(self)
+        if action=='delegate':
+            return director.delegate(self,arg)
+        if action in ('inspect','inspect_art'):
+            from . import inspection
+            return inspection.start(self,action)
         if action in ('resume','verify','register'):
             if not c.has_draft(t):
                 self.reply='当前资料没有待核验的稿件。'

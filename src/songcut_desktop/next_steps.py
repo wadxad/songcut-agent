@@ -205,6 +205,11 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
             actions=['有哪些形式','关闭精彩前置','开启精彩前置','取消方案','自动歌切',
                      '查看封面','换个封面','这张调亮一点','这张调暖一点','撤销改图','对比上一版']
             if draft.get('previous'):actions.insert(0,'上一个方案')
+            from . import clip_review
+            if draft.get('scope')!=clip_review.scope(t):
+                step=Guide('项目已变化 · 旧方案未应用',('更新方案','查看歌切方案','取消方案'),
+                           '「查看方案」核对变化，或说「更新方案」按当前切点重新规划…')
+                actions=['自动歌切','查看封面','取消方案']
             if t.get('parent_id'):actions.append('返回录播')
     if t:
         actions += ['打开目录','项目进度']

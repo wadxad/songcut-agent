@@ -279,6 +279,8 @@ def execute(host,request):
             return
         if kling.selected(cfg):cfg['_kling_permission']=kling.APPROVED
     snapshot=copy.deepcopy(t)
+    from . import memory
+    snapshot['_preferences']=memory.brief(host,t)
     stamp=c.stamp(pic.path)
     def work(report):
         if kind:return adjust(snapshot,cfg,pic,kind)

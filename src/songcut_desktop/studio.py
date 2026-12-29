@@ -1798,6 +1798,9 @@ class ToolHost(QMainWindow,Production):
         if path:self.stage_change(stage_scene=path,scene_prompt='')
 
     def generate_art(self,request,done):
+        if getattr(self,'chat',None):
+            from . import memory
+            request=dict(request,_preferences=memory.brief(self,self.t))
         cfg=self.cfg.copy()
         if not kling.valid_service(cfg):return self.warn(kling.LOCK)
         use_kling=kling.selected(cfg)
@@ -1827,6 +1830,8 @@ class ToolHost(QMainWindow,Production):
         if not c.auto_services(self) and not ask(self,'生成'+purpose,'\n\n'.join(notes)):return
 
         if use_kling:cfg["_kling_permission"]=kling.APPROVED
+        review=(not background and not use_kling and request.get('_check_character') and c.auto_services(self))
+        original=self.t
         def work(report):
             description,source=text,'已有描述'
             if not text:
@@ -1847,9 +1852,23 @@ class ToolHost(QMainWindow,Production):
                 description,source=ai.auto_description(request,cfg,lines,deep)
             if report:report(source+('  ·  可灵正在生成' if use_kling else '  ·  千问正在生成')+purpose+'…')
             path=ai.generate(dict(request,prompt=description),cfg)
-            return path,description,source
+            note,others='',[]
+            if review:
+                from . import inspection
+                path,note,others=inspection.review_new(request,cfg,path,report)
+            return path,description,source,note,others
 
-        self.run('正在准备'+purpose+'…',work,lambda result:done(*result))
+        def ready(result):
+            path,description,source,note,others=result
+            if self.t is not original or original['locked']:
+                raise ValueError('项目已变化，图片已另存。')
+            for other in others:
+                original['covers'].append(other)
+                original.setdefault('ai_covers',[]).append(other)
+            done(path,description,source)
+            if note:
+                self.chat.append('assistant','**人设核对**　'+note)
+        self.run('正在准备'+purpose+'…',work,ready)
 
     def draw_scene(self,custom=False):
         t=self.t
@@ -2208,7 +2227,9 @@ class ToolHost(QMainWindow,Production):
                 '向 DeepSeek 发送歌曲资料、听感备注、整体强弱变化、部分唱词或选段转写和旧候选标题。可能计费，不上传音视频或图片。继续？'):return
         def done(result):
             self.update_task(**result,message='点击候选采用。请核对标题和唱词。')
-        self.run('正在核对唱词和本场强弱变化，拟定标题…',lambda _:ai.write_copy(self.t,self.cfg),done)
+        from . import memory
+        snapshot=dict(self.t,_preferences=memory.brief(self,self.t) if getattr(self,'chat',None) else [])
+        self.run('正在核对唱词和本场强弱变化，拟定标题…',lambda _:ai.write_copy(snapshot,self.cfg),done)
 
     def art_plan(self):
         if not self.require_song() or self.t['locked']:return
