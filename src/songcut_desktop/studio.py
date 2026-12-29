@@ -1204,7 +1204,7 @@ class ToolHost(QMainWindow,Production):
         from .agent import project_name
         t=copy.deepcopy(self.t)
         t['project_name']=project_name(t)[:84]+' · 副本'
-        for k in ('snap','check','agent_run','agent_checkpoint','pinned','draft_attempt'): t.pop(k,None)
+        for k in ('snap','check','agent_run','agent_checkpoint','pinned','draft_attempt','clip_proposal'): t.pop(k,None)
         t.update(id=c.task()['id'],state='待编辑',locked=False,job='',log=[],message='新版本，请核对文件并另存投稿包。',bv='')
         self.new(t)
 

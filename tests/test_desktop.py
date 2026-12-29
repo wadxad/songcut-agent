@@ -2047,6 +2047,141 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(t['source'],str(source))
         self.assertEqual(len(w.tasks),1)
 
+    def review_song(self):
+        w=self.window()
+        src=self.video()
+        w.cfg.update(auto_services=True,output=str(self.folder))
+        t=self.core.task(kind='clip',artist='测试',song='示例歌曲',source=str(src),
+                         identity=self.core.stamp(src),duration=4000,end=4000,video_mode=self.core.LIVE)
+        w.new(t)
+        w.conversation()
+        return w,t
+
+    def test_clip_proposal_previews_then_renders_once(self):
+        from songcut_desktop import providers,agent_direction,stage
+        w,t=self.review_song()
+        with patch.object(providers,'chat',side_effect=AssertionError('no cloud')), \
+             patch.object(w,'send') as send,patch.object(w,'export') as export, \
+             patch.object(w,'open_file') as play,patch.object(w,'sync_lyrics') as lyrics, \
+             patch.object(agent_direction,'draw_board') as boards,patch.object(w,'draw_scene') as bg:
+            msg=self.submit_wait(w,'自动歌切')
+            self.assertIn('待确认',msg)
+            self.assertIn(t['video_mode'],msg)
+            path=t['cover']
+            self.assertTrue(Path(path).is_file())
+            self.assertEqual(w.chat.gallery.key,'cover')
+            self.assertFalse(w.chat.gallery.now.original.isNull())
+            self.assertFalse(t.get('sample') or t.get('agent_direction'))
+            self.assertEqual(w.chat.prompts[0].property('command'),'确认制作')
+            for text in ('自动歌切','先别确认制作','确认制作吗？','制作小样','导出正片','补画分镜','上传并填稿'):
+                self.submit_wait(w,text)
+                self.assertFalse(t.get('sample'))
+                self.assertEqual(t['cover'],path)
+            self.submit_wait(w,'换一个形式')
+            self.assertNotEqual(t['clip_proposal']['mode'],t['video_mode'])
+            self.submit_wait(w,'封面不动，换成港风电台')
+            self.assertEqual(t['clip_proposal']['mode'],self.core.RADIO)
+            self.assertEqual(t['cover'],path)
+            self.assertEqual(t['video_mode'],self.core.LIVE)
+            self.submit_wait(w,'封面调暖一点')
+            self.assertNotEqual(t['cover'],path)
+            self.assertEqual(t['clip_proposal']['mode'],self.core.RADIO)
+            self.submit_wait(w,'撤销改图')
+            self.assertEqual(t['cover'],path)
+            self.submit_wait(w,'关闭精彩前置')
+            self.submit_wait(w,'改成直播原画')
+            self.assertFalse(t.get('sample'))
+            play.assert_not_called()
+            with patch.object(stage,'render',wraps=stage.render) as render:
+                w.chat.prompts[0].click()
+                w.chat.submit('确认制作')
+                end=time.monotonic()+16
+                while w.busy and time.monotonic()<end:
+                    time.sleep(.02)
+                    self.app.processEvents()
+                self.assertFalse(w.busy)
+                self.assertNotIn('clip_proposal',t)
+                self.assertTrue(Path(t.get('sample','')).is_file(),w.chat.history.recent(t['id']))
+                self.submit_wait(w,'确认制作')
+                self.assertEqual(render.call_count,1)
+            self.assertEqual(t['intro_policy'],'manual')
+            self.assertEqual(t['cover'],path)
+            for tool in (boards,bg,lyrics,export,send):tool.assert_not_called()
+
+    def test_clip_proposal_persists_scoped_and_skips_batch(self):
+        from songcut_desktop import autocut
+        w,root,clips,src=self.built_songs()
+        t=clips[1]
+        w.select_project(t['id'])
+        w.conversation()
+        self.submit_wait(w,'自动歌切')
+        self.assertEqual(autocut.skip_reason(t),'单曲方案待确认')
+        w.select_project(clips[2]['id'])
+        w.conversation()
+        self.submit_wait(w,'确认制作')
+        self.assertFalse(w.t.get('sample'))
+        w.close()
+        w=self.window()
+        w.select_project(t['id'])
+        w.conversation()
+        t=w.t
+        self.assertEqual(w.chat.prompts[0].property('command'),'确认制作')
+        self.assertEqual(w.chat.gallery.key,'cover')
+        with patch.object(w,'start_plan') as start:
+            self.core.Image.new('RGB',(800,600),'blue').save(t['cover'])
+            self.assertIn('封面已变化',self.submit_wait(w,'确认制作'))
+            self.assertIn('待确认',self.submit_wait(w,'查看歌切方案'))
+            t['start']+=20
+            self.assertIn('已变化',self.submit_wait(w,'确认制作'))
+            self.submit_wait(w,'取消方案')
+            self.assertNotIn('clip_proposal',t)
+            self.assertTrue(Path(t['cover']).is_file())
+            start.assert_not_called()
+
+    def test_clip_proposal_illustrations_wait_and_lock_requested_mode(self):
+        from songcut_desktop import autocut,providers,agent_direction,scenes
+        w,t=self.review_song()
+        ref=self.folder/'ref.png'
+        self.core.Image.new('RGB',(800,600),'teal').save(ref)
+        w.cfg['profiles']={'测试':dict(agent_art=True,agent_ref=str(ref))}
+        shot=lambda i:dict(kind='环境空镜',prompt=f'远处的海岸 {i}')
+        pv=dict(mode='pv',reason='安静的海边',cover='海岸、远山和灯塔',shots=[shot(i) for i in range(6)])
+        def draw(request,done):
+            self.assertIn('灯塔',request['prompt'])
+            done(str(ref),'','')
+        with patch.object(autocut,'deep_enabled',return_value=True),patch.object(autocut,'can_draw',return_value=True), \
+                patch.object(providers,'chat',return_value=pv) as chat,patch.object(w,'generate_art',side_effect=draw) as cover, \
+                patch.object(agent_direction,'draw_board') as boards,patch.object(w,'render_sample') as sample, \
+                patch.object(w,'sync_lyrics') as lyrics:
+            self.assertIn('待绘制 6 张',self.submit_wait(w,'自动歌切'))
+            self.assertFalse(scenes.boards(t))
+            self.assertEqual(t['video_mode'],self.core.LIVE)
+            self.submit_wait(w,'改成现场字幕版')
+            self.assertEqual(t['clip_proposal']['mode'],self.core.CONCERT)
+            self.submit_wait(w,'上一个方案')
+            self.assertEqual(t['clip_proposal']['mode'],self.core.PV)
+            chat.assert_called_once()
+            self.submit_wait(w,'换成直播原画')
+            self.submit_wait(w,'改成现场字幕版')
+            self.submit_wait(w,'换成多图 PV')
+            self.assertEqual(chat.call_args.args[2]['allowed'],['pv'])
+            self.assertEqual(t['clip_proposal']['mode'],self.core.PV)
+            self.assertEqual(t['video_mode'],self.core.LIVE)
+            from songcut_desktop import chat_report
+            report=chat_report.report(w.reply)
+            self.assertEqual([s[0] for s in report.sections],['方案依据','分镜草案'])
+            self.assertIn('远处的海岸 5',report.sections[1][1])
+            lyrics.assert_not_called()
+            boards.assert_not_called()
+            sample.assert_not_called()
+            cover.assert_called_once()
+            self.submit_wait(w,'确认制作')
+            self.assertEqual(t['video_mode'],self.core.PV)
+            self.assertEqual(len(scenes.boards(t)),6)
+            lyrics.assert_called_once()
+            boards.assert_not_called()
+            sample.assert_not_called()
+
     def test_automatic_recording_waits_for_pick_and_renders_local_preview(self):
         from songcut_desktop import selection, autocut, recognition, ced_runtime, providers, core
         w=self.window()
@@ -2079,6 +2214,10 @@ class DesktopTests(unittest.TestCase):
             send("选1建项目")
             self.assertEqual(len(w.tasks),2)
             self.assertEqual(w.t["parent_id"],t["id"])
+            self.assertTrue(Path(w.t['cover']).is_file())
+            self.assertIn('clip_proposal',w.t)
+            self.assertFalse(w.t.get('sample'))
+            send("确认制作")
             history=w.chat.history.recent(w.t["id"])
             self.assertTrue(w.t.get("agent_direction"), history)
             self.assertTrue(w.t.get("intro_key"), history)
@@ -2182,6 +2321,9 @@ class DesktopTests(unittest.TestCase):
             clips[1]['sample']=''
             self.submit_wait(w,'自动歌切')
             self.assertIs(w.t,clips[1])
+            self.assertIn('clip_proposal',w.t)
+            self.assertEqual(render.call_count,2)
+            self.submit_wait(w,'确认制作')
             self.assertEqual(render.call_count,3)
             play.assert_called_once()
             scan.assert_not_called()

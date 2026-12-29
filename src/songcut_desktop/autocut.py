@@ -34,7 +34,7 @@ def can_draw(host):
     return bool((c.CONFIG/"image.bin").is_file() or os.getenv(providers.ENV["image"], "").strip())
 
 
-def local_cover(host):
+def local_cover(host, *, alternate=False):
     from . import cover_design, stage
     t = host.t
     request = copy.deepcopy(t)
@@ -42,7 +42,7 @@ def local_cover(host):
     def work(report):
         report("正在从录播选取封面画面…")
         frames = []
-        for fraction in (.45,.65,.28):
+        for fraction in ((.18,.55,.81) if alternate else (.45,.65,.28)):
             pos = request["start"] + int((request["end"]-request["start"])*fraction)
             image,_,_ = stage.framing_preview(request,pos)
             frames.append(image)
@@ -50,7 +50,7 @@ def local_cover(host):
         best = max(frames,key=lambda frame:frame.std()-abs(frame.mean()-115)*.18)
         return cover_design.recording_cover(request,best,output)
     def done(path):
-        if (t is not host.t or t["locked"] or t.get("cover") or
+        if (t is not host.t or t["locked"] or t.get("cover")!=request.get("cover") or
                 agent_direction.scope(t)!=agent_direction.scope(request)):
             raise ValueError("项目已变化，未替换封面。")
         selection.ensure_source(t)
@@ -349,6 +349,8 @@ def skip_reason(t):
         return '上传或核验中'
     if t.get('video'):
         return '已有成片'
+    if t.get('clip_proposal'):
+        return '单曲方案待确认'
     if t.get('check') or t.get('bv') or t['state'] in ('待人工发布','已登记发布'):
         return '已有投稿记录'
     if not t['song'].strip():
@@ -474,8 +476,9 @@ def continue_after_pick(host, root, clips, *, explicit=False):
         host.reply += "\n请打开单曲，回复“歌名：曲名”后再发“自动歌切”。"
         return
     names = "、".join(t["song"] for t in ready[:6])
-    text = (f"已新建 {len(clips)} 个项目。依次为 {len(ready)} 首有歌名的单曲规划形式、判断精彩前置，"
-            f"制作小样和封面？\n{names}"+("…" if len(ready)>6 else ""))
+    goal = '先看封面和歌切方案，确认后再做小样' if len(ready)==1 else '依次制作小样和封面'
+    text = (f"已新建 {len(clips)} 个项目。为 {len(ready)} 首有歌名的单曲{goal}？\n{names}"
+            +("…" if len(ready)>6 else ""))
     if len(ready)<len(clips):
         text += f"\n另有 {len(clips)-len(ready)} 首未识曲，保留项目，补全歌名后可单独制作。"
     if not c.auto_services(host) and not ask(host, "自动歌切 · 继续制作",text+"\n付费调用会另行确认，不会自动导出或上传。"):
@@ -499,10 +502,10 @@ def next_clip(host):
     host.reply = ""
     if host.auto_batch:
         host.chat.append("assistant",f"正在制作《{clip['song']}》，后面还有 {len(host.auto_queue)} 首。")
-    start_clip(host)
+    start_clip(host,preview=not host.auto_batch)
 
 
-def start_clip(host):
+def start_clip(host, *, preview=False):
     t = host.t
     if t.get("video") or t.get("check") or t["locked"]:
         host.reply = "已保留成片和投稿资料。可播放成片或发送“投稿预检”。"
@@ -518,5 +521,8 @@ def start_clip(host):
             host.reply = f"原{label}文件找不到了，请发送“打开目录”检查路径或重新制作。"
             return
     selection.ensure_source(t)
+    if preview:
+        from . import clip_review
+        return clip_review.prepare(host)
     host.start_plan("自动歌切，按主播授权与已有素材选择形式，判断精彩前置，制作小样和封面。",
                     clip_creation=True, automatic=True)

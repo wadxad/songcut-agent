@@ -11,6 +11,7 @@ from . import agent_direction as direction
 from . import agent_intro, render_history
 from . import audio_review
 from . import autocut
+from . import clip_review
 from . import candidate_commands
 from . import song_evidence
 from . import core as c
@@ -165,6 +166,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         if self.busy or self.action:
             return
         self.action = 'request'
+        self.show_proposal = False
         self.chat.picture_focus = False
         self.scope_queue=[]
         self.scope_results=[]
@@ -202,6 +204,8 @@ class AgentStudio(PlannerMixin, ToolHost):
                 picture=pictures.command(text,self.chat.gallery.key)
                 if picture:
                     command=('pictures',picture)
+            if not approved and self.t and self.t['kind']=='clip':
+                command=clip_review.route(self.t,text,command)
             if not approved and picker and self.t and self.t['kind']=='recording':
                 # Bare batch verbs refer to checked songs. Never widen to the recording.
                 verb=c.re.sub(r'\s+','',text).rstrip('。！!')
@@ -292,6 +296,12 @@ class AgentStudio(PlannerMixin, ToolHost):
             self.produce_next()
             if self.busy or not self.action:
                 return
+        if (not error and self.t and self.t.get('clip_proposal') and self.t.get('cover')
+                and self.t['cover']!=self.previous_cover):
+            try:
+                clip_review.show(self)
+            except (ValueError,OSError) as exc:
+                error='无法预览封面，请检查图片。'+str(exc)
         action, self.action = self.action, None
         if getattr(self,'auto_queue',None):
             remaining = len(self.auto_queue)
@@ -315,6 +325,11 @@ class AgentStudio(PlannerMixin, ToolHost):
         if self.chat.project != key and action in ('candidate','cut','parent') and not error:
             self.chat.append('assistant', '已切换到“'+agent.project_name(t)+'”。')
         self.chat.refresh()
+        if getattr(self,'show_proposal',False):
+            self.chat.picture_focus=False
+            self.chat.picture_context.hide()
+            self.chat.gallery.select('cover',automatic=True)
+            self.chat.update_guide()
         self.chat.running(False)
         msg = error or self.reply
         if not msg and action=='review_lyrics':
@@ -792,6 +807,9 @@ class AgentStudio(PlannerMixin, ToolHost):
         if not t:
             self.reply = agent.summary(None)
             return
+        if t.get('clip_proposal') and not t.get('video') and action in clip_review.BLOCKED:
+            self.reply='请先查看并确认单曲方案。'+clip_review.HELP
+            return
         if action=='materials':
             self.reply=agent.materials(t,self.cfg)
             return
@@ -846,6 +864,8 @@ class AgentStudio(PlannerMixin, ToolHost):
         if t['locked'] or t['state'] in c.ACTIVE:
             self.reply = '正在上传或核验，请稍后再试。\n'+agent.summary(t)
             return
+        if action=='clip_review':
+            return clip_review.execute(self,arg)
         if action in ('resume','verify','register'):
             if not c.has_draft(t):
                 self.reply='当前资料没有待核验的稿件。'
@@ -894,7 +914,7 @@ class AgentStudio(PlannerMixin, ToolHost):
                     return
                 return autocut.AutoRun(self).start()
             if t['kind']=='clip':
-                return autocut.start_clip(self)
+                return autocut.start_clip(self,preview=True)
             self.reply = '请选择录播或单曲项目。已有成品可发送“投稿预检”。'
             return
         if action in ('adjust_candidate','shift_candidate','edit_current','audition','stop_audition','recheck_current',
@@ -1049,9 +1069,7 @@ class AgentStudio(PlannerMixin, ToolHost):
                     self.reply='自动去插话已关闭。'
                 return
             if action=='auto_clip':
-                if not self.chat.authorize_planning():
-                    return
-                return self.start_plan('从原画、现场字幕、常规歌切、港风电台、PV、MV、OP 中自主选形式，判断精彩前置。按所选形式准备所需背景或分镜原画，制作封面。需要歌词且缺失时核对时间轴，准备好后制作小样，先不导出或上传。',clip_creation=True)
+                return autocut.start_clip(self,preview=True)
             if action in ('auto_intro','intro_on','intro_off','edit_intro','show_intro'):
                 return agent_intro.adjust(self,action)
             if action=='plan_video':

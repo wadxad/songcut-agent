@@ -1,0 +1,262 @@
+"""A per-song proposal. Only a direct reply can commit it and start production."""
+import copy
+import re
+from pathlib import Path
+
+from PIL import Image
+
+from . import agent_direction as direction, agent_intro as intro, autocut, core as c
+from . import highlight, render_history, scenes, selection, stage
+
+
+ALIASES = {**{v.replace(' ','').upper():v for v in c.VIDEO_GUIDES},
+           '直播':c.LIVE,'原画':c.LIVE,'直播原画版':c.LIVE,'现场':c.LIVE,
+           '字幕版':c.CONCERT,'现场字幕':c.CONCERT,'原画字幕':c.CONCERT,
+           '常规':c.STAGE,'常规版':c.STAGE,'换背景':c.STAGE,
+           '电台':c.RADIO,'复古电台':c.RADIO,'港风':c.RADIO,'港风电台':c.RADIO,
+           'PV':c.PV,'插画':c.PV,'插画PV':c.PV,'多图PV':c.PV,'多图插画':c.PV,
+           'MV':c.MV,'叙事MV':c.MV,'OP':c.OP,'动漫OP':c.OP}
+CONFIRM = {'确认制作','确认方案','确认歌切','确认开始制作','按这个方案做','就按这个做',
+           '用这个方案','就用这个','开始制作','确认','确定制作','按这个做','确认做小样','确认生成小样',
+           '确认方案并制作','确认制作小样','就按这个方案制作','按这个方案制作','就按这个方案做'}
+HELP = '可以说「换一个形式」「改成现场字幕版」「封面调暖一点」「关闭精彩前置」。满意后说「确认制作」。'
+BLOCKED = {'make','produce','auto_clip','sample','export','raw','background','draw_board','board',
+           'plan_video','review_lyrics','find_lyrics','lyrics','auto_intro','edit_intro','repair_speech',
+           'restore_mode','production_settings','pick_video','publish','check','cut','candidate'}
+
+
+def route(t,text,command):
+    """Only called on user input, before any external planner can interpret it."""
+    s=re.sub(r'\s+','',text).rstrip('。！!').upper()
+    s=re.sub(r'^(?:请帮我|麻烦帮我|请|帮我|给我)','',s)
+    pending=t.get('clip_proposal')
+    if s in CONFIRM or (pending and s in ('继续制作','就这样做','确定','可以做了')):
+        return 'clip_review','confirm'
+    if not pending or t.get('video') or t.get('check'):
+        return command
+    if s in ('取消方案','取消制作','取消歌切','放弃方案','先不做','取消'):
+        return 'clip_review','cancel'
+    if s in ('上一个方案','换回上一个形式','换回刚才的形式','撤销换形式','撤销换方案','上一种形式','换回上个方案'):
+        return 'clip_review','previous'
+    if s in ('查看歌切方案','查看方案','看看方案','歌切方案','项目进度','查看封面和方案'):
+        return 'clip_review','show'
+    if s.rstrip('?？') in ('有哪些形式','有哪些歌切形式','可选形式','查看形式','换什么形式','选择形式','还有什么形式','都有哪些形式','还有哪些形式'):
+        return 'clip_review','choices'
+    if s in ('开启精彩前置','打开精彩前置','加精彩前置','关闭精彩前置','取消精彩前置','不要精彩前置','不加前置','关掉前置'):
+        return 'clip_review','intro_on' if s.startswith(('开启','打开','加')) else 'intro_off'
+    phrase=re.sub(r'^(?:封面(?:不动|不变|保留)|保留封面)[，,]?','',s)
+    phrase=re.sub(r'[，,]?(?:封面(?:不动|不变|保留)|保留封面)$','',phrase)
+    if re.fullmatch(r'(?:再|重新)?(?:换|改|选|推荐|切换)(?:一?个|其他|另一个|一种|种|个别的|个其他的)?(?:歌切|视频|制作)?(?:形式|模式|风格|方案)(?:吧|看看)?',phrase):
+        return 'clip_review','next'
+    mode=re.fullmatch(r'(?:把|我想|这次|这首歌?)?(?:(?:歌切|视频|制作)?(?:形式|模式))?'
+                      r'(?:换成|换回|换为|改成|改为|切换到|切换成|换|改|用|做成|我要|来个|选|设为|[:：])?(.+?)(?:吧)?',phrase)
+    if mode and mode[1] in ALIASES:
+        return 'clip_review',ALIASES[mode[1]]
+    if s in ('换个封面','换一个封面','换封面','更换封面','重画封面','重新生成封面','换一张封面','封面换一张'):
+        return 'clip_review','cover'
+    if s in ('自动歌切','自动切歌','一键歌切','自主制作歌切','规划歌切形式','生成封面'):
+        return 'autocut',None
+    if s in ('查看精彩前置','精彩前置'):
+        return 'clip_review','show'
+    if s in ('调整封面','编辑封面','改封面','打开封面'):
+        return 'pictures',('view','cover','')
+    if not command or command[0] in BLOCKED or (command[0]=='set' and command[1][0]=='video_mode'):
+        return 'clip_review','help'
+    return command
+
+
+def scope(t):
+    return [t['id'],*direction.scope(t),t.get('identity'),t.get('source'),t.get('sample','')]
+
+
+def design(t,draft):
+    """Materialize a preview without replacing the active mode, sample or storyboard."""
+    mode=draft['mode']
+    view=dict(t,video_mode=mode,**draft['intro'])
+    if draft.get('shots') and not scenes.boards(view):
+        view['boards']={**t.get('boards',{}),mode:draft['shots']}
+    view['agent_direction']=dict(scope=direction.scope(view),reason=draft['reason'],
+                                 story=draft['story'],cover=draft['scene'])
+    return view
+
+
+def text(t):
+    draft=t['clip_proposal']
+    mode=draft['mode']
+    view=design(t,draft)
+    rows=scenes.boards(view)
+    missing=sum(not r.get('path') for r in rows)
+    lines=[f"## 《{t['song']}》 · 待确认",f'**歌切形式**　{mode}',c.VIDEO_GUIDES[mode],
+           f"**封面**　{'已生成' if t['cover'] in t.get('ai_covers',[]) else '已就绪'}，可直接说怎么改。"]
+    if draft['story']:
+        lines.append('**剧情**　'+' → '.join(draft['story']))
+    if rows:
+        lines.append(f'**分镜**　共 {len(rows)} 镜，'+(f'待绘制 {missing} 张' if missing else '沿用已有原画'))
+    if intro.decided(view):
+        lines.append('**精彩前置**　'+(highlight.describe(view) if view.get('intro_enabled') else '关闭'))
+    steps=[]
+    if not intro.decided(view):steps.append('判断精彩前置')
+    if stage.needs_lyrics(view) and not direction.has_lyrics(view):steps.append('自动对词')
+    if missing:steps.append(f'补画 {missing} 张分镜')
+    if mode==c.STAGE and not Path(stage.scene(view)).is_file():steps.append('生成正片背景')
+    steps.append('制作小样')
+    if t.get('sample') and mode==t['video_mode'] and not intro.changes_preview(t,draft['intro']):
+        steps=['保留并复用现有小样']
+    lines.append('**确认后**　'+' → '.join(steps))
+    if any('画' in step or '背景' in step for step in steps):
+        lines.append('> 生成图片可能计费，已有图片会保留。')
+    lines.append('> '+HELP)
+    lines.extend(['### 方案依据',draft['reason']])
+    if intro.decided(view):lines.append(intro.describe(view))
+    if rows:
+        lines.append('### 分镜草案')
+        lines.extend(f"**{n:02}**　{row.get('prompt') or '沿用原画'}" for n,row in enumerate(rows,1))
+    return '\n'.join(lines)
+
+
+def show(host):
+    t=host.t
+    draft=t['clip_proposal']
+    if draft['scope']!=scope(t):
+        host.reply='单曲信息已变化，请重新发送「自动歌切」查看新方案。'
+        return
+    stamp=render_history.stamp(t.get('cover'))
+    if not stamp:
+        host.reply='封面暂未就绪。发送「自动歌切」补齐封面后再确认。'
+        return
+    with Image.open(t['cover']) as im:
+        im.verify()
+    draft['cover_stamp']=stamp
+    host.persist()
+    host.show_proposal=True
+    host.reply=text(t)
+
+
+def cover(host,*,replace=False):
+    t=host.t
+    draft=t['clip_proposal']
+    if t.get('cover') and not replace:
+        return show(host)
+    host.reply='未生成新封面，方案已保留。'
+    if autocut.can_draw(host):
+        direction.generate_cover(host,design=design(t,draft))
+    else:
+        autocut.local_cover(host,alternate=replace)
+
+
+def prepare(host,target=None):
+    t=host.t
+    pending=t.get('clip_proposal')
+    if pending and pending['scope']==scope(t) and not target:
+        return cover(host)
+    if target and (not pending or pending['scope']!=scope(t)):
+        host.reply='单曲已变化，请重新发送「自动歌切」。'
+        return
+    original=copy.deepcopy(scope(t))
+    def proposed(mode,plan,fields):
+        if host.t is not t or t['locked'] or t.get('video') or t.get('check') or scope(t)!=original:
+            raise ValueError('项目状态变化，请重新查看方案。')
+        draft=dict(scope=original,mode=mode,reason=plan['reason'],
+                   story=plan.get('story',[]),shots=plan.get('shots',[]),
+                   scene=plan.get('cover',''),intro=fields)
+        if pending and pending['scope']==original:
+            draft['previous']={k:v for k,v in pending.items() if k not in ('previous','cover_stamp')}
+            if pending['intro'].get('intro_policy')=='manual':
+                draft['intro']=pending['intro']
+        t['clip_proposal']=draft
+        host.persist()
+        cover(host)
+    mode=target or t['video_mode']
+    if target and pending.get('previous',{}).get('mode')==mode:
+        previous=pending['previous']
+        return proposed(mode,dict(previous,cover=previous['scene']),previous['intro'])
+    rows=t.get('boards',{}).get(mode,[])
+    if target and mode not in c.ILLUSTRATED:
+        if mode==c.STAGE and not Path(stage.scene(t)).is_file() and not (autocut.deep_enabled(host) and autocut.can_draw(host)):
+            host.reply='常规歌切还缺背景。请先准备背景或配置生图，原方案保留。'
+            return
+        reasons={c.LIVE:'保留现场演唱，不需要另画背景。',c.CONCERT:'保留现场画面，让观众跟着歌词听歌。',
+                 c.RADIO:'用复古电台版式突出人声和歌名。',c.STAGE:'保留主播动作，用场景背景烘托歌曲氛围。'}
+        return proposed(mode,dict(reason=reasons[mode]),pending['intro'])
+    if rows or (not target and (direction.current(t) or t.get('sample'))):
+        plan=direction.current(t) if mode==t['video_mode'] else {}
+        return proposed(mode,plan or dict(reason='沿用当前单曲已有的画面设置。'),{})
+    host.automatic_plan=True
+    host.remote_art=autocut.deep_enabled(host) and autocut.can_draw(host)
+    if target and not host.remote_art:
+        host.reply='此形式需要分镜。请先配置规划和生图服务，在主播管理中授权并选择人设图。当前方案保留。'
+        return
+    goal='只规划这首歌的形式、封面场景和精彩前置，先供用户确认。'
+    if target:goal+='用户指定使用'+target+'。'
+    direction.plan_video(host,goal,local_only=not autocut.deep_enabled(host),preview=proposed,target=target)
+
+
+def confirm(host):
+    t=host.t
+    draft=t['clip_proposal']
+    if draft['scope']!=scope(t) or t.get('video') or t.get('check') or t['locked']:
+        host.reply='单曲或切点已变化，没有开始制作。请重新发送「自动歌切」。'
+        return
+    selection.ensure_source(t)
+    if not draft.get('cover_stamp') or draft['cover_stamp']!=render_history.stamp(t.get('cover')):
+        host.reply='封面已变化或文件找不到，没有开始制作。请重新查看歌切方案。'
+        return
+    view=design(t,draft)
+    missing=any(not r.get('path') for r in scenes.boards(view))
+    if (missing or (draft['mode']==c.STAGE and not Path(stage.scene(t)).is_file())) and not (
+            autocut.deep_enabled(host) and autocut.can_draw(host)):
+        host.reply='缺少生图服务或授权参考图。可说「换成直播原画」，当前方案保留。'
+        return
+    if draft['mode']!=t['video_mode'] or intro.changes_preview(t,draft['intro']):
+        host.reset_render()
+    t.update(video_mode=draft['mode'],agent_direction=view['agent_direction'],**draft['intro'])
+    if 'boards' in view:t['boards']=view['boards']
+    t.pop('clip_proposal')
+    host.persist()
+    host.load()
+    host.chat.append('assistant',f"已确认《{t['song']}》 · **{t['video_mode']}**，保留当前封面。")
+    autocut.start_clip(host)
+
+
+def execute(host,arg):
+    t=host.t
+    draft=t.get('clip_proposal')
+    if not draft or host.mcp.job:
+        host.reply='当前没有可确认的单曲方案。请先在单曲中发送「自动歌切」。'
+        return
+    if arg=='confirm':return confirm(host)
+    if arg=='cancel':
+        t.pop('clip_proposal')
+        host.persist()
+        host.reply='已取消本次方案，保留封面和原制作设置。'
+        return
+    if draft['scope']!=scope(t):
+        host.reply='当前单曲已变化。请重新发送「自动歌切」。'
+        return
+    if arg=='show':return show(host)
+    if arg=='choices':
+        host.reply='## 可选形式\n'+'\n'.join(f'- **{k}**　{v}' for k,v in c.VIDEO_GUIDES.items())+'\n> 例如「改成多图 PV」。封面会保留。'
+        return
+    if arg in ('intro_on','intro_off'):
+        draft['intro']=dict(intro_enabled=arg=='intro_on',intro_policy='manual')
+        host.persist()
+        return show(host)
+    if arg=='cover':
+        selection.ensure_source(t)
+        return cover(host,replace=True)
+    if arg=='previous':
+        if not draft.get('previous'):
+            host.reply='还没有切换过形式。可以说「换一个形式」。'
+            return
+        arg=draft['previous']['mode']
+    if arg=='next':
+        choices=[c.LIVE,c.CONCERT,c.RADIO]
+        if autocut.deep_enabled(host) and autocut.can_draw(host):
+            choices.extend([c.PV,c.STAGE,c.OP])
+        index=choices.index(draft['mode']) if draft['mode'] in choices else -1
+        arg=choices[(index+1)%len(choices)]
+    if arg in c.VIDEO_GUIDES:
+        if arg==draft['mode']:return show(host)
+        selection.ensure_source(t)
+        return prepare(host,arg)
+    host.reply='方案仍待确认，未开始制作。\n'+HELP+' 说「有哪些形式」查看全部选择。'

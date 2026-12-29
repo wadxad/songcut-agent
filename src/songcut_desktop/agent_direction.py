@@ -103,7 +103,7 @@ def plan_text(t):
     return '\n'.join(lines)
 
 
-def plan_video(host, goal, *, local_only=False):
+def plan_video(host, goal, *, local_only=False, preview=None, target=None):
     t = host.t
     if t['video'] or t.get('check'):
         host.reply = '这个版本已有成片或预检结果，已保留。请在新版本里规划视频。'
@@ -120,6 +120,10 @@ def plan_video(host, goal, *, local_only=False):
         rows = plan['shots']
         if rows and not permitted(t, host.cfg):
             raise ValueError('该主播未授权 Agent 生图，未应用。')
+        if preview:
+            if host.worker.isInterruptionRequested():
+                raise ValueError('已停止准备歌切方案。')
+            return preview(mode,plan,fields)
         if t.get('boards',{}).get(mode):
             host.reply = '此形式已有分镜，未覆盖。可用“查看分镜”编辑或“补画分镜”继续。'
             return
@@ -149,10 +153,10 @@ def plan_video(host, goal, *, local_only=False):
     automatic = getattr(host,'automatic_plan',False)
     if automatic:
         art = art and host.remote_art
-    local = local_only or (not art and not host.plan_loop)
+    local = local_only or (not art and not host.plan_loop and not preview)
     if not local and not c.auto_services(host) and not ask(host,'规划歌切形式和分镜',
                '向 DeepSeek 发送这次目标、歌名、演唱者、原唱、备注、时长、形式偏好、素材和前置状态、相对强度与节奏摘要及最多 80 条本曲字幕或片段转写。'
-               '调用 1 次，可能计费。只生成文字方案和切换形式，不发送音视频或参考图。继续？'):
+               '调用 1 次，可能计费。本次规划只生成文字，不发送音视频或参考图。继续？'):
         host.reply = '已取消，未修改视频形式。'
         return
     request, cfg = copy.deepcopy(t), host.cfg.copy()
@@ -184,6 +188,13 @@ def plan_video(host, goal, *, local_only=False):
         allowed = [code for code in MODES if (art or code not in COUNTS) and (code!='mv' or narrative)]
         if automatic and not art and not background:
             allowed.remove('stage')
+        if target:
+            code=next(k for k,v in MODES.items() if v==target)
+            if code=='mv' and not narrative:
+                raise ValueError('叙事 MV 需要剧情依据。请补充故事构想或歌词，当前方案保留。')
+            if code not in allowed:
+                raise ValueError('暂时缺少该形式所需的授权或素材，当前方案保留。')
+            allowed=[code]
         payload = dict(目标=goal, 歌名=request['song'], 演唱者=c.byline(request), 原唱=request['original'],
                        形象生图授权=art, 主播偏好=preferred, 已有单曲字幕=is_clip, 已有正片背景=background,
                        有授权参考图=bool(reference(request,cfg)), 手动前置=intro.manual(request), 音频分析=facts,
@@ -263,14 +274,14 @@ def draw_board(host):
     host.run('正在补画分镜…',work,done,cancellable=True)
 
 
-def generate_cover(host, instruction=''):
+def generate_cover(host, instruction='', *, design=None):
     t = host.t
     ref = reference(t,host.cfg)
     if not ref or not t['song']:
         host.reply = '请先填写歌名，并在主播管理里允许形象生图、选好参考图。'
         return
-    request = dict(t, art_policy=c.PORTRAIT, ref=ref)
-    scene = current(t).get('cover','')
+    request = dict(design or t, art_policy=c.PORTRAIT, ref=ref)
+    scene = current(request).get('cover','')
     if cover_scene.manual(t) and c.art_policy(t)==c.PORTRAIT:
         scene = t['prompt']
     if not scene:

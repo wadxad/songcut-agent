@@ -100,7 +100,7 @@ def production(t, pics, cfg):
         if rows and any(not r.get('path') for r in rows):
             return Guide('待补分镜', ('补画分镜','查看分镜','自动歌切'), '可以补画缺少的分镜，或继续自动歌切…')
     if not (pics or t.get('subtitle') or t.get('agent_direction') or t.get('sample')):
-        return Guide('单曲已建立', ('自动歌切','项目进度','成片设置'), '说「自动歌切」制作小样和封面…')
+        return Guide('单曲已建立', ('自动歌切','项目进度','成片设置'), '说「自动歌切」先看封面和方案…')
     if stage.needs_lyrics(t) and not songbook.available(t):
         return Guide('待对词', ('自动对词','自动歌切','成片设置'), '可以说「自动对词」校准歌词…')
     if t['video_mode']==c.STAGE and not Path(stage.scene(t)).is_file():
@@ -196,6 +196,16 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
                              '直接说怎么改这张图…' if editable else '可以查看其他图片…')
             actions = [*workflow, *options, *actions] if focus else [*actions, *options]
             actions.append('查看图片')
+        if (draft:=t.get('clip_proposal')) and not t['locked'] and not t['video']:
+            ready=bool(draft.get('cover_stamp') and Path(t['cover']).is_file())
+            first='确认制作' if ready else '自动歌切'
+            status='待确认' if ready else '待补封面'
+            step=Guide(status+' · '+draft['mode'],(first,'换一个形式','查看歌切方案'),
+                       '可说「换成多图 PV」「封面调暖一点」或「确认制作」…')
+            actions=['有哪些形式','关闭精彩前置','开启精彩前置','取消方案','自动歌切',
+                     '查看封面','换个封面','这张调亮一点','这张调暖一点','撤销改图','对比上一版']
+            if draft.get('previous'):actions.insert(0,'上一个方案')
+            if t.get('parent_id'):actions.append('返回录播')
     if t:
         actions += ['打开目录','项目进度']
     return step, list(dict.fromkeys([*step.commands,*actions,*general]))

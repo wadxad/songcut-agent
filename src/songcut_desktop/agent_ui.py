@@ -234,7 +234,8 @@ class ChatMessage(QLabel):
         self.setText(text if user else chat_report.render(text))
         self.setAlignment(Qt.AlignTop|Qt.AlignLeft)
         self.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.setMinimumWidth(0)
+        # Override the minimum size hint from long paths in older messages.
+        self.setMinimumWidth(min(156,38+self.fontMetrics().horizontalAdvance(text[:24])) if user else 1)
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
@@ -559,7 +560,8 @@ class Chat(ProjectsMixin, QFrame):
         self.materials_btn.setToolTip('在对话中查看本曲投稿资料')
         self.pictures_btn=button('查看图片',lambda:self.submit('查看图片'),'edge')
         self.artist = QComboBox()
-        self.artist.setFixedWidth(112)
+        self.artist.setMinimumWidth(74)
+        self.artist.setMaximumWidth(112)
         self.artist.activated.connect(self.change_artist)
         for w in (self.heading,self.tag):
             header.addWidget(w)
@@ -719,7 +721,8 @@ class Chat(ProjectsMixin, QFrame):
         self.stage_label.setToolTip(step.stage)
         self.stage_label.setWordWrap(True)
         self.input.setPlaceholderText(step.placeholder)
-        short={'勾选的歌名重新识别':'重新识曲','查看勾选的歌曲':'查看勾选','做已建项目歌切':'批量歌切'}
+        short={'勾选的歌名重新识别':'重新识曲','查看勾选的歌曲':'查看勾选','做已建项目歌切':'批量歌切',
+               '换一个形式':'换个形式','查看歌切方案':'查看方案'}
         for i,btn in enumerate(self.prompts):
             command=step.commands[i] if i<len(step.commands) else ''
             btn.setVisible(bool(command))
@@ -727,6 +730,9 @@ class Chat(ProjectsMixin, QFrame):
             btn.setProperty('command',command)
             btn.setAccessibleName(command)
             btn.setToolTip('在对话中查看投稿资料' if command=='投稿资料' else
+                           '按当前方案制作小样，不会导出或上传' if command=='确认制作' else
+                           '保留当前封面，换一种歌切形式供你确认' if command=='换一个形式' else
+                           '查看本曲封面和方案' if command=='查看歌切方案' else
                            '仅处理本场已建单曲，跳过已有成片，点击填入后按 Enter 发送' if command=='做已建项目歌切' else
                            '点击立即上传一次并填稿，最后由你在 B 站发布' if command=='上传并填稿' else
                            command+'  ·  点击填入，按 Enter 发送')
@@ -740,7 +746,7 @@ class Chat(ProjectsMixin, QFrame):
         self.input.fill(item)
 
     def fill_prompt(self, text):
-        if text in ('投稿资料','上传并填稿'):
+        if text in ('投稿资料','上传并填稿','确认制作','换一个形式','查看歌切方案'):
             return self.submit(text)
         if not self.host.busy and not self.input.toPlainText().strip():
             self.input.setPlainText(text)

@@ -76,6 +76,13 @@ def report(text):
     lines = text.splitlines()
     if not lines:
         return Report(text)
+    if lines[0].endswith('》 · 待确认') and '\n### 方案依据\n' in text:
+        main,_,details=text.partition('\n### 方案依据\n')
+        reason,_,shots=details.partition('\n### 分镜草案\n')
+        sections=[('方案依据',reason)]
+        if shots:
+            sections.append(('分镜草案',shots))
+        return Report(main,tuple(sections))
     if len(lines)>=2 and lines[0] in ('成片已导出并通过解码检查。','已生成带声小样。'):
         sample = lines[0]=='已生成带声小样。'
         name = re.split(r'[\\/]',lines[1])[-1]
