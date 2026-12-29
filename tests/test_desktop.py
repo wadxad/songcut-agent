@@ -1999,6 +1999,139 @@ class DesktopTests(unittest.TestCase):
             playback.assert_not_called()
             send.assert_not_called()
 
+    def built_songs(self):
+        c=self.core
+        w=self.window()
+        w.cfg.update(auto_services=True,output=str(self.folder))
+        source=self.video()
+        parts=[dict(song=s,start=i*800,end=i*800+800,reason='测试',recognition='高把握')
+               for i,s in enumerate(('冬眠','小城夏天','沿海','三寸天堂','未建项'))]
+        root=c.task(kind='recording',artist='测试',source=str(source),identity=c.stamp(source),
+                    duration=4000,end=4000,candidates=parts)
+        w.new(root)
+        clips=w.batch(indices=[0,1,2,3],mode=c.LIVE)
+        clips[0].update(video=str(source),video_mode=c.PV,check={'ok':True})
+        w.conversation()
+        return w,root,clips,source
+
+    def test_cut_existing_projects_in_parent_then_skip_and_keep_single_autocut(self):
+        from songcut_desktop import autocut, stage, providers
+        w,root,clips,source=self.built_songs()
+        other=self.core.task(kind='clip',parent_id='another',song='其他场次',artist='测试')
+        w.new(other)
+        w.select_project(root['id'])
+        w.conversation()
+        button=w.chat.prompts[0]
+        self.assertEqual(button.property('command'),'做已建项目歌切')
+        button.click()
+        self.assertEqual(w.chat.input.toPlainText(),'做已建项目歌切')
+        w.chat.input.clear()
+        w.chat.input.setPlainText('/批量')
+        self.assertEqual(w.chat.hints.currentItem().text(),'做已建项目歌切')
+        w.chat.input.clear()
+        w.chat.picker.restore_selection([5])
+        self.assertIn('做已建项目歌切',w.chat.command_list)
+        clips[2].update(sample=str(source),video_mode=self.core.PV)
+        frozen=dict(clips[0])
+        w.tasks.reverse()
+        with patch.object(autocut,'ask',side_effect=AssertionError('prompt')), \
+                patch.object(providers,'chat',side_effect=AssertionError('cloud')), \
+                patch.object(stage,'render',return_value=str(source)) as render, \
+                patch.object(w,'open_file') as play,patch.object(w,'send') as send, \
+                patch.object(w,'export') as export,patch.object(autocut,'AutoRun') as scan:
+            msg=self.submit_wait(w,'做已建项目歌切')
+            self.assertIs(w.t,root)
+            self.assertEqual(w.chat.project,root['id'])
+            self.assertEqual(w.chat.picker.selected(),[5])
+            self.assertIn('完成 3 首',msg)
+            self.assertIn('冬眠 · 已有成片',msg)
+            self.assertEqual([call.args[0]['song'] for call in render.call_args_list],['小城夏天','三寸天堂'])
+            self.assertTrue(all(Path(t['cover']).is_file() for t in clips[1:]))
+            self.assertEqual(clips[2]['video_mode'],self.core.PV)
+            self.assertEqual(len(w.tasks),6)
+            self.assertEqual(clips[0],frozen)
+            self.assertFalse(other.get('sample'))
+            self.assertIn('跳过 4 首',self.submit_wait(w,'批量歌切'))
+            self.assertEqual(render.call_count,2)
+            play.assert_not_called()
+            w.select_project(clips[1]['id'])
+            w.conversation()
+            self.assertIn('左侧选择录播',self.submit_wait(w,'做已建项目歌切'))
+            clips[1]['sample']=''
+            self.submit_wait(w,'自动歌切')
+            self.assertIs(w.t,clips[1])
+            self.assertEqual(render.call_count,3)
+            play.assert_called_once()
+            scan.assert_not_called()
+            export.assert_not_called()
+            send.assert_not_called()
+
+    def test_cut_projects_isolates_errors_and_skips_incomplete_or_changed(self):
+        from songcut_desktop import stage
+        w,root,clips,source=self.built_songs()
+        clips[2]['song']=''
+        with patch.object(stage,'render',side_effect=[ValueError('测试渲染失败'),str(source)]) as render:
+            msg=self.submit_wait(w,'做已建项目歌切')
+        self.assertIs(w.t,root)
+        self.assertEqual(render.call_count,2,msg)
+        self.assertIn('待补歌名',msg)
+        self.assertIn('测试渲染失败',msg)
+        self.assertIn('完成 1 首',msg)
+        self.assertTrue(clips[3]['cover'])
+        clips[1]['locked']=True
+        clips[2].update(song='沿海',cover=str(self.folder/'missing.png'))
+        msg=self.submit_wait(w,'做已建项目歌切')
+        self.assertIn('跳过 4 首',msg)
+        self.assertIn('原封面文件找不到',msg)
+
+    def test_cut_projects_empty_and_changed_scope(self):
+        from songcut_desktop import stage
+        w,root,clips,source=self.built_songs()
+        root2=self.core.task(kind='recording',artist='测试',source=str(source),
+                             duration=4000,end=4000,identity=self.core.stamp(source))
+        w.new(root2)
+        w.conversation()
+        self.assertIn('还没有单曲项目',self.submit_wait(w,'做已建项目歌切'))
+        w.select_project(root['id'])
+        w.conversation()
+        clips[1]['identity']=[]
+        with patch.object(stage,'render',return_value=str(source)) as render:
+            w.chat.submit('做已建项目歌切')
+            self.assertTrue(w.busy)
+            clips[3]['end']-=10
+            end=time.monotonic()+10
+            while w.busy and time.monotonic()<end:
+                time.sleep(.02)
+                self.app.processEvents()
+            self.assertFalse(w.busy)
+            self.assertIn('大小或修改时间已变',w.reply)
+            self.assertIn('三寸天堂 · 项目状态有变化',w.reply)
+            self.assertEqual(render.call_count,1)
+            self.assertIs(w.t,root)
+
+    def test_cut_projects_stop_and_decline(self):
+        from songcut_desktop import autocut,stage
+        w,root,clips,source=self.built_songs()
+        w.cfg['auto_services']=False
+        with patch.object(autocut,'ask',return_value=False):
+            self.assertIn('已取消',self.submit_wait(w,'做已建项目歌切'))
+        w.cfg['auto_services']=True
+        with patch.object(stage,'render') as render:
+            w.chat.submit('做已建项目歌切')
+            self.assertTrue(w.busy)
+            w.cancel_work()
+            end=time.monotonic()+10
+            while w.busy and time.monotonic()<end:
+                time.sleep(.02)
+                self.app.processEvents()
+            self.assertFalse(w.busy)
+            self.assertFalse(w.action)
+            self.assertIs(w.t,root)
+            self.assertIn('批量歌切已停止',w.reply)
+            self.assertIn('未开始',w.reply)
+            self.assertIsNone(w.project_batch)
+            render.assert_not_called()
+
     def test_preflight_needs_uid_and_no_network(self):
         c=self.core
         from songcut_desktop import posting

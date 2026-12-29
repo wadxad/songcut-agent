@@ -203,6 +203,10 @@ class AutoRecordingTests(unittest.TestCase):
         for command in ("不要自动歌切","可以自动歌切吗？"):
             self.assertIsNone(agent.parse(command))
         self.assertEqual(agent.parse("自动选曲"),("scan",None))
+        for text in ("做已建项目歌切","请帮我批量做已建项目歌切！","批量歌切","把已建的项目都做成歌切"):
+            self.assertEqual(agent.parse(text),("cut_projects",None))
+        for text in ("不要做已建项目歌切","能不能做已建项目歌切？","只做03已建项目歌切"):
+            self.assertNotEqual(agent.parse(text),("cut_projects",None))
 
     def test_single_ina_interval_two_titles_and_undo(self):
         self.parts[:]=[dict(start=10000,end=450000,song="",origin="INA 音乐分段",reason="",

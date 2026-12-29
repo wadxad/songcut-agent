@@ -302,7 +302,7 @@ class PlannerMixin:
             self.plan_loop = None
             if name=='review_lyrics' and getattr(self,'lyrics_pending',False):
                 self.reply=detail
-                if self.automatic_plan and self.auto_batch:
+                if self.automatic_plan and self.auto_batch and not getattr(self,'project_batch',None):
                     self.lyric_skips.append('《'+t['song']+'》')
                     if self.auto_queue:
                         from . import autocut

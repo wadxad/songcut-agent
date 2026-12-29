@@ -344,6 +344,126 @@ class AutoRun(polish.QualityRun):
                       before_merge=self.before_merge)
 
 
+def skip_reason(t):
+    if t['locked'] or t['state'] in c.ACTIVE:
+        return '上传或核验中'
+    if t.get('video'):
+        return '已有成片'
+    if t.get('check') or t.get('bv') or t['state'] in ('待人工发布','已登记发布'):
+        return '已有投稿记录'
+    if not t['song'].strip():
+        return '待补歌名'
+    if not t['artist']:
+        return '待选主播'
+    for key,label in (('sample','小样'),('cover','封面')):
+        if t.get(key) and not Path(t[key]).is_file():
+            return f'原{label}文件找不到，请检查路径'
+    if t.get('sample') and t.get('cover'):
+        return '已有小样和封面'
+    return ''
+
+
+def cut_projects(host):
+    root = host.t
+    if root['kind']!='recording':
+        host.reply = '请在左侧选择录播，再说「做已建项目歌切」。只做当前单曲可以说「自动歌切」。'
+        return
+    if host.mcp.job:
+        host.reply = '请在录播对话中直接发送「做已建项目歌切」。'
+        return
+    clips = sorted((t for t in host.tasks if t['kind']=='clip' and t['parent_id']==root['id']),
+                   key=lambda t:t['start'])
+    if not clips:
+        host.reply = '这场录播还没有单曲项目。请勾选歌曲并发送「建立项目」。'
+        return
+    batch = ProjectBatch(root,clips)
+    if batch.queue:
+        message = (f'本场已建 {len(clips)} 首，将依次为 {len(batch.queue)} 首补齐小样和封面。'
+                   '不会导出或上传。付费调用会另行确认。')
+        if not c.auto_services(host) and not ask(host,'批量歌切',message):
+            host.reply = '已取消批量歌切，原项目保留。'
+            return
+        host.chat.append('assistant',f'**批量歌切**　待制作 {len(batch.queue)} 首，跳过 {len(batch.skipped)} 首。')
+    host.project_batch = batch
+    host.auto_batch = True
+    host.plan_cancelled = False
+
+
+class ProjectBatch:
+    """Run the single-clip planner serially, returning results to the recording."""
+    def __init__(self,root,clips):
+        self.root = root
+        self.queue = []
+        self.skipped = []
+        self.completed = []
+        self.pending = []
+        self.current = None
+        for t in clips:
+            reason = skip_reason(t)
+            if reason:
+                self.skipped.append(f'{c.clip_name(t)} · {reason}')
+            else:
+                self.queue.append((t,agent_direction.scope(t)))
+        self.total = len(self.queue)
+
+    def progress(self):
+        if self.current:
+            return f'{self.total-len(self.queue)}/{self.total} 《{self.current["song"]}》 · '
+        return ''
+
+    def advance(self,host,error):
+        if self.current:
+            t = self.current
+            detail = error or host.reply
+            if detail:
+                host.chat.append('assistant',detail)
+            if not error and all(Path(t.get(k,'')).is_file() for k in ('sample','cover')):
+                self.completed.append(t['song'])
+            else:
+                reason = '已停止' if host.plan_cancelled else (detail.strip() or '请打开单曲检查素材').splitlines()[-1]
+                self.pending.append(f'{t["song"]} · {reason[:90]}')
+            self.current = None
+        while self.queue and not host.plan_cancelled:
+            t,scope = self.queue.pop(0)
+            if (host.nodes.get(t['id']) is not t or t['parent_id']!=self.root['id']
+                    or t['kind']!='clip' or agent_direction.scope(t)!=scope or skip_reason(t)):
+                self.skipped.append(f'{c.clip_name(t)} · 项目状态有变化')
+                continue
+            host.select_project(t['id'])
+            host.enter_clip()
+            self.current = t
+            host.chat.append('assistant','**批量歌切**　'+self.progress()+'开始制作')
+            host.reply = ''
+            try:
+                start_clip(host)
+            except Exception as exc:
+                host.plan_loop = None
+                host.reply = str(exc)
+            if host.busy:
+                return True
+            detail = host.reply or '未能启动制作'
+            host.chat.append('assistant',detail)
+            self.pending.append(f'{t["song"]} · {detail[:90]}')
+            self.current = None
+        if host.t is not self.root:
+            host.select_project(self.root['id'])
+        host.chat.expand_project = self.root['id']
+        host.action = 'cut_projects'
+        host.reply = self.report(host.plan_cancelled)
+        return False
+
+    def report(self,stopped):
+        lines = ['## 批量歌切已停止' if stopped else '## 批量歌切结果',
+                 f'**完成 {len(self.completed)} 首**　跳过 {len(self.skipped)} 首　待处理 {len(self.pending)} 首']
+        for label,items in (('小样和封面已就绪',self.completed),('待处理',self.pending),
+                            ('已跳过',self.skipped),('未开始',[t['song'] for t,_ in self.queue])):
+            if items:
+                lines.append('### '+label)
+                lines.extend('- '+name for name in items)
+        lines.append('> 点左侧单曲查看素材或发送「自动歌切」。本次未导出或上传。')
+        return '\n'.join(lines)
+
+
 def continue_after_pick(host, root, clips, *, explicit=False):
     """Never start production for an older child, an external request or stale picks."""
     if (not clips or host.mcp.job or (not explicit and not awaiting_pick(root)) or

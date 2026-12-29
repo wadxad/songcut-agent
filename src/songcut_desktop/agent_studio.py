@@ -30,6 +30,7 @@ class AgentStudio(PlannerMixin, ToolHost):
     chat = None
     action = None
     direct_upload = False
+    project_batch = None
 
     def __init__(self, store):
         super().__init__(store)
@@ -103,7 +104,8 @@ class AgentStudio(PlannerMixin, ToolHost):
     def say(self, text):
         super().say(text)
         if self.chatting():
-            self.chat.progress.setText(self.status.text())
+            prefix = self.project_batch.progress() if self.project_batch else ''
+            self.chat.progress.setText(prefix+self.status.text())
             self.chat.progress.setToolTip(text)
             if self.chat.picker and not self.action and text:
                 self.chat.picker.show_status(text)
@@ -274,6 +276,14 @@ class AgentStudio(PlannerMixin, ToolHost):
             except Exception as exc:
                 self.plan_loop = None
                 error = str(exc)
+        if self.project_batch:
+            try:
+                if self.project_batch.advance(self,error):
+                    return
+                error = ''
+            except Exception as exc:
+                error = '批量歌切已停止，已完成部分保留。\n'+str(exc)
+            self.project_batch = None
         if not error and self.step and self.step.action=='scan' and self.t['candidates']:
             self.advance('scan',self.candidate_intervals())
         if self.action=='choose_after_scan' and not error and self.t['candidates']:
@@ -874,6 +884,8 @@ class AgentStudio(PlannerMixin, ToolHost):
             count=len(self.retry_picks)
             self.reply=f'已勾选 {count} 首。未发起识曲或建项。可以说“查看勾选的歌曲”或“只重查勾选的歌名”。'
             return
+        if action=='cut_projects':
+            return autocut.cut_projects(self)
         if action=='autocut':
             if t['kind']=='recording':
                 if not self.choose_artist():

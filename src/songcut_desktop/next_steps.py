@@ -114,7 +114,8 @@ def production(t, pics, cfg):
                  '先制作小样，或直接导出正片…')
 
 
-def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, choosing_title=False):
+def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, choosing_title=False,
+          clip_count=0):
     """Return the visible steps and the same ranking for the slash menu."""
     general = ['导入录播','导入成品','主播管理','设置','帮助','停止云端规划']
     if not t:
@@ -123,6 +124,12 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
     elif t['kind']=='recording':
         step = recording(t,picker)
         actions = ['自动歌切','本地分段','精修分段','智能精修','自动选曲']
+        if clip_count:
+            batch = '做已建项目歌切'
+            actions.insert(0,batch)
+            if not picker or not picker.selected():
+                step = Guide(f'已建 {clip_count} 首 · 批量制作或继续选歌',
+                             (batch, *step.commands[:2]), '说「做已建项目歌切」批量补齐小样和封面…')
         if siblings:
             actions.insert(0,'查看图片')
         if t['candidates']:

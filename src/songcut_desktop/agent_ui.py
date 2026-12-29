@@ -188,7 +188,7 @@ class Input(QPlainTextEdit):
             menu.hide()
             return
         term=text[1:].strip().casefold()
-        aliases={'导出正片':'导出成品 导出成片 导出视频','播放成片':'播放成品 预览成片',
+        aliases={'做已建项目歌切':'批量歌切 批量做歌切','导出正片':'导出成品 导出成片 导出视频','播放成片':'播放成品 预览成片',
                  '打开目录':'打开成片目录 打开成品目录','勾选的歌名重新识别':'重新识曲'}
         matches=[s for s in self.chat.command_list if term in s.casefold() or term in aliases.get(s,'')]
         menu.addItems(matches)
@@ -707,15 +707,19 @@ class Chat(ProjectsMixin, QFrame):
         self.input.setFocus()
 
     def update_guide(self, *, choosing_title=False):
+        root=self.host.t
+        clip_count=0
+        if root and root['kind']=='recording':
+            clip_count=sum(t['kind']=='clip' and t['parent_id']==root['id'] for t in self.host.tasks)
         step,self.command_list=next_steps.guide(
             self.host.t, picker=self.picker, picture=self.gallery.key,
             focus=self.picture_focus, siblings=not self.pictures_btn.isHidden(),
-            cfg=self.host.cfg, choosing_title=choosing_title)
+            cfg=self.host.cfg, choosing_title=choosing_title, clip_count=clip_count)
         self.stage_label.setText('下一步   ·   '+step.stage)
         self.stage_label.setToolTip(step.stage)
         self.stage_label.setWordWrap(True)
         self.input.setPlaceholderText(step.placeholder)
-        short={'勾选的歌名重新识别':'重新识曲','查看勾选的歌曲':'查看勾选'}
+        short={'勾选的歌名重新识别':'重新识曲','查看勾选的歌曲':'查看勾选','做已建项目歌切':'批量歌切'}
         for i,btn in enumerate(self.prompts):
             command=step.commands[i] if i<len(step.commands) else ''
             btn.setVisible(bool(command))
@@ -723,6 +727,7 @@ class Chat(ProjectsMixin, QFrame):
             btn.setProperty('command',command)
             btn.setAccessibleName(command)
             btn.setToolTip('在对话中查看投稿资料' if command=='投稿资料' else
+                           '仅处理本场已建单曲，跳过已有成片，点击填入后按 Enter 发送' if command=='做已建项目歌切' else
                            '点击立即上传一次并填稿，最后由你在 B 站发布' if command=='上传并填稿' else
                            command+'  ·  点击填入，按 Enter 发送')
         self.input.hints()
