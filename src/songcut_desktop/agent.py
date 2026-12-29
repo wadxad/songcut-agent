@@ -234,6 +234,8 @@ def parse(text):
     s = re.sub(r'^(?:请帮我|麻烦帮我|请|帮我)\s*', '', text.strip(), count=1)
     if s.rstrip('。！!') in ACTIONS:
         return ACTIONS[s.rstrip('。！!')], None
+    if s.rstrip('。！!') in ('添加主播','新建主播'):
+        return 'people','new'
     if re.fullmatch(r'(?:原唱|主播|演唱者|歌名|标题)(?:是|叫)?(?:谁|什么)[？?]?', s):
         return 'status', None
     speech = r'(?:(?:这首歌|歌曲|唱歌|演唱|歌唱|歌|曲)(?:的)?(?:过程中|中间|中途|中|里)?|中间|中途)?的?(?:说话(?:的声音|声音|声)?|聊天(?:声)?|插话|讲话声?)'

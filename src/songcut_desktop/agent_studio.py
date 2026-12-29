@@ -560,9 +560,10 @@ class AgentStudio(PlannerMixin, ToolHost):
                 if index<0:
                     index = widget.findData(value)
                 if index<=0 or not widget.itemData(index):
-                    values=performers.profile({},value)
+                    values=performers.new_profile(value)
                     performers.validate(self.cfg,self.performers,'',values)
-                    if not ask(self,'添加主播',f'将「{value}」保存为新主播并选用？默认使用直播原画，不授予 Agent 形象生图权限。'):
+                    if not ask(self,'添加主播',f'创建并选用「{value}」？默认使用直播原画，形象生图关闭。\n'
+                               f'B 站昵称默认同名，可在主播管理修改。标签为 {values["default_tags"]}。'):
                         self.reply='已取消添加。'
                         return
                     self.save_performer(value,values,True)
@@ -761,7 +762,7 @@ class AgentStudio(PlannerMixin, ToolHost):
     def execute(self, action, arg):
         self.action = action
         t = self.t
-        common = {'import':self.add_source, 'product':self.add_product, 'people':self.manage_performers,
+        common = {'import':self.add_source, 'product':self.add_product, 'people':lambda:self.manage_performers(create=arg=='new'),
                   'settings':lambda:self.editor(3), 'editor':self.editor, 'folder':self.open_dir}
         if action in common:
             return common[action]()

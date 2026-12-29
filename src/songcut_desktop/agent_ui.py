@@ -806,7 +806,7 @@ class Chat(ProjectsMixin, QFrame):
 
     def change_artist(self, index):
         if index > 0 and self.artist.itemData(index) is None:
-            self.submit('主播管理')
+            self.submit('添加主播')
         elif index > 0:
             self.submit('主播：' + self.artist.itemText(index))
         else:

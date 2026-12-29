@@ -820,10 +820,10 @@ class ToolHost(QMainWindow,Production):
                 if self.t:selector.setCurrentIndex(max(0,selector.findData(self.t['artist'])))
         finally:self.loading=prior
 
-    def manage_performers(self):
+    def manage_performers(self,*,create=False):
         if self.busy:return
         self.pause_preview()
-        dialog=performers.Manager(self)
+        dialog=performers.Manager(self,create=create)
         if dialog.exec()==QDialog.Accepted:self.save_performer(*dialog.change)
         dialog.deleteLater()
 
@@ -874,19 +874,8 @@ class ToolHost(QMainWindow,Production):
              else w.currentText() if isinstance(w,QComboBox) else w.isChecked())
         if name=='artist':
             if val==self.add_performer_label:
-                new,ok=QInputDialog.getText(self,'添加主播','输入主播名，将沿用到这场录播后续新建的单曲。')
-                new=new.strip()
-                try:valid=bool(new and c.safe_name(new)==new and new not in (self.add_performer_label,'选择演唱者'))
-                except ValueError:valid=False
-                if ok and not valid:self.warn('昵称不能为空，请避开路径符号、保留名称和超长名称。')
-                if ok and valid:
-                    try:performers.validate(self.cfg,self.performers,'',performers.profile({},new))
-                    except ValueError as e:
-                        self.warn(str(e))
-                        valid=False
                 self.refresh_performers()
-                if ok and valid:self.save_performer(new,performers.profile({},new),True)
-                return
+                return self.manage_performers(create=True)
             val=self.artist.currentData() or ''
             if val!=self.t['artist'] and self.t['kind']=='clip' and any(self.t.get(k) for k in ('cover','video','stage_scene','boards','sample','ref','background')):
                 if not ask(self,'更换本项目的主播','更换主播会重置本项目的画面、封面和导出设置。磁盘文件保留。只想改名请使用左侧「主播管理」。仍要更换？'):
