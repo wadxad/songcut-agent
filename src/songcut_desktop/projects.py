@@ -384,8 +384,8 @@ class ProjectsMixin:
         if not targets:
             return
         for t in targets:
-            if t['state'] in c.ACTIVE or c.can_release(t):
-                return h.warn(f'「{agent.project_name(t)}」正在上传、核验或等待发布。请先在「投稿核验」处理。此次没有删除任何项目。')
+            if t['state'] in c.ACTIVE:
+                return h.warn(f'「{agent.project_name(t)}」正在上传或核验，请稍后再试。此次没有删除任何项目。')
         names = [agent.project_name(t) for t in targets if t['id'] in keys]
         extra = len(targets)-len(names)
         message = '、'.join(f'「{name}」' for name in names[:3])

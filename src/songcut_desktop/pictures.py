@@ -171,7 +171,7 @@ def adjust(t,cfg,pic,kind):
 def apply(host,pic,path,generated):
     t=host.t
     if t['locked'] or pic not in items(t):
-        raise ValueError('图片已变化或项目已锁定，未应用修改。')
+        raise ValueError('图片已变化或正在上传，未应用修改。')
     with Image.open(path) as im:
         im.load()
     if pic.key=='cover':

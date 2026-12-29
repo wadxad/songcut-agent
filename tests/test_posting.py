@@ -45,26 +45,37 @@ class PostingTests(unittest.TestCase):
         result=self.attempt(frame)
         chooser.set_files.assert_not_called()
         self.assertFalse(self.record.exists())
-        self.assertFalse(result["locked"])
+        self.assertEqual(result["state"],"已预检")
         self.assertIn("尚未上传",result["message"])
 
-    def test_known_size_rejection_releases_only_this_reservation(self):
+    def test_old_tab_record_never_blocks_fresh_fill(self):
         from playwright.sync_api import Error
         frame,chooser=self.frame()
         chooser.set_files.side_effect=Error("FileChooser.set_files: Cannot transfer files larger than 50Mb to a browser not co-located with the server")
-        self.assertFalse(self.attempt(frame)["locked"])
+        self.assertEqual(self.attempt(frame)["state"],"已预检")
         self.assertFalse(self.record.exists())
-        self.record.write_text('{"tab":"other"}')
-        with self.assertRaises(FileExistsError):
-            self.attempt(frame)
-        self.assertEqual(json.loads(self.record.read_text()),dict(tab="other"))
-        chooser.set_files.assert_called_once()
+        self.record.write_text('{"tab":"old"}')
+        for index in range(2):
+            self.t.update(id='one',draft_attempt=str(index))
+            ctx=MagicMock()
+            ctx.new_page.return_value=frame.page
+            frame.page.frames=[frame]
+            frame.url=self.p.UPLOAD
+            frame.locator.side_effect=lambda s: MagicMock(count=lambda:int(s==self.p.VIDEO))
+            with patch.object(self.p,"select_video") as select:
+                current,record=self.p.draft_frame(ctx,self.t,'fill')
+                ctx.new_page.assert_called_once()
+                select.assert_called_once()
+                self.assertIs(current,frame)
+                self.assertNotEqual(record,self.record)
+                record.write_text('{"tab":"new"}')
+                self.record=record
 
-    def test_uncertain_upload_and_queue_mismatch_keep_lock(self):
+    def test_uncertain_upload_and_queue_mismatch_preserve_tab(self):
         from playwright.sync_api import Error
         frame,chooser=self.frame()
         chooser.set_files.side_effect=Error("timeout")
-        with self.assertRaisesRegex(ValueError,"勿重传"):
+        with self.assertRaisesRegex(ValueError,"新开一页"):
             self.attempt(frame)
         self.assertEqual(json.loads(self.record.read_text()),dict(tab="tab1"))
         self.t["snap"]["uid"]="456"

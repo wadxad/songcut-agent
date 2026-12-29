@@ -565,24 +565,23 @@ class ToolHost(QMainWindow,Production):
         self.file_btn=button('换成片',self.pick_video)
         self.cover_btn=button('换封面',self.pick_cover)
         self.check_btn=button('离线预检',self.check,'primary',step=10)
-        self.fill_btn=button('上传并填稿（可选）',lambda:self.send('fill'),'primary',step=11)
+        self.fill_btn=button('上传并填稿',self.fill_once,'primary',step=11)
         self.resume_btn=button('续填原页',lambda:self.send('resume'))
         self.verify_btn=button('核验原页',lambda:self.send('verify'),'outline')
         self.done_btn=button('登记已发布',self.register,'outline')
         self.job_btn=button('刷新进度',lambda:self.poll(True))
-        self.release_btn=button('网页已关 · 确认未发布并解锁',self.release,'danger')
         self.draft_play=button('播放成片',lambda:self.open_file('video'),'audition',icon='play')
         self.publishmeta=card(row(section_title('版本与文件','folder'),1,self.draft_play,self.file_btn,self.cover_btn),
                 self.video,self.draft_cover,self.draft_title,row(self.statement2,self.tag_origin,(self.tag,1),self.reset_tags,self.check_btn))
         self.actions=card(row(section_title('专用 Chrome','window'),1,self.uid,button('打开登录页',lambda:self.browser('open')),
                               button('检查账号',lambda:self.browser('status'))),
-                    hint('上传后将锁定当前版本。脚本仅填表和核验，发布请在原页手动完成。'),
+                    hint('每点一次「上传并填稿」都会新开一页并上传一次。只改原页请选「续填原页」。最后请在 B 站发布。'),
                     row(self.fill_btn,self.verify_btn,self.resume_btn,self.job_btn,1,self.done_btn),self.logs)
         self.collection_label=label('','chip')
         self.post_settings=button('主播投稿设置',self.manage_performers,'outline')
         self.report_card=card(row(section_title('实际填稿内容','check'),1,self.collection_label,self.post_settings),
                               (self.report,1))
-        return page(self.release_btn,self.publishmeta,(self.report_card,1),self.actions)
+        return page(self.publishmeta,(self.report_card,1),self.actions)
 
     def settings_page(self):
         self.deep=combo(['deepseek-flash','deepseek-v4-pro'])
@@ -965,6 +964,7 @@ class ToolHost(QMainWindow,Production):
     def invalidate(self):
         self.t.pop('snap',None)
         self.t.pop('check',None)
+        self.t['job']=''
         self.t['state']='待预检' if self.t['video'] else '待编辑'
         self.t['message']=''
 
@@ -1080,7 +1080,7 @@ class ToolHost(QMainWindow,Production):
         self.draft_title.setText('标题    '+(t['title'] or '待填写'))
         prefs=c.posting(t,self.cfg)
         target=t.get('check',{}).get('collection',prefs['collection']) if t['locked'] else prefs['collection']
-        prefix='已锁定 · ' if t['locked'] else ''
+        prefix='处理中 · ' if t['state'] in c.ACTIVE else ''
         self.collection_label.setText(prefix+('合集 · '+target[:18]+('…' if len(target)>18 else '') if target else '不选合集'))
         self.collection_label.setToolTip(target or '不选合集')
         self.post_settings.setEnabled(bool(self.t and not t['locked']))
@@ -1090,15 +1090,14 @@ class ToolHost(QMainWindow,Production):
             if self.report.toPlainText()!=report:self.report.setPlainText(report)
         self.logs.setPlainText('\n'.join(t['log'][-20:])+('\n'+t['message'] if t['message'] else ''))
         self.logs.verticalScrollBar().setValue(self.logs.verticalScrollBar().maximum())
-        self.fill_btn.setEnabled(bool(t.get('check')) and not t['locked'] and c.can_draft(t,self.cfg))
-        can=t['locked'] and t['state'] not in (*c.ACTIVE,'已登记发布')
+        self.fill_btn.setEnabled(bool(t['video']) and t['state'] not in c.ACTIVE and c.can_draft(t,self.cfg))
+        can=c.has_draft(t)
         self.resume_btn.setEnabled(can)
         self.verify_btn.setEnabled(can)
         self.done_btn.setEnabled(can)
         self.job_btn.setEnabled(bool(t['job']) and t['state']!='已登记发布')
         self.check_btn.setEnabled(not t['locked'] and c.can_draft(t,self.cfg))
         self.check_btn.setToolTip('' if c.can_draft(t,self.cfg) else '请在主播投稿设置填写 B 站昵称，或另存投稿包手动上传。')
-        self.release_btn.setVisible(c.can_release(t))
         self.guidance()
 
     def guidance(self):
@@ -1160,14 +1159,6 @@ class ToolHost(QMainWindow,Production):
             self.product_btn.setText('播放已有成片' if not t.get('rendered_mode') else '播放成片 · '+t['rendered_mode'])
             self.product_btn.setVisible(bool(t['video']))
 
-    def release(self):
-        if not self.t or not c.can_release(self.t) or self.busy:return
-        if not ask(self,'确认未发布',f"确认《{self.t['song']}》尚未发布，并已放弃原网页填稿？\n将停止跟踪并清除本机预检。保留素材和成片，不会操作网页或重新上传。"):return
-        c.release_unpublished(self.t)
-        self.persist()
-        self.load()
-        self.tab(0 if self.t['source'] else 1)
-
     def reset_song_tags(self):
         if not self.t or self.t['locked']:return
         self.tag.clear()
@@ -1224,7 +1215,7 @@ class ToolHost(QMainWindow,Production):
         from .agent import project_name
         t=copy.deepcopy(self.t)
         t['project_name']=project_name(t)[:84]+' · 副本'
-        for k in ('snap','check','agent_run','agent_checkpoint','pinned'): t.pop(k,None)
+        for k in ('snap','check','agent_run','agent_checkpoint','pinned','draft_attempt'): t.pop(k,None)
         t.update(id=c.task()['id'],state='待编辑',locked=False,job='',log=[],message='新版本，请核对文件并另存投稿包。',bv='')
         self.new(t)
 
@@ -2302,39 +2293,48 @@ class ToolHost(QMainWindow,Production):
         self.run('核对专用 Chrome 账号…',work,self.say)
 
     def record(self,t,values):
-        unlocked=t['locked'] and values.get('locked') is False
+        was_busy=t['locked']
         t.update(values)
+        t['locked']=bool(t.get('job') and t['state'] in c.ACTIVE)
+        if t['state'] not in c.ACTIVE:t['job']=''
         msg=values.get('message','')
         if msg and (not t['log'] or msg not in t['log'][-1]):
             t['log']=(t['log']+[datetime.now().strftime('%H:%M:%S')+'  '+msg])[-50:]
         self.store.save(t['id'],t)
         if self.t is t:
-            if unlocked:self.load()
+            if was_busy!=t['locked']:self.load()
             else:self.summary()
             self.say(msg or t['state'])
         else:
             self.update_node(t)
 
+    def fill_once(self):
+        t=self.t
+        if not t or self.busy or t['state'] in c.ACTIVE:return
+        def ready(result):
+            if self.t is not t:return
+            self.update_task(**result,state='已预检',message='本次预检通过。')
+            self.send('fill',direct=True)
+        self.run('正在核对成片、音轨和投稿资料…',lambda _:c.preflight(t,self.cfg),ready)
+
     def confirm_upload(self,message):
         return ask(self,'确认上传并填稿',message)
 
-    def send(self,mode):
+    def send(self,mode,*,direct=False):
         t=self.t
-        if mode=='fill' and t['locked'] or mode!='fill' and not t['locked']:return
+        if not t or self.busy or t['state'] in c.ACTIVE:return
+        if mode!='fill' and not c.has_draft(t):
+            return self.warn('当前资料没有可核验或续填的稿件。')
         try:
             if c.snapshot(t,self.cfg)!=t.get('snap'):raise ValueError('版本文件、账号或脚本设置已变化，请检查原页或重新预检。')
         except Exception as e:return self.warn(str(e))
         if mode=='fill':
-            for other in self.tasks:
-                if other is t or not other['locked']: continue
-                if other['video']==t['video'] or (Path(other['video']).exists() and os.path.samefile(other['video'],t['video'])):
-                    return self.warn('已有此成片的填稿记录。请先检查原记录和稿件管理，不重复上传。')
             msg=(f"目标 UID  {self.cfg['uid']}\n投稿合集  {t['check']['collection'] or '不选合集'}\n{t['title']}\n{t['video']}\n{t['cover']}\n{t['statement']}\n\n"
-                 "确认本版尚未投稿、已核对素材与声明？这会真实上传并填表，可能补写标题文件中的原唱。不会点击发布。")
-            if not self.confirm_upload(msg):return
+                 "这会上传成片、封面并填表。每次上传新开一页，最终由你在 B 站发布。继续？")
+            if not direct and not self.confirm_upload(msg):return
             self.run('先检查目标账号，尚未选择视频…',
                      lambda _:c.script(self.cfg,'draft_browser',['--open','--account-uid',self.cfg['uid']]),
-                     lambda result:self.start_publish(mode) if c.json.loads(result.splitlines()[-1])['state']=='ready'
+                     lambda result:self.start_publish(mode) if self.t is t and c.json.loads(result.splitlines()[-1])['state']=='ready'
                      else self.warn('请在专用 Chrome 核实账号。'))
             return
         if mode=='resume' and not ask(self,'原页续填','在原页重新填写本版资料与封面，不重新选择视频。继续？'):return
@@ -2342,7 +2342,10 @@ class ToolHost(QMainWindow,Production):
 
     def start_publish(self,mode):
         t=self.t
-        self.record(t,dict(locked=True,state='核验中' if mode=='verify' else '上传中',job='',message='已锁定版本，正在操作专用 Chrome。'))
+        if self.busy or t['state'] in c.ACTIVE:return
+        if mode=='fill':
+            t['draft_attempt']=c.uuid.uuid4().hex
+        self.record(t,dict(state='上传中' if mode=='fill' else '核验中',job='',message='正在操作专用 Chrome。'))
         self.load()
         self.run('等待账号核验和原页操作…',lambda _:c.publish(t,self.cfg,mode),
                  lambda result:self.record(t,result),

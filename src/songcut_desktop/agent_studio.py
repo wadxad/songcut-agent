@@ -29,6 +29,7 @@ from .desktop_requests import DesktopRequests
 class AgentStudio(PlannerMixin, ToolHost):
     chat = None
     action = None
+    direct_upload = False
 
     def __init__(self, store):
         super().__init__(store)
@@ -119,7 +120,7 @@ class AgentStudio(PlannerMixin, ToolHost):
 
         def complete(result):
             done(result)
-            if self.action=='publish' and isinstance(result,dict) and result.get('locked') is False:
+            if self.action=='publish' and isinstance(result,dict) and result.get('state')=='已预检':
                 self.reply=result['message']
             if (not self.busy and self.action=='produce' and self.step and
                     self.step.action=='export' and self.t['video']):
@@ -127,7 +128,7 @@ class AgentStudio(PlannerMixin, ToolHost):
                 self.chat.append('assistant','成片已导出并通过解码检查。\n'+self.t['video'])
                 self.produce_next()
             if (not self.busy and self.action=='publish' and self.step and
-                    self.step.action=='upload_draft' and self.t['locked']
+                    self.step.action=='upload_draft'
                     and self.t['state'] in (*c.ACTIVE,'待人工发布')):
                 self.advance('upload_draft')
             if not self.busy:
@@ -178,6 +179,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         self.previous_subtitle = self.t and self.t.get('subtitle')
         self.previous_cover = self.t and self.t.get('cover')
         self.request_goal = text
+        self.direct_upload = approved is None and text.strip()=='上传并填稿'
         self.show_candidates = False
         self.picker_flags = {}
         self.retry_picks = ()
@@ -321,7 +323,7 @@ class AgentStudio(PlannerMixin, ToolHost):
             msg = '成片已导出并通过解码检查。\n'+t['video']
         elif not msg and action in ('export','raw','produce') and t['kind']=='clip':
             msg = '未完成导出，原文件保留。\n'+agent.summary(t)
-        if not msg and action in ('publish','resume','verify','register') and t['locked']:
+        if not msg and action in ('publish','resume','verify','register') and t['state'] in (*c.ACTIVE,'待人工发布','已登记发布','待处理'):
             msg = agent.summary(t)
         if not msg and action == 'check' and t.get('check'):
             msg = agent.materials(t,self.cfg)+'\n> 核对无误后，可以说「上传并填稿」。最后由你在 B 站发布。'
@@ -411,7 +413,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         if not indices:
             if self.plan_loop:
                 self.plan_unavailable = '没有符合条件的待核片段'
-            self.reply = '没有可复核的片段。已跳过高把握、手改、已预检或锁定的项目，以及未被选用的“不选”片段。未联网识曲。'
+            self.reply = '没有可复核的片段。已跳过高把握、手改、已预检或正在上传的项目，以及未被选用的“不选”片段。未联网识曲。'
             return
         selection.ensure_source(root)
         targets = [parts[i] for i in indices]
@@ -536,7 +538,7 @@ class AgentStudio(PlannerMixin, ToolHost):
             self.reply = '项目已改名为“'+value+'”。'
             return
         if self.t['locked']:
-            raise ValueError('此版本已锁定，请先检查原稿件。')
+            raise ValueError('正在上传或核验，请稍后再试。')
         if self.t['kind']=='recording' and field!='artist':
             raise ValueError('请先选一段建立单曲，再修改歌曲资料。')
         if field=='title' and len(value)>80:
@@ -736,8 +738,10 @@ class AgentStudio(PlannerMixin, ToolHost):
         def ready(result):
             self.update_task(**result,state='已预检',message='预检通过，请核对资料。')
             self.advance('preflight')
-            self.reply = '预检通过，尚未上传。确认后可再说“上传并填稿”。'
-            self.send('fill')
+            self.reply = '本次预检通过，尚未开始上传。'
+            if self.direct_upload:
+                self.advance('confirm_upload',True)
+            self.send('fill',direct=self.direct_upload)
             if self.busy:
                 self.reply = ''
         self.invalidate()
@@ -828,14 +832,14 @@ class AgentStudio(PlannerMixin, ToolHost):
             return self.browser('open')
         if action=='draft' and t['kind']!='recording':
             return self.editor(2)
-        if t['locked']:
-            if t['state'] not in (*c.ACTIVE,'已登记发布') and not t['bv']:
-                if action in ('resume','verify'):
-                    return self.send(action)
-                if action=='register':
-                    return self.register()
-            self.reply = '这个版本已锁定，不会重复上传。\n'+agent.summary(t)
+        if t['locked'] or t['state'] in c.ACTIVE:
+            self.reply = '正在上传或核验，请稍后再试。\n'+agent.summary(t)
             return
+        if action in ('resume','verify','register'):
+            if not c.has_draft(t):
+                self.reply='当前资料没有待核验的稿件。'
+                return
+            return self.register() if action=='register' else self.send(action)
         if action=='artist':
             self.reply = '在右上角选择主播，或回复“主播：名字”。'
             return

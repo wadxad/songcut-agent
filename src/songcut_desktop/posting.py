@@ -1,7 +1,7 @@
 """Bilibili draft assistant. Local checks are separate from browser operations.
 
 No credentials, session export, publishing endpoint or final submit action.
-Only a new draft may choose a video. Later checks refer to the same browser tab.
+Each explicit fill opens a fresh tab. Resume and verify only use the saved tab.
 """
 import hashlib
 import json
@@ -122,11 +122,14 @@ def browser(uid,open_window=False,action=None):
             if result["state"]!="ready":raise ValueError(result["message"])
             return action(context)
     except Error:
-        raise ValueError("网页未按预期响应，请检查专用 Chrome 的登录、上传进度或未填项。保留原页，不重复上传。") from None
+        raise ValueError("网页未按预期响应，请检查专用 Chrome 的登录、上传进度或未填项。可核验原页，再次上传会新开一页。") from None
 
 
 def draft_record(t):
-    key=hashlib.sha256(c.encode(t["snap"]).encode()).hexdigest()
+    # An attempt identifies a tab for resume/verify, never permission to upload.
+    # Old projects stored tab references by snapshot alone.
+    identity=[t["id"],t["draft_attempt"]] if t.get("draft_attempt") else t["snap"]
+    key=hashlib.sha256(c.encode(identity).encode()).hexdigest()
     return c.HOME/"draft-tabs"/(key+".json")
 
 
@@ -144,10 +147,9 @@ def select_video(frame,video,record,target):
             raise ValueError("未找到视频文件选择框。")
     except Error:
         raise ValueError("未能打开 B 站的视频文件选择框。") from None
-    # Reserve the tab immediately before handing the file to Chrome. Once that
-    # call starts, even a timeout may mean the upload has already begun.
+    # Keep the tab available for inspection even if the file chooser times out.
     record.parent.mkdir(parents=True,exist_ok=True)
-    with record.open("x") as out:
+    with record.open("w") as out:
         json.dump(dict(tab=target),out)
     try:
         chooser.set_files(video,timeout=15000)
@@ -155,7 +157,7 @@ def select_video(frame,video,record,target):
         if "Cannot transfer files larger than 50Mb to a browser not co-located" in str(exc):
             record.unlink()
             raise ValueError("浏览器连接不支持本机大文件，请重启专用 Chrome。") from None
-        raise ValueError("未能确认 Chrome 是否接收了成片，请核对原页的上传队列，勿重传。") from None
+        raise ValueError("未能确认 Chrome 是否接收了成片，请检查原页上传队列。再次上传会新开一页。") from None
 
 
 def draft_frame(ctx,t,mode):
@@ -165,7 +167,6 @@ def draft_frame(ctx,t,mode):
         try:return session.send("Target.getTargetInfo")["targetInfo"]["targetId"]
         finally:session.detach()
     if mode=="fill":
-        if record.exists():raise ValueError("此版本已有上传记录，请核对原页，不重复提交。")
         page=ctx.new_page()
         page.goto(UPLOAD,wait_until="domcontentloaded",timeout=30000)
     else:
@@ -282,7 +283,7 @@ def upload(t,cfg,mode):
         try:
             frame.locator(TITLE).wait_for(timeout=40000)
         except Error:
-            raise ValueError("已选择成片，未等到投稿表单。请检查原页上传进度，勿重传。") from None
+            raise ValueError("已选择成片，未等到投稿表单。请检查原页上传进度。再次上传会新开一页。") from None
         if (frame.locator(QUEUE).count()!=1 or
                 Path(t["check"]["video"]).stem not in frame.locator("body").inner_text().splitlines()):
             raise ValueError("上传队列与本次成片不符，已停止填稿，请核对原页。")
@@ -296,5 +297,5 @@ def upload(t,cfg,mode):
     except (ValueError,OSError) as exc:
         if mode!="fill" or draft_record(t).exists():
             raise
-        return dict(locked=False,job="",state="已预检",
+        return dict(job="",state="已预检",
                     message=f"本次未选择视频，尚未上传。{exc}核对后可重试「上传并填稿」。")

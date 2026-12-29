@@ -97,7 +97,7 @@ class PlannerMixin:
 
     def start_plan(self, goal, *, clip_creation=False, automatic=False):
         if not self.t or self.t['locked']:
-            self.reply = ('当前版本已锁定，不能发起规划。\n' if self.t else '') + agent.summary(self.t)
+            self.reply = ('正在上传或核验，请稍后再试。\n' if self.t else '') + agent.summary(self.t)
             return
         self.plan_project = self.t['id']
         self.plan_goal = goal
@@ -123,7 +123,7 @@ class PlannerMixin:
 
     def plan_state(self):
         if not self.t or self.t['id'] != self.plan_project or self.t['locked']:
-            raise ValueError('项目已改变或锁定，已停止规划。')
+            raise ValueError('项目已改变或正在处理，已停止规划。')
         context, tools = snapshot(self.t, self.tasks, self.existing(), self.plan_picks, self.cfg)
         target=agent.TARGET.search(self.plan_goal)
         if self.t['kind']=='recording':
@@ -317,7 +317,7 @@ class PlannerMixin:
         elif name == 'titles':
             detail = agent.title_choices(t)
         elif name == 'check':
-            detail = '投稿预检通过，尚未上传。\n'+self.report_text(t)+'\n如需上传，请发送“上传并填稿”并确认。'
+            detail = '投稿预检通过，尚未上传。\n'+self.report_text(t)+'\n如需上传，请发送“上传并填稿”。'
         elif name in ('sample','export','cover'):
             detail = t[{'sample':'sample','export':'video','cover':'cover'}[name]]
             if name in ('sample','export'):

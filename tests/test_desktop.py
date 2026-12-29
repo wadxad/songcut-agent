@@ -449,10 +449,10 @@ class DesktopTests(unittest.TestCase):
         w=self.window()
         root,clips=self.project_group(w)
         with patch.object(w,"warn") as warn, patch.object(projects,"ask") as ask:
-            for status in ("上传中","核验中","待人工发布"):
+            for status in ("上传中","核验中"):
                 clips[1].update(locked=True,state=status)
                 w.chat.delete_projects({root["id"],clips[1]["id"]})
-            self.assertEqual(warn.call_count,3)
+            self.assertEqual(warn.call_count,2)
             ask.assert_not_called()
         self.assertEqual(len(w.tasks),4)
         with self.assertRaises(ValueError):
@@ -692,7 +692,7 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(w.tools_window.isVisible())
         self.assertIn('## 投稿资料',w.reply)
 
-    def test_materials_snapshot_is_used_only_if_current_or_locked(self):
+    def test_materials_snapshot_is_used_only_if_current_or_active(self):
         from songcut_desktop import agent
         w=self.window()
         cfg=dict(w.cfg,uid='12345',profiles={'主播':dict(mention='昵称',description='新简介')})
@@ -711,11 +711,11 @@ class DesktopTests(unittest.TestCase):
         self.assertIn('需重新预检',current)
         self.assertIn('新简介',current)
         self.assertNotIn('已检简介',current)
-        t.update(locked=True,state='待人工发布')
+        t.update(locked=True,state='上传中')
         self.assertIn('已检简介',agent.materials(t,cfg))
         self.assertNotIn('尚未上传',agent.materials(t,cfg))
 
-    def test_posting_steps_require_current_preflight_and_respect_locks(self):
+    def test_posting_steps_after_upload_stay_editable(self):
         from songcut_desktop import next_steps,agent
         w=self.window()
         cfg=dict(w.cfg,uid='12345',profiles={'主播':{'mention':'昵称'}})
@@ -738,13 +738,110 @@ class DesktopTests(unittest.TestCase):
         self.assertIn('上传并填稿',steps())
         self.assertEqual(agent.parse('发布视频'),agent.parse('上传并填稿'))
         cover.write_bytes(b'changed')
-        self.assertNotIn('上传并填稿',steps())
-        t.update(locked=True,state='待人工发布')
+        self.assertIn('上传并填稿',steps())
+        self.assertIn('投稿预检',steps())
+        t.update(locked=False,state='待人工发布',snap=self.core.snapshot(t,cfg))
         self.assertIn('核验原页',steps())
+        self.assertIn('上传并填稿',steps())
+        self.assertIn('生成标题',next_steps.guide(t,cfg=cfg)[1])
         t.update(bv='BV123',state='已登记发布')
         self.assertNotIn('核验原页',steps())
-        for name in ('上传并填稿','发布视频','生成标题','导出正片','撤销改图','这张调亮一点','登记BV'):
-            self.assertNotIn(name,next_steps.guide(t,focus=True,cfg=cfg)[1])
+        self.assertIn('上传并填稿',steps())
+        self.assertNotIn('登记BV',next_steps.guide(t,cfg=cfg)[1])
+
+    def test_old_posting_records_can_be_edited_after_restart_and_restore(self):
+        c=self.core
+        store=c.Store(self.folder)
+        self.addCleanup(store.conn.close)
+        for state in ('待处理','待人工发布','已登记发布','上传中'):
+            t=c.task(kind='product',locked=True,state=state,bv='BV123' if state=='已登记发布' else '',
+                     log=['原记录'],title='示例标题')
+            store.save(t['id'],t)
+        bg=c.task(kind='product',locked=True,state='上传中',job='job')
+        store.save(bg['id'],bg)
+        _,tasks=store.load()
+        for t in tasks:
+            if t['id']==bg['id']:
+                self.assertTrue(t['locked'])
+                continue
+            self.assertFalse(t['locked'])
+            self.assertEqual(t['log'],['原记录'])
+            self.assertEqual(t['title'],'示例标题')
+            if t['state']=='已登记发布':self.assertEqual(t['bv'],'BV123')
+            self.assertNotIn(t['state'],c.ACTIVE)
+            if t['state']=='待人工发布':
+                store.archive_projects([dict(t,locked=True)])
+                restored,=store.restore_projects([t['id']])
+                self.assertFalse(restored['locked'])
+        self.assertEqual(sum(t['locked'] for t in store.load()[1]),1)
+
+    def test_one_click_one_fill_no_persistent_lock_or_auto_retry(self):
+        from songcut_desktop import agent,studio,posting
+        w=self.window()
+        c=self.core
+        cover=self.folder/'cover.jpg'
+        c.Image.new('RGB',(800,600),'navy').save(cover)
+        t=c.task(kind='product',artist='主播',song='示例',title='标题',original='歌手',
+                 video=str(self.video()),cover=str(cover),folder=str(self.folder),statement=c.STATEMENTS[1])
+        w.cfg.update(uid='123',profiles={'主播':{'mention':'昵称'}})
+        w.new(t)
+        w.conversation()
+        t.update(c.preflight(t,w.cfg),state='已预检')
+        w.chat.refresh()
+        calls=[]
+        def fake_upload(task,cfg,mode):
+            calls.append((mode,posting.draft_record(task)))
+            if len(calls)==2:
+                raise ValueError('测试中断')
+            return dict(job='',state='待人工发布',message='测试核验通过')
+        def wait():
+            end=time.monotonic()+8
+            while w.busy and time.monotonic()<end:
+                time.sleep(.01)
+                self.app.processEvents()
+            self.assertFalse(w.busy)
+            self.assertFalse(w.action)
+            self.assertFalse(t['locked'])
+            self.assertTrue(w.fill_btn.isEnabled())
+            self.assertTrue(w.tag.isEnabled())
+            self.assertNotIn('锁定',agent.materials(t,w.cfg))
+            self.assertFalse(w.store.conn.execute("select json_extract(data,'$.locked') from records where id=?",(t['id'],)).fetchone()[0])
+        with patch.object(c,'script',return_value='{"state":"ready"}'), \
+             patch.object(posting,'upload',side_effect=fake_upload), \
+             patch.object(studio,'ask',side_effect=AssertionError('unexpected prompt')):
+            w.chat.input.setPlainText('保留草稿')
+            for i,state in enumerate(('待人工发布','待处理','待人工发布'),1):
+                btn=next(b for b in w.chat.prompts if b.property('command')=='上传并填稿')
+                btn.click()
+                btn.click()
+                wait()
+                self.assertEqual(t['state'],state,w.chat.history.recent(t['id']))
+                self.assertEqual(len(calls),i)
+                self.assertEqual(w.chat.input.toPlainText(),'保留草稿')
+            self.assertEqual(len(set(calls)),3)
+            self.submit_wait(w,'核验原页')
+            self.assertEqual(calls[-1],('verify',calls[2][1]))
+            w.chat.input.setPlainText('/上传并填稿')
+            w.chat.hints.itemClicked.emit(w.chat.hints.currentItem())
+            wait()
+            self.assertEqual(len(calls),5)
+            w.editor(2)
+            w.fill_btn.click()
+            wait()
+            self.assertEqual(len(calls),6)
+            w.conversation()
+            self.submit_wait(w,'标题：新标题')
+            self.assertEqual(t['title'],'新标题')
+            self.assertNotIn('snap',t)
+            self.assertIn('上传并填稿',w.chat.command_list[:3])
+            self.assertEqual(len(calls),6)
+            with patch.object(c,'script',return_value='{"state":"mismatch"}'):
+                self.submit_wait(w,'上传并填稿')
+                self.assertEqual(len(calls),6)
+            with patch.object(w,'confirm_upload',return_value=False) as confirm:
+                self.submit_wait(w,'发布视频')
+                confirm.assert_called_once()
+                self.assertEqual(len(calls),6)
 
     def test_export_report_keeps_paths_and_repair_times_collapsed(self):
         from songcut_desktop import chat_report

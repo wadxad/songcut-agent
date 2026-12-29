@@ -322,12 +322,12 @@ def missing(t):
 
 
 def materials(t, cfg):
-    """Read current form values or the exact locked submission without running a preflight."""
+    """Read the current form and any matching preflight without initiating an upload."""
     if t['kind']=='recording':
         return '请先在左侧选一首已建单曲，再查看「投稿资料」。'
     from . import next_steps
-    locked=t['locked']
-    checked=locked or next_steps.checked(t,cfg)
+    active=t['state'] in c.ACTIVE
+    checked=active or next_steps.checked(t,cfg)
     check=(t.get('check') or {}) if checked else {}
     data={**c.posting_preview(t,cfg),**check}
     def file_label(key):
@@ -335,8 +335,9 @@ def materials(t, cfg):
         if not path:return '未选择'
         return Path(path).name+('' if Path(path).is_file() else '（找不到文件）')
     missing_fields=missing(t)
-    if locked:
-        status='已锁定 · '+t['state']+(' · '+t['bv'] if t.get('bv') else '')
+    if active or (checked and t['state'] in ('待人工发布','已登记发布','待处理')):
+        status=t['state']
+        if t['state']=='已登记发布' and t.get('bv'):status+=' · '+t['bv']
     elif checked:
         status='预检通过，尚未上传'
     elif missing_fields:
@@ -366,7 +367,7 @@ def materials(t, cfg):
     if check.get('提示'):lines.append('! '+check['提示'])
     if check.get('hires_flac') is False and data.get('hires_enabled',True):
         lines.append('! 音轨不符合 48 kHz / 24-bit FLAC 预设。')
-    if not locked:
+    if not active:
         if len(tags)+bool(data.get('activity'))>10:
             lines.append('! 标签和活动合计超过 10 个，请删减。')
         if not t['original']:lines.append('> 原唱尚未确定，核实后可发「原唱：歌手名」。')
@@ -403,8 +404,8 @@ def summary(t):
         info.append('原唱  '+t['original'])
     if t['title']:
         info.append('标题  '+t['title'])
-    if t['locked']:
-        info.append(t['bv'] or t['message'] or '已锁定，请核验原投稿页。')
+    if t['state'] in (*c.ACTIVE,'待人工发布','已登记发布') or c.has_draft(t):
+        info.append(t['message'] or '请核验原投稿页。')
     else:
         items = missing(t)
         info.append('投稿还缺' + '、'.join(items) if items else
@@ -448,7 +449,7 @@ HELP = """导入录播后可以说
 
 准备发布时可以说
 投稿资料　·　创作声明　·　投稿预检　·　上传并填稿
-上传会先请你确认，最后由你在 B 站网页发布。
+点击「上传并填稿」直接上传一次。再次点击会新开一页，最后由你在 B 站网页发布。
 在「设置」中可允许自动调用付费服务。发送「恢复逐次确认」即可关闭。"""
 
 

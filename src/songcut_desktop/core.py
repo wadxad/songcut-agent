@@ -218,8 +218,8 @@ class Store:
     def archive_projects(self, projects):
         # A whole recording and its clips move together or not at all.
         ids={t['id'] for t in projects}
-        if any(t['state'] in ACTIVE or can_release(t) for t in projects):
-            raise ValueError('请等待上传或核验结束，待发布的项目请先在「投稿核验」中处理。')
+        if any(t['state'] in ACTIVE for t in projects):
+            raise ValueError('请等待本次上传或核验结束。')
         with self.conn:
             for t in projects:
                 self.conn.execute('insert into removed values (?,?)',(t['id'],encode(t)))
@@ -239,6 +239,7 @@ class Store:
         items=[removed[key] for key in removed if key in keys]
         with self.conn:
             for t in reversed(items):
+                restore_posting_state(t)
                 self.conn.execute('insert into records values (?,?)',(t['id'],encode(t)))
                 self.conn.execute('delete from removed where id=?',(t['id'],))
         return items
@@ -266,24 +267,32 @@ class Store:
         tasks = list(items.values())
         organize(tasks)
         for t in tasks:
-            if t['state'] in ACTIVE and not t.get('job'):
-                t['state'] = '待处理'
-                t['message'] = '上次填稿中断，请先核验原页，勿重传。'
+            if restore_posting_state(t):
                 self.save(t['id'], t)
         return cfg, tasks
 
 
-def can_release(t):
-    return t['locked'] and not t.get('bv') and t['state'] not in (*ACTIVE,'已登记发布')
+def restore_posting_state(t):
+    # Old versions kept the whole project read-only even after a failed upload.
+    # Only a live background job needs protection across restarts.
+    changed=False
+    if t['state'] in ACTIVE and not t.get('job'):
+        t.update(state='待处理',message='上次填稿中断，可核验原页。再次上传会新开一页。')
+        changed=True
+    elif t.get('locked') and t['state']=='待处理':
+        t['message']='上次填稿未核验。可检查原页，或点击「上传并填稿」新开一页。'
+    active=t['state'] in ACTIVE
+    if not active and t.get('job'):
+        t['job']=''
+        changed=True
+    if t.get('locked')!=active:
+        t['locked']=active
+        changed=True
+    return changed
 
 
-def release_unpublished(t):
-    if not can_release(t):
-        raise ValueError('上传、核验中或已发布的任务不能解除锁定。')
-    t.pop('snap',None)
-    t.pop('check',None)
-    t.update(locked=False,job='',state='待编辑',message='已确认未发布，已解除本地锁定。重新上传前请先核对稿件管理并预检。')
-    t['log']=(t['log']+[datetime.now().strftime('%H:%M:%S')+'  '+t['message']])[-50:]
+def has_draft(t):
+    return bool(t.get('check') and t.get('snap') and t['state'] in ('待处理','待人工发布'))
 
 
 def task(**kw):
@@ -570,7 +579,7 @@ def posting_defaults(cfg,key):
 
 
 def posting(t,cfg):
-    # Old locked drafts predate editable settings and used the original presets.
+    # An external background job uses its original settings until it finishes.
     if t.get('locked'):
         return t.get('snap',{}).get('posting',posting_defaults({},t['artist']))
     return posting_defaults(cfg,t['artist'])

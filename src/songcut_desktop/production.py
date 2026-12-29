@@ -147,7 +147,7 @@ class Production:
         allowed={}
         for t in sorted(choices,key=lambda x:x['start']):
             reason=''
-            if t['locked'] or t.get('check'):reason='已锁定或已预检'
+            if t['locked'] or t.get('check'):reason='正在上传或已预检'
             else:
                 try:stage.validate(t)
                 except ValueError as e:reason=str(e)
@@ -161,7 +161,7 @@ class Production:
                 item.setCheckState(Qt.Unchecked if t['video'] else Qt.Checked)
             box.addItem(item)
         lay.addWidget(heading('选择要制作的单曲'))
-        lay.addWidget(hint('按每首歌已保存的画面、字幕与音轨设置依次制作。灰色项目需先补资料或已锁定。文件另存，不联网、不上传。'))
+        lay.addWidget(hint('按每首歌已保存的画面、字幕与音轨设置依次制作。灰色项目需补资料、正在上传或已预检。文件另存，不联网、不上传。'))
         lay.addWidget(box,1)
         preview=QCheckBox('只做小样（精彩前置会连同衔接一起预览）')
         preview.setChecked(True)

@@ -66,19 +66,23 @@ def checked(t, cfg):
 
 
 def production(t, pics, cfg):
-    if t['locked']:
-        if c.can_release(t):
-            return Guide('稿件已锁定', ('投稿核验','核验原页','项目进度'), '核对原稿件，避免重复上传…')
-        return Guide(t['state'], ('项目进度','投稿核验','打开目录'), '查看进度或核对投稿资料…')
+    if t['state'] in c.ACTIVE:
+        return Guide(t['state'], ('项目进度','投稿资料','打开目录'), '本次操作进行中…')
+    if c.has_draft(t) and checked(t,cfg):
+        title='已填稿 · 待网页发布' if t['state']=='待人工发布' else '上次填稿待检查'
+        return Guide(title, ('核验原页','原页续填','上传并填稿'), '再次上传会新开一页，只补资料请选「原页续填」…')
     if t['video']:
         if not Path(t['video']).is_file():
             return Guide('成片文件已移动', ('打开目录','选择成片','项目进度'), '请先检查成片所在目录…')
         if checked(t,cfg):
-            return Guide('预检通过 · 待核对', ('播放成片','投稿资料','上传并填稿'), '上传并填稿后，由你在 B 站发布…')
+            label='已登记发布' if t['state']=='已登记发布' else '预检通过 · 待核对'
+            return Guide(label, ('播放成片','投稿资料','上传并填稿'), '点击即上传一次，最后由你在 B 站发布…')
         status, command = posting(t)
         state = '成片已导出' if t.get('rendered_mode') else '已有成片'
-        if command=='投稿预检' and t.get('check'):
-            status='资料有变，需重新预检'
+        if command=='投稿预检':
+            if t.get('check'):status='上传前将重新预检'
+            return Guide(state+' · '+status, ('播放成片','投稿预检','上传并填稿'),
+                         '点击后自动预检并上传一次，最后由你在 B 站发布…')
         return Guide(state+' · '+status, ('播放成片','打开目录',command),
                      '输入「原唱：歌手名」补全原唱…' if status=='待补原唱' else '直接说你的要求，或按 / 查看指令…')
     if t['kind']=='product':
@@ -138,11 +142,11 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
         workflow = step.commands
         current = next((p for p in pics if p.key==picture), pics[0] if pics else None)
         actions = ['查看历史成片'] if t.get('render_history') else []
-        if t['locked']:
+        if t['state'] in c.ACTIVE:
             actions += ['项目进度','投稿资料','投稿核验']
-            if c.can_release(t):
-                actions += ['核验原页','原页续填','登记BV']
         else:
+            if c.has_draft(t):
+                actions += ['核验原页','原页续填','登记BV']
             actions += ['生成标题','生成封面','创作声明','投稿资料','选择成片','选择封面','继续制作']
             if t['cover']:
                 actions += ['查看封面','换个封面']

@@ -662,7 +662,7 @@ class Chat(ProjectsMixin, QFrame):
         self.picture_context.hide()
         box.addWidget(self.picture_context,0,Qt.AlignLeft)
         self.input = Input(self)
-        self.hints.itemClicked.connect(self.input.fill)
+        self.hints.itemClicked.connect(self.click_hint)
         self.input.setObjectName('message')
         self.input.fit_lines()
         self.input.submitted.connect(self.send)
@@ -722,12 +722,20 @@ class Chat(ProjectsMixin, QFrame):
             btn.setText(short.get(command,command))
             btn.setProperty('command',command)
             btn.setAccessibleName(command)
-            btn.setToolTip('在对话中查看投稿资料' if command=='投稿资料' else command+'  ·  点击填入，按 Enter 发送')
+            btn.setToolTip('在对话中查看投稿资料' if command=='投稿资料' else
+                           '点击立即上传一次并填稿，最后由你在 B 站发布' if command=='上传并填稿' else
+                           command+'  ·  点击填入，按 Enter 发送')
         self.input.hints()
         self.compose_state()
 
+    def click_hint(self,item):
+        if item and item.text()=='上传并填稿':
+            self.input.clear()
+            return self.submit('上传并填稿')
+        self.input.fill(item)
+
     def fill_prompt(self, text):
-        if text=='投稿资料':
+        if text in ('投稿资料','上传并填稿'):
             return self.submit(text)
         if not self.host.busy and not self.input.toPlainText().strip():
             self.input.setPlainText(text)
@@ -786,7 +794,7 @@ class Chat(ProjectsMixin, QFrame):
         if not self.cloud_allowed:
             self.cloud_allowed=ask(self.host,'使用 DeepSeek 自主规划',
                 '本次运行中，复杂请求会把当前消息、同项目最近 3 条发给规划模型的请求、项目状态和工具摘要发给 DeepSeek，每个目标最多 6 次规划请求，可能计费。请勿输入密钥。\n\n'
-                '常用操作在本机理解。导出和上传另行确认。发送“停止云端规划”可撤回本次授权。继续？')
+                '常用操作在本机理解。云端规划不会自动上传。发送“停止云端规划”可撤回本次授权。继续？')
         if not self.cloud_allowed:
             self.host.reply='未发送给 DeepSeek。仍可直接说“自动歌切”或“第二首重新识别歌名”。'
         return self.cloud_allowed
