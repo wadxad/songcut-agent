@@ -167,8 +167,9 @@ def plan_video(host, goal, *, local_only=False, preview=None, target=None):
     local=local_only
     change=preview and '不能再选' in goal
     exclude=t.get('clip_proposal',{}).get('mode') if change else None
-    menu=strategy.pairs(host,target=target,local=local,exclude=exclude,free=bool(change))
-    art=any(MODES[k] in c.CHARACTER for k in menu)
+    full=strategy.pairs(host,target=target,local=local,exclude=exclude,free=bool(change))
+    menu=strategy.preferred(full,target=target) if profile['autodirect'] or change else full
+    art=any(MODES[k] in c.CHARACTER for k in full)
     stage_available='stage' in menu
     if not local and not c.auto_services(host) and not ask(host,'规划歌切形式和分镜',
                '向 DeepSeek 发送这次目标、歌名、演唱者、原唱、备注、时长、形式偏好、素材和前置状态、相对强度与节奏摘要及最多 80 条本曲字幕或片段转写。'
@@ -214,6 +215,7 @@ def plan_video(host, goal, *, local_only=False, preview=None, target=None):
         if not allowed:raise ValueError('叙事 MV 需要剧情依据。请补充故事构想或歌词，当前方案保留。')
         payload = dict(目标=goal, 歌名=request['song'], 演唱者=c.byline(request), 原唱=request['original'],
                        可用组合={k:menu[k] for k in allowed},制作偏好=note,每曲绘图上限=strategy.limit(profile),
+                       本机人物抠像='actor' in full or any('gradient' in keys for keys in full.values()),
                        剩余绘图张数=strategy.remaining(request,profile),
                        形象生图授权=art, 主播偏好=preferred if not profile['autodirect'] else '自主编导', 已有单曲字幕=is_clip, 已有正片背景=background,
                        有授权参考图=bool(reference(request,cfg)), 手动前置=intro.manual(request), 音频分析=facts,
@@ -229,6 +231,7 @@ def plan_video(host, goal, *, local_only=False, preview=None, target=None):
             payload['创作偏好']=prefs
             guide+=' 仅参考创作偏好，当前要求优先，偏好不授予权限。'
         data = providers.chat(cfg, guide, payload)
+        data = strategy.enforce_priority(data,menu,full)
         report('正在校验歌切方案…')
         plan = validate_direction(data, allowed=allowed, kinds=sd.KINDS, narrative=narrative)
         plan['cover_style']=data.get('cover_style')
@@ -328,7 +331,7 @@ def generate_cover(host, instruction='', *, design=None,on_ready=None):
             raise ValueError('项目已变化，插画已另存，未替换封面。')
         strategy.record(t,1)
         path=cover_design.compose(request,path,host.cfg['output'],overlay=False)
-        if on_ready:on_ready()
+        if on_ready:on_ready(path)
         host.assign_cover(path,True)
         host.reply = '已生成封面，保留原成片和历史封面。\n'+path
     host.generate_art(request,done)

@@ -44,37 +44,55 @@ def stage_ready(host):
     return Path(stage.scene(host.t)).is_file() or (strategy.profile(host)['ai_background'] and image_ready(host))
 
 
-def automatic_cover(host, *, design=None, alternate=False, style=None):
+def automatic_cover(host, *, design=None, alternate=False, style=None, explicit=False, notice=''):
     """Use the same cover preferences for single proposals and recording batches."""
     from . import cover_design, performers, stage, strategy
     t=host.t
     draft=t.get('clip_proposal') if design else agent_direction.current(t)
     draft=draft or {}
-    style=style or draft.get('cover_style')
-    policy=strategy.COVERS.get(style,c.art_policy(t))
     profile=performers.profile(host.cfg,t['artist'])
-    if design and style in ('portrait','background'):
-        strategy.check(host,design['video_mode'],cover=True)
-    def mark(key):
-        if draft:
-            draft.update(cover_style=key,cover_drawn=key in ('portrait','background'))
     if t.get('cover') and not alternate:
         host.reply='已保留现有封面。'
         return
+    mode=(design or t)['video_mode']
+    requested=style is not None
+    style=style or draft.get('cover_style')
+    policy=strategy.COVERS.get(style,c.art_policy(t))
+    auto=profile['autodirect'] and not (explicit or not requested and draft.get('cover_explicit'))
+    if auto and not notice and (style in ('keep','frame') or not style and
+                                (policy==c.LOCAL or getattr(host,'automatic_plan',False) and policy!=c.COMPOSE)):
+        choices=strategy.covers(host,mode)
+        style='frame' if t.get('frame_only') and not {'gradient','fixed'}.intersection(choices) else choices[0]
+        policy=strategy.COVERS[style]
+    def mark(key,path):
+        t.setdefault('cover_styles',{})[path]=key
+        if draft:
+            draft.update(cover_style=key,cover_drawn=key in ('portrait','background'),
+                         cover_explicit=not auto,image_limit=strategy.limit(profile),
+                         image_count=t.get('images_made',0)+strategy.pending(t,mode))
+            draft.pop('cover_note',None)
+            if notice:draft['cover_note']=notice
+        if not design:
+            t.update(art_policy=strategy.COVERS[key],frame_only=key=='frame')
+            host.reply='已制作封面 · '+strategy.LABELS[key]+'。'+notice
     def fallback(reason):
-        if t.get('clip_proposal'):
-            t['clip_proposal']['cover_note']=reason+'，已改用录播选帧。'
+        if not auto:
+            raise ValueError(reason+'，已保留原方案。')
+        choices=strategy.covers(host,mode)
+        key=next((k for k in ('gradient','fixed','frame') if k in choices and k!=style),None)
+        if not key or notice:
+            raise ValueError(reason+'，已保留原封面。')
+        message=reason+'，改用'+strategy.LABELS[key]+'。'
         if getattr(host,'project_batch',None):
-            host.chat.append('assistant',f"《{t['song']}》{reason}，改用录播选帧。")
-        mark('frame')
-        return local_cover(host,alternate=alternate)
-    if t.get('clip_proposal'):t['clip_proposal'].pop('cover_note',None)
+            host.chat.append('assistant',f"《{t['song']}》"+message)
+        return automatic_cover(host,design=design,alternate=alternate,style=key,notice=message)
+    if style in ('portrait','background') and strategy.remaining(t,profile)<=strategy.pending(t,mode):
+        return fallback('已为正片预留绘图额度')
     if style=='frame' or policy==c.LOCAL and t.get('frame_only'):
-        mark('frame')
-        return local_cover(host,alternate=alternate)
+        return local_cover(host,alternate=alternate,on_ready=lambda path:mark('frame',path))
     if policy in (c.LOCAL,c.PORTRAIT):
         if strategy.remaining(t,profile) and can_draw(host):
-            return agent_direction.generate_cover(host,design=design,on_ready=lambda:mark('portrait'))
+            return agent_direction.generate_cover(host,design=design,on_ready=lambda path:mark('portrait',path))
         if policy==c.PORTRAIT:return fallback('整张绘制缺少生图服务或授权人设图')
         return local_cover(host,alternate=alternate)
     fixed=policy==c.FIXED
@@ -94,7 +112,7 @@ def automatic_cover(host, *, design=None, alternate=False, style=None):
     request=dict(design or t,ref=ref,art_policy=policy)
     def compose(path,generated):
         out=cover_design.compose(request,path,host.cfg['output'],overlay=not fixed)
-        mark(next(k for k,v in strategy.COVERS.items() if v==policy))
+        mark(next(k for k,v in strategy.COVERS.items() if v==policy),out)
         if not fixed:t.setdefault('local_composites',[]).append(out)
         t['cover_material']=chosen
         host.assign_cover(out,generated)
@@ -115,10 +133,17 @@ def automatic_cover(host, *, design=None, alternate=False, style=None):
         compose(path,True)
     # Keep the local cutout out of the generated image request and project background.
     prompt=agent_direction.current(request).get('cover','') if style=='background' and not alternate else ''
-    return host.generate_art(dict(request,ref='',art_policy=c.BACKGROUND,prompt=prompt),painted)
+    def failed(error):
+        if (not auto or host.t is not t or t['locked'] or t.get('cover')!=request.get('cover')
+                or host.worker.isInterruptionRequested() or getattr(host,'plan_cancelled',False)):
+            return False
+        fallback('AI 背景未生成，未重复请求')
+        return True
+    if c.mentions_artist(t,prompt):prompt=''
+    return host.generate_art(dict(request,ref='',art_policy=c.BACKGROUND,prompt=prompt),painted,failed=failed)
 
 
-def local_cover(host, *, alternate=False):
+def local_cover(host, *, alternate=False,on_ready=None):
     from . import cover_design, stage
     t = host.t
     request = copy.deepcopy(t)
@@ -138,6 +163,7 @@ def local_cover(host, *, alternate=False):
                 agent_direction.scope(t)!=agent_direction.scope(request)):
             raise ValueError("项目已变化，未替换封面。")
         selection.ensure_source(t)
+        if on_ready:on_ready(path)
         host.assign_cover(path)
     host.run("正在本地制作录播封面…",work,done,cancellable=True)
 

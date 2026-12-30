@@ -317,7 +317,7 @@ class DesktopTests(unittest.TestCase):
         c.Image.new('RGB',(320,240),'navy').save(scene)
         w.cfg['profiles']={t['artist']:dict(cutout=str(cutout),agent_art=False,ai_background=True)}
         t.update(art_policy=c.BACKGROUND)
-        def paint(request,done):
+        def paint(request,done,**kwargs):
             self.assertEqual(request['ref'],'')
             self.assertEqual(request['art_policy'],c.BACKGROUND)
             done(str(scene),'','')
@@ -371,7 +371,8 @@ class DesktopTests(unittest.TestCase):
             with patch.object(autocut,'local_cover') as frames:
                 w.execute('redraw_cover',None)
                 w.finish()
-                frames.assert_called_once_with(w,alternate=True)
+                frames.assert_called_once()
+                self.assertTrue(frames.call_args.kwargs['alternate'])
             t.update(art_policy=c.BACKGROUND,frame_only=False)
             t['clip_proposal']['cover_style']='background'
             w.cfg['profiles']={t['artist']:dict(ai_background=True)}
@@ -3095,6 +3096,120 @@ class DesktopTests(unittest.TestCase):
             paint.assert_called_once()
             self.assertIn('渐变底色',self.submit_wait(w,'封面换成渐变'))
             self.assertEqual(t['images_made'],1)
+
+    def test_priority_concert_frame_cannot_override_available_cutout(self):
+        from songcut_desktop import autocut,providers
+        w,t=self.review_song()
+        p=self.strategy_assets(w,t)
+        p.update(agent_art=False,backgrounds='')
+        t.update(song='白玫瑰 (Live版)',frame_only=True)
+        data=dict(mode='concert',cover_style='frame',reason='歌名包含 Live',cover='舞台')
+        with patch.object(autocut,'deep_enabled',return_value=True),patch.object(autocut,'image_ready',return_value=True), \
+                patch.object(providers,'chat',return_value=data) as model,patch.object(w,'generate_art') as paint, \
+                patch.object(autocut,'local_cover') as frames:
+            msg=self.submit_wait(w,'自动歌切')
+            self.assertIn('渐变底色',msg)
+            self.assertIn('人物舞台',msg)
+            allowed=model.call_args.args[2]['可用组合']
+            self.assertEqual(set(allowed),{'actor','air','cycle'})
+            self.assertEqual(allowed['cycle'],['gradient'])
+            self.assertEqual(allowed['air'],['background','gradient'])
+            self.assertEqual(t['cover_material'],t['clip_proposal']['video_material'])
+            self.assertEqual(t['video_mode'],self.core.LIVE)
+            frames.assert_not_called()
+            paint.assert_not_called()
+
+    def test_priority_fixed_background_beats_recording_and_manual_still_wins(self):
+        from songcut_desktop import autocut,strategy
+        w,t=self.review_song()
+        p=self.strategy_assets(w,t)
+        p.update(image_limit=0,cutouts='')
+        self.assertEqual(strategy.preferred(strategy.pairs(w)),{'backdrop':['fixed']})
+        with patch.object(autocut,'local_cover') as frames:
+            msg=self.submit_wait(w,'自动歌切')
+            self.assertIn('固定背景图',msg)
+            self.assertEqual(t['clip_proposal']['mode'],self.core.BACKDROP)
+            frames.assert_not_called()
+        self.submit_wait(w,'取消方案')
+        p.update(autodirect=False,policy=self.core.LOCAL,mode=self.core.CONCERT)
+        t['cover']=''
+        self.assertEqual(strategy.pairs(w),{'concert':['frame']})
+        self.assertIn('录播选帧',self.submit_wait(w,'自动歌切'))
+        self.assertEqual(t['clip_proposal']['mode'],self.core.CONCERT)
+
+    def test_priority_legacy_draft_and_switch_only_cover(self):
+        from songcut_desktop import autocut,providers
+        w,t=self.review_song()
+        self.submit_wait(w,'自动歌切')
+        frame=t['cover']
+        draft=t['clip_proposal']
+        draft.update(mode=self.core.CONCERT)
+        p=self.strategy_assets(w,t)
+        p.update(agent_art=False,image_limit=0)
+        with patch.object(autocut,'local_cover') as frames,patch.object(providers,'edit_image') as edit, \
+                patch.object(w,'generate_art') as paint:
+            msg=self.submit_wait(w,'封面换一种形式')
+            self.assertIn('渐变底色',msg)
+            self.assertEqual(draft['mode'],self.core.CONCERT)
+            self.assertIn(frame,t['covers'])
+            self.assertIn('固定背景图',self.submit_wait(w,'封面换个样式'))
+            self.assertIn('渐变底色',self.submit_wait(w,'撤销改图'))
+            self.assertIn('人物舞台',self.submit_wait(w,'视频换一种形式'))
+            self.assertEqual(t['clip_proposal']['cover_style'],'gradient')
+            frames.assert_not_called()
+            edit.assert_not_called()
+            paint.assert_not_called()
+
+    def test_priority_existing_frame_replanned_once_preserves_explicit_frame(self):
+        w,t=self.review_song()
+        self.submit_wait(w,'自动歌切')
+        old=t['cover']
+        p=self.strategy_assets(w,t)
+        p.update(image_limit=0)
+        msg=self.submit_wait(w,'自动歌切')
+        self.assertIn('人物舞台',msg)
+        self.assertIn('渐变底色',msg)
+        self.assertIn(old,t['covers'])
+        self.submit_wait(w,'封面换成录播选帧')
+        new=t['cover']
+        self.assertNotEqual(new,old)
+        self.assertIn('录播选帧',self.submit_wait(w,'自动歌切'))
+        self.assertEqual(t['cover'],new)
+
+    def test_priority_background_service_failure_stays_local(self):
+        from songcut_desktop import autocut,providers
+        w,t=self.review_song()
+        p=self.strategy_assets(w,t)
+        p.update(agent_art=False,backgrounds='')
+        with patch.object(autocut,'image_ready',return_value=True),patch.object(autocut,'local_cover') as frames, \
+                patch.object(providers,'generate',side_effect=ValueError('service unavailable')) as draw:
+            msg=self.submit_wait(w,'自动歌切')
+            self.assertIn('渐变底色',msg)
+            self.assertIn('未重复请求',msg)
+            self.assertEqual(t['clip_proposal']['mode'],self.core.ACTOR)
+            self.assertEqual(t.get('images_made',0),0)
+            self.assertEqual(draw.call_args.args[0]['ref'],'')
+            draw.assert_called_once()
+            frames.assert_not_called()
+
+    def test_priority_batch_uses_same_local_material(self):
+        from songcut_desktop import stage,autocut
+        w,root,clips,src=self.built_songs()
+        p=self.strategy_assets(w,root)
+        p.update(image_limit=0,agent_art=False)
+        subtitle=self.folder/'test.srt'
+        subtitle.write_text('1\n00:00:00,000 --> 00:00:00,750\n测试字幕\n',encoding='utf8')
+        def sync():
+            w.t['subtitle']=str(subtitle)
+        with patch.object(w,'sync_lyrics',side_effect=sync),patch.object(autocut.agent_direction,'has_lyrics',side_effect=lambda t:bool(t.get('subtitle'))), \
+                patch.object(stage,'render',return_value=str(src)),patch.object(autocut,'local_cover') as frames:
+            msg=self.submit_wait(w,'做已建项目歌切')
+            self.assertIn('完成 3 首',msg)
+            for item in clips[1:]:
+                self.assertEqual(item['video_mode'],self.core.ACTOR)
+                self.assertEqual(item['art_policy'],self.core.GRADIENT)
+                self.assertEqual(item['cover_material'],item['video_material'])
+            frames.assert_not_called()
 
     def test_strategy_vertical_layout(self):
         from songcut_desktop import scenes

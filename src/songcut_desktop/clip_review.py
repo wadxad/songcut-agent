@@ -19,7 +19,7 @@ ALIASES = {**{v.replace(' ','').upper():v for v in c.VIDEO_GUIDES},
 CONFIRM = {'确认制作','确认方案','确认歌切','确认开始制作','按这个方案做','就按这个做',
            '用这个方案','就用这个','开始制作','确认','确定制作','按这个做','确认做小样','确认生成小样',
            '确认方案并制作','确认制作小样','就按这个方案制作','按这个方案制作','就按这个方案做'}
-HELP = '可以说「换一个形式」「改成现场字幕版」「封面调暖一点」「关闭精彩前置」。满意后说「确认制作」。'
+HELP = '可以说「封面换一种形式」「换个视频形式」「封面调暖一点」「关闭精彩前置」。满意后说「确认制作」。'
 BLOCKED = {'make','produce','auto_clip','sample','export','raw','background','draw_board','board',
            'plan_video','review_lyrics','find_lyrics','lyrics','auto_intro','edit_intro','repair_speech',
            'restore_mode','production_settings','pick_video','publish','check','cut','candidate'}
@@ -32,6 +32,11 @@ def route(t,text,command):
     pending=t.get('clip_proposal')
     if s in CONFIRM or (pending and s in ('继续制作','就这样做','确定','可以做了')):
         return 'clip_review','confirm'
+    if re.fullmatch(r'(?:把)?封面[：:,，]?(?:再|重新)?(?:换|改|切换)(?:一?种|一?个|另一种|其他|别的|个别的)?(?:形式|方式|样式|模式|风格|方案)(?:吧|看看)?|(?:再)?换(?:一?个|一?种|另一种|其他|别的)封面(?:形式|方式|样式|风格|方案)',s):
+        return 'clip_review','cover_next'
+    for name,key in (('人设插画','portrait'),('AI人设插画','portrait'),('AI背景','background'),('渐变','gradient'),('渐变底色','gradient'),('固定背景','fixed'),('固定背景图','fixed'),('录播选帧','frame'),('人物抠像','actor'),('直播人物抠像','actor'),('抠像','actor')):
+        if s in ('封面换成'+name,'封面改成'+name,'封面用'+name,'换成'+name+'封面','用'+name+'封面'):
+            return 'clip_review','cover_'+key
     if not pending or t.get('video') or t.get('check'):
         return command
     if s in ('取消方案','取消制作','取消歌切','放弃方案','先不做','取消'):
@@ -46,15 +51,12 @@ def route(t,text,command):
         return 'clip_review','intro_on' if s.startswith(('开启','打开','加')) else 'intro_off'
     phrase=re.sub(r'^(?:封面(?:不动|不变|保留)|保留封面)[，,]?','',s)
     phrase=re.sub(r'[，,]?(?:封面(?:不动|不变|保留)|保留封面)$','',phrase)
-    if re.fullmatch(r'(?:再|重新)?(?:换|改|选|推荐|切换)(?:一?个|其他|另一个|一种|种|个别的|个其他的)?(?:歌切|视频|制作)?(?:形式|模式|风格|方案)(?:吧|看看)?',phrase):
+    if re.fullmatch(r'(?:视频|歌切)?(?:再|重新)?(?:换|改|选|推荐|切换)(?:一?个|其他|另一个|一种|种|个别的|个其他的)?(?:歌切|视频|制作)?(?:形式|模式|风格|方案)(?:吧|看看)?',phrase):
         return 'clip_review','next'
     mode=re.fullmatch(r'(?:把|我想|这次|这首歌?)?(?:(?:歌切|视频|制作)?(?:形式|模式))?'
                       r'(?:换成|换回|换为|改成|改为|切换到|切换成|换|改|用|做成|我要|来个|选|设为|[:：])?(.+?)(?:吧)?',phrase)
     if mode and mode[1] in ALIASES:
         return 'clip_review',ALIASES[mode[1]]
-    for name,key in (('人设插画','portrait'),('AI人设插画','portrait'),('AI背景','background'),('渐变','gradient'),('渐变底色','gradient'),('固定背景','fixed'),('固定背景图','fixed'),('录播选帧','frame')):
-        if s in ('封面换成'+name,'封面改成'+name,'封面用'+name,'换成'+name+'封面','用'+name+'封面'):
-            return 'clip_review','cover_'+key
     if s in ('换个封面','换一个封面','换封面','更换封面','重画封面','重新生成封面','换一张封面','封面换一张'):
         return 'clip_review','cover'
     if s in ('自动歌切','自动切歌','一键歌切','自主制作歌切','规划歌切形式','生成封面'):
@@ -168,6 +170,8 @@ def cover(host,*,replace=False):
 def prepare(host,target=None,*,goal='',force=False,intro_change='keep',tone=None):
     t=host.t
     pending=t.get('clip_proposal')
+    if pending and pending['scope']==scope(t) and not target and not goal and upgrade_frame(host):
+        return
     if pending and pending['scope']==scope(t) and not target and not goal and not force:
         return cover(host)
     if (target and not pending and not goal) or ((target or goal) and pending and pending['scope']!=scope(t)):
@@ -199,7 +203,10 @@ def prepare(host,target=None,*,goal='',force=False,intro_change='keep',tone=None
                 draft['cover_drawn']=True
                 if strategy.pending(t,mode)>strategy.remaining(t,strategy.profile(host)):
                     raise ValueError('封面已用 1 张，换成此形式将超出绘图上限。')
-            if t['cover'] and pending.get('cover_style'):draft['cover_style']=pending['cover_style']
+            if t['cover'] and pending.get('cover_style'):
+                draft['cover_style']=pending['cover_style']
+                draft['cover_explicit']=pending.get('cover_explicit',False)
+            if target:draft['video_explicit']=True
             draft['previous']={k:v for k,v in pending.items() if k not in ('previous','cover_stamp')}
             if pending['intro'].get('intro_policy')=='manual':
                 draft['intro']=pending['intro']
@@ -266,9 +273,58 @@ def confirm(host):
     autocut.start_clip(host)
 
 
+def upgrade_frame(host):
+    """Repair only untouched, unconfirmed automatic frame proposals on a fresh auto-cut request."""
+    t=host.t
+    draft=t['clip_proposal']
+    if (draft.get('cover_style')!='frame' or draft.get('cover_explicit') or t.get('sample')
+            or not Path(t['cover']).name.startswith('录播封面-') or not draft.get('cover_stamp')
+            or draft['cover_stamp']!=render_history.stamp(t['cover'])):
+        return False
+    p=strategy.profile(host)
+    if not p['autodirect']:return False
+    actor,fixed=strategy.materials(t,p)
+    if not actor and not fixed:return False
+    old=copy.deepcopy(draft)
+    if not draft.get('video_explicit') and not draft.get('previous') and draft['mode'] in (c.LIVE,c.CONCERT,c.RADIO):
+        draft.update(mode=c.ACTOR if actor else c.BACKDROP,video_material=actor or fixed,
+                     reason='新方案优先使用主播的本地素材，原封面已保留。',shots=[],story=[],scene='')
+    try:
+        autocut.automatic_cover(host,design=design(t,draft),alternate=True,style='gradient' if actor else 'fixed')
+    except Exception:
+        t['clip_proposal']=old
+        raise
+    return True
+
+
+def change_cover(host,style):
+    t=host.t
+    draft=t.get('clip_proposal')
+    mode=draft['mode'] if draft else t['video_mode']
+    keys=strategy.covers(host,mode)
+    current=t.get('cover_styles',{}).get(t['cover']) or (draft or direction.current(t)).get('cover_style')
+    if current in ('keep',None):
+        current='frame' if Path(t['cover']).name.startswith('录播封面-') else next((k for k,v in strategy.COVERS.items() if v==c.art_policy(t)),None)
+    explicit=style not in ('next','actor')
+    if style=='next':
+        options=[key for key in keys if key!='frame' and key!=current]
+        if not options:
+            host.reply='目前没有其他可用的非录播封面，已保留原图。可以补充主播素材，或明确说「封面换成录播选帧」。'
+            return
+        style=options[0]
+    if style=='actor':style=next((k for k in keys if k in ('background','gradient')),None)
+    if style not in keys:
+        host.reply='该封面缺少素材或授权，或超出绘图上限。保留原方案。'
+        return
+    if style=='frame':selection.ensure_source(t)
+    return autocut.automatic_cover(host,design=design(t,draft) if draft else None,alternate=True,style=style,explicit=explicit)
+
+
 def execute(host,arg):
     t=host.t
     draft=t.get('clip_proposal')
+    if not host.mcp.job and arg.startswith('cover_') and not draft:
+        return change_cover(host,arg[6:])
     if not draft or host.mcp.job:
         host.reply='当前没有可确认的单曲方案。请先在单曲中发送「自动歌切」。'
         return
@@ -291,13 +347,7 @@ def execute(host,arg):
         host.persist()
         return show(host)
     if arg.startswith('cover_'):
-        selection.ensure_source(t)
-        style=arg[6:]
-        menu=strategy.pairs(host,target=draft['mode'],replace=True,free=True)
-        if style not in menu[strategy.CODES[draft['mode']]]:
-            host.reply='该封面缺少素材或授权，或超出绘图上限。保留原方案。'
-            return
-        return autocut.automatic_cover(host,design=design(t,draft),alternate=True,style=style)
+        return change_cover(host,arg[6:])
     if arg=='cover':
         selection.ensure_source(t)
         return cover(host,replace=True)
@@ -310,9 +360,8 @@ def execute(host,arg):
         if autocut.deep_enabled(host):
             selection.ensure_source(t)
             return prepare(host,goal='结合这首歌和素材，换一个形式，不能再选'+draft['mode']+'。',force=True)
-        choices=[c.LIVE,c.CONCERT,c.RADIO]
-        index=choices.index(draft['mode']) if draft['mode'] in choices else -1
-        arg=choices[(index+1)%len(choices)]
+        menu=strategy.pairs(host,local=True,free=True,exclude=draft['mode'])
+        arg=next(m for m in c.VIDEO_GUIDES if strategy.CODES[m] in strategy.preferred(menu))
     if arg in c.VIDEO_GUIDES:
         if arg==draft['mode']:return show(host)
         selection.ensure_source(t)

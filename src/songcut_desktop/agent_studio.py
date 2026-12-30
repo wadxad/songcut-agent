@@ -1205,6 +1205,10 @@ class AgentStudio(PlannerMixin, ToolHost):
         if action in ('cover','replace_cover','redraw_cover') and t['kind']=='clip':
             if self.automatic_plan and action=='cover':
                 return autocut.automatic_cover(self)
+            if not t.get('cover') and not t.get('clip_proposal'):
+                from . import strategy
+                if strategy.profile(self)['autodirect']:
+                    return autocut.automatic_cover(self,style=strategy.covers(self,t['video_mode'])[0])
             if t.get('frame_only') or c.art_policy(t) in (c.COMPOSE,c.BACKGROUND,c.GRADIENT,c.FIXED):
                 return autocut.automatic_cover(self,alternate=bool(t['cover']))
         if action=='replace_cover':

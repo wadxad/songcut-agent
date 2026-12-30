@@ -176,6 +176,14 @@ def apply(host,pic,path,generated):
         im.load()
     if pic.key=='cover':
         # Keep the most recently replaced cover last, even after several restores.
+        styles=t.setdefault('cover_styles',{})
+        if path not in styles and pic.path in styles and all(path!=old for old,_ in pic.history):
+            styles[path]=styles[pic.path]
+        key=styles.get(path)
+        if not key and Path(path).name.startswith('录播封面-'):key='frame'
+        if key and t.get('clip_proposal'):
+            t['clip_proposal'].update(cover_style=key,cover_explicit=True)
+            t['clip_proposal'].pop('cover_note',None)
         t['covers']=[p for p in t['covers'] if p not in (pic.path,path)]
         host.assign_cover(path,generated and path not in t.get('ai_covers',[]))
         return '已有小样和成片会保留原唱片画面，重新制作时使用新封面。' if t.get('video_mode')==c.PLAYER else '成片和小样保持不变。'

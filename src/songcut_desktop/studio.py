@@ -1809,7 +1809,7 @@ class ToolHost(QMainWindow,Production):
         path=QFileDialog.getOpenFileName(self,'选择正片背景（不含人物和文字）',stage.scene(self.t),'场景图 (*.png *.jpg *.jpeg *.webp)')[0]
         if path:self.stage_change(stage_scene=path,scene_prompt='')
 
-    def generate_art(self,request,done):
+    def generate_art(self,request,done,*,failed=None):
         from . import strategy,agent_direction
         profile=strategy.profile(self)
         if not strategy.remaining(self.t,profile):raise ValueError('本曲已达到绘图上限，请检查制作策略。')
@@ -1889,7 +1889,7 @@ class ToolHost(QMainWindow,Production):
             done(path,description,source)
             if note:
                 self.chat.append('assistant','**人设核对**　'+note)
-        self.run('正在准备'+purpose+'…',work,ready)
+        self.run('正在准备'+purpose+'…',work,ready,failed=failed)
 
     def draw_scene(self,custom=False):
         t=self.t

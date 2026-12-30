@@ -5,7 +5,7 @@ from datetime import datetime
 import re
 import hashlib
 from PySide6.QtCore import Qt, QRect, QSize
-from PySide6.QtGui import QImageReader, QPixmap, QPainter, QColor, QLinearGradient, QFont, QFontMetrics
+from PySide6.QtGui import QImageReader, QPixmap, QPainter, QColor, QLinearGradient, QFont, QFontMetrics,QFontDatabase
 from . import core as c
 
 ART_DIR={}
@@ -142,6 +142,28 @@ def material(folder,*,cutout=False,seed='',previous=''):
     return next((p for p in files[start:]+files[:start] if usable(p,cutout=cutout)),'')
 
 
+def title_font():
+    # Offscreen Windows sessions may start without a populated font database.
+    if not QFontMetrics(QFont('Microsoft YaHei UI')).inFont('歌'):
+        for name in ('msyh.ttc','msyhbd.ttc'):
+            QFontDatabase.addApplicationFont('C:/Windows/Fonts/'+name)
+    return QFont('Microsoft YaHei UI')
+
+
+def cutout_hue(path,song):
+    """Pick the strongest clothing or hair colour, ignoring the transparent margin."""
+    with c.Image.open(path) as im:
+        sample=im.convert('RGBA')
+        sample.thumbnail((64,64))
+    weights=[0]*24
+    for r,g,b,a in (sample.get_flattened_data() if hasattr(sample,'get_flattened_data') else sample.getdata()):
+        if a<180:continue
+        hue,sat,value,_=QColor(r,g,b).getHsv()
+        if hue>=0 and sat>40 and value>80:weights[hue//15]+=sat*value
+    offset=hashlib.sha256(song.encode()).digest()[0]%25-12
+    return (weights.index(max(weights))*15+7+offset)%360 if any(weights) else 224
+
+
 def compose(t,background,output,*,overlay=True):
     if background:
         reader=QImageReader(str(background))
@@ -152,10 +174,10 @@ def compose(t,background,output,*,overlay=True):
         canvas=bg.copy((bg.width()-1600)//2,(bg.height()-1200)//2,1600,1200)
     elif c.art_policy(t)==c.GRADIENT:
         canvas=QPixmap(1600,1200)
-        hue=int.from_bytes(hashlib.sha256(t['song'].encode()).digest()[:2],'big')%360
-        wash=QLinearGradient(0,0,1500,1200)
-        wash.setColorAt(0,QColor.fromHsv(hue,112,90))
-        wash.setColorAt(1,QColor.fromHsv(hue,91,188))
+        hue=cutout_hue(t['ref'],t['song'])
+        wash=QLinearGradient(0,1200,1200,0)
+        wash.setColorAt(0,QColor.fromHsv((hue-23)%360,125,68))
+        wash.setColorAt(1,QColor.fromHsv(hue,76,209))
         painter=QPainter(canvas)
         painter.fillRect(canvas.rect(),wash)
         painter.end()
@@ -169,7 +191,7 @@ def compose(t,background,output,*,overlay=True):
         if not bounds:raise ValueError('人物 PNG 为空。')
         x0,y0,x1,y1=bounds
         fg=fg.copy(x0,y0,x1-x0,y1-y0)
-        fg=fg.scaled(875,1190,Qt.KeepAspectRatio,Qt.SmoothTransformation)
+        fg=fg.scaled(1080,1170,Qt.KeepAspectRatio,Qt.SmoothTransformation)
     x=880 if left else 60
     p=QPainter(canvas)
     try:
@@ -178,21 +200,32 @@ def compose(t,background,output,*,overlay=True):
         shade.setColorAt(0,QColor(10,18,36,182))
         shade.setColorAt(1,QColor(10,18,36,0))
         p.fillRect(canvas.rect(),shade)
-        if overlay:p.drawPixmap(0 if left else 1600-fg.width(),1200-fg.height(),fg)
-        font=QFont('Microsoft YaHei UI')
+        if overlay:
+            edge=min(0,(875-fg.width())//2)
+            p.drawPixmap(edge if left else 1600-fg.width()-edge,1200-fg.height(),fg)
+        font=title_font()
+        match=re.fullmatch(r'(.+?)\s*[（(]([^()（）]{1,26})[)）]',t['song'])
+        title=match[1] if match else t['song']
         font.setBold(True)
         flags=Qt.AlignCenter|Qt.TextWrapAnywhere
         for size in range(202,15,-4):
             font.setPixelSize(size)
-            bounds=QFontMetrics(font).boundingRect(QRect(0,0,654,630),flags,t['song'])
-            if bounds.height()<=630 and bounds.width()<=654:break
+            bounds=QFontMetrics(font).boundingRect(QRect(0,0,654,630),flags,title)
+            if bounds.height()<=(460 if match else 630) and bounds.width()<=654:break
         p.setFont(font)
         box=QRect(x,160,654,630)
         p.setPen(QColor(0,0,0,160))
-        p.drawText(box.translated(4,6),flags,t['song'])
+        p.drawText(box.translated(4,6),flags,title)
         p.setPen(QColor('#fff3d5'))
-        p.drawText(box,flags,t['song'])
+        p.drawText(box,flags,title)
         y=475+bounds.height()//2+55
+        if match:
+            for size in range(62,12,-2):
+                font.setPixelSize(size)
+                if QFontMetrics(font).horizontalAdvance(match[2])<=650:break
+            p.setFont(font)
+            p.drawText(QRect(x,y-36,654,90),Qt.AlignCenter,match[2])
+            y+=96
         p.fillRect(x+220,y,214,4,QColor('#ffdc9c'))
         for size in range(63,10,-2):
             font.setPixelSize(size)
