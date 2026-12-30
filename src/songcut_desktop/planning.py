@@ -391,7 +391,7 @@ class PlannerMixin:
                     detail += '\n'+summary
                 if qc:
                     detail+='\n'+qc
-            if name=='sample' and t.get('intro_enabled'):
+            if name=='sample' and c.intro_active(t):
                 detail += '\n'+agent_intro.describe(t)
         elif name in ('refine','polish'):
             detail = t['message']

@@ -156,7 +156,7 @@ class Production:
                 try:stage.validate(view)
                 except ValueError as e:reason=str(e)
             suffix=' · '+t['version_label'] if t.get('version_label') else ''
-            lead=' · 精彩前置' if view.get('intro_enabled') else ''
+            lead=' · 精彩前置' if c.intro_active(view) else ''
             mode='录播直出 · 原画原声' if songbook.recording_only(view) else view['video_mode']
             item=QListWidgetItem(f"{c.clip_name(t)}{suffix}    /    {mode}{lead}    /    "+(reason or ('已有成片，另存新版' if t['video'] else '可制作')))
             if reason:item.setFlags(Qt.NoItemFlags)
@@ -168,7 +168,7 @@ class Production:
         lay.addWidget(heading('选择要制作的单曲'))
         lay.addWidget(hint('按每首歌已保存的画面、字幕与音轨设置依次制作。灰色项目需补资料、正在上传或已预检。文件另存，不联网、不上传。'))
         lay.addWidget(box,1)
-        preview=QCheckBox('只做小样（精彩前置会连同衔接一起预览）')
+        preview=QCheckBox('只做小样')
         preview.setChecked(True)
         lay.addLayout(row(preview,1,button('取消',d.reject),button('开始制作',d.accept,'primary')))
         if d.exec()!=QDialog.Accepted:return
@@ -217,11 +217,13 @@ class Production:
 
     def toggle_intro(self,enabled):
         if not self.t or self.loading or self.busy or self.t['locked']:return
+        if self.t['video_mode']==c.LIVE:return
         self.stage_change(intro_enabled=enabled,intro_policy='manual')
         self.say('已开启精彩前置。'+highlight.describe(self.t)+'，点第 6 步试听衔接。' if enabled
                  else '已关闭精彩前置，按原切点播放。')
 
     def intro_settings(self):
+        if not self.t or self.t['video_mode']==c.LIVE:return
         if not self.times() or self.busy:return
         t=self.t
         length=t['end']-t['start']

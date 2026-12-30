@@ -859,6 +859,7 @@ class ToolHost(QMainWindow,Production):
                     self.t.pop('frame_box',None)
                 self.t.update(clip_edits)
                 if 'video_mode' in clip_edits:
+                    render_history.retire_live_intro(self.t)
                     render_history.reconnect(self.t)
                 self.load()
             self.persist()
@@ -889,6 +890,7 @@ class ToolHost(QMainWindow,Production):
                or (name=='background' and self.t['video_mode'] in (c.STAGE,c.OP) and not self.t.get('stage_scene')))
         if reset:self.reset_render()
         self.t[name]=val
+        if name=='video_mode':render_history.retire_live_intro(self.t)
         if name=='video_mode' and val in (c.ACTOR,c.BACKDROP,*c.SCENERY):
             from . import strategy
             self.t['video_material']=strategy.materials(self.t,strategy.profile(self))[int(val==c.BACKDROP)]
@@ -921,6 +923,7 @@ class ToolHost(QMainWindow,Production):
             self.t.pop('frame_box',None)
             self.t.pop('stage_method',None)
             performers.apply_profile(self.t,self.cfg,defaults=True)
+            render_history.retire_live_intro(self.t)
             self.t.pop('board_ref',None)
             self.t.pop('scene_prompt',None)
             self.t.pop('scene_history',None)
@@ -1143,7 +1146,8 @@ class ToolHost(QMainWindow,Production):
             self.srt_nudge.setVisible(bool(t['subtitle']))
             self.reset_lyrics.setVisible(bool(t['transcript']))
             self.burn.setVisible(mode==c.LIVE)
-            intro=bool(t.get('intro_enabled'))
+            intro=c.intro_active(t)
+            self.intro_switch.setVisible(mode!=c.LIVE)
             self.intro_switch.setChecked(intro)
             self.intro_btn.setVisible(intro)
             self.sample_btn.setText('试听前置与衔接' if intro else '生成 8 秒带声小样')
@@ -1963,7 +1967,7 @@ class ToolHost(QMainWindow,Production):
         mode=t['video_mode']
         description=stage.guide(t)+'  ·  '+sound.choice(t)
         description+='\n视频编码 · '+self.cfg['video_encoder']
-        if t.get('intro_enabled'):description+='\n精彩前置 · '+highlight.describe(t)+'，随后从头播放完整正片。'
+        if c.intro_active(t):description+='\n精彩前置 · '+highlight.describe(t)+'，随后从头播放完整正片。'
         if t.get('speech'):description+='\n将处理插话区间 '+t['speech']
         elif t.get('auto_speech',True) and not t.get('repair_parent'):
             description+='\n自动检查停唱插话，只在可靠区间替换为同场伴奏，保留原时长。'

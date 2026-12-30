@@ -45,14 +45,14 @@ def automatic(t,cfg,report,lyrics):
     part,rows = evidence(t,cfg,report)
     start = t["start"]
     protected = [(a+start,b+start) for a,b,_ in lyrics]
-    if t.get("intro_enabled") and t.get("intro_range"):
+    if c.intro_active(t) and t.get("intro_range"):
         protected.append(tuple(x+start for x in t["intro_range"]))
     hits = quality.automatic_speech(part,rows,protected)
     bed = t.get("instrumental","")
     demucs = sound.WEIGHT.is_file() and sound.SEPARATOR.is_file()
     spans = []
     reason = ""
-    windows,_ = speech_scan.cues(part,rows,lyrics,t.get("intro_range") if t.get("intro_enabled") else None)
+    windows,_ = speech_scan.cues(part,rows,lyrics,t.get("intro_range") if c.intro_active(t) else None)
     if windows and part.get("ced",{}).get("vocals") and (c.MODELS/"ced-small"/"model.onnx").is_file():
         try:
             path = accompaniment.prepare(c.MODELS,cfg.get("auto_services") is True,report)

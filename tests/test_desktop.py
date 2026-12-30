@@ -523,6 +523,20 @@ class DesktopTests(unittest.TestCase):
         w.request('恢复PV')
         self.assertTrue(t['video'] and t['sample'])
 
+    def test_live_intro_return_to_pv_recovers_its_manual_opening(self):
+        from songcut_desktop import render_history
+        w,t=self.rendered_clip()
+        t.update(intro_enabled=True,intro_range=[1500,4000],intro_policy='manual',intro_preview=[1500,4000])
+        for name in ('sample','video'):render_history.mark(t,name)
+        before=dict(t)
+        w.render_mode.setCurrentText(self.core.LIVE)
+        self.assertFalse(t['intro_enabled'] or t['intro_range'] or t.get('sample') or t['video'])
+        self.assertTrue(w.intro_switch.isHidden())
+        w.request('恢复多图插画 PV')
+        for name in ('video_mode','video','sample','intro_enabled','intro_range','intro_preview','intro_policy'):
+            self.assertEqual(t[name],before[name],name)
+        self.assertFalse(w.intro_switch.isHidden())
+
     def test_pv_round_trip_history_and_playback(self):
         import json
         c=self.core
@@ -2382,13 +2396,16 @@ class DesktopTests(unittest.TestCase):
             self.assertAlmostEqual(core.probe(no_bed)["duration"],4000,delta=100)
             self.assertGreater(peak(no_bed,1.5),.1)
             self.assertIn("保留原声",speech_edit.render_summary(no_bed))
-            for preview,intro,portrait in [(0,False,False),(None,False,False),(None,True,False),
-                                           (0,True,True),(1100,False,False)]:
-                job=dict(t,burn=preview is not None,intro_enabled=intro,intro_range=[2400,3400],
+            for preview,enabled,portrait,mode in [(0,False,False,core.LIVE),(None,False,False,core.LIVE),
+                    (None,True,False,core.LIVE),(1100,True,True,core.LIVE),(1100,False,False,core.LIVE),
+                    (None,True,False,core.CONCERT),(0,True,True,core.CONCERT)]:
+                intro=enabled and mode!=core.LIVE
+                job=dict(t,video_mode=mode,burn=preview is not None,intro_enabled=enabled,intro_range=[2400,3400],
                          portrait=portrait,instrumental=str(silent))
                 path=Path(stage.render(job,cfg,lambda _:None,preview))
                 self.assertAlmostEqual(core.probe(path)["duration"],4000+(1000 if intro else 0)-(preview or 0),delta=100)
                 work=path.parent/"工程"
+                self.assertEqual((work/"精彩前置.json").is_file(),intro)
                 self.assertTrue((work/"自动去插话.json").is_file())
                 self.assertIn("已自动处理 1 处插话",speech_edit.render_summary(path))
                 if preview is None:
@@ -2399,7 +2416,7 @@ class DesktopTests(unittest.TestCase):
                     self.assertEqual(core.subtitles(work/"lyrics.srt")[-1][:2],[2700+shift,3600+shift])
                 self.assertFalse(job.get("speech"))
             for opts in (dict(auto_speech=False),dict(repair_parent="first"),dict(speech="1-2"),
-                         dict(intro_enabled=True,intro_range=[1000,2000])):
+                         dict(video_mode=core.CONCERT,intro_enabled=True,intro_range=[1000,2000])):
                 self.assertIsNone(speech_edit.automatic(dict(t,**opts),cfg,lambda _:None,[])[1])
             bed,record=speech_edit.automatic(dict(t,instrumental=str(silent)),cfg,lambda _:None,[])
             self.assertEqual(sound.intervals(bed),[(1200,2200)])
@@ -2677,6 +2694,55 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(t.get('sample'))
         self.assertEqual(w.chat.prompts[0].property('command'),'确认制作')
 
+    def test_live_intro_commands_and_proposal_override(self):
+        from songcut_desktop import agent_intro,agent_direction,autocut,clip_review,next_steps
+        w,t=self.review_song()
+        self.assertTrue(w.intro_switch.isHidden())
+        self.assertNotIn('auto_intro',agent_direction.clip_status(t,w.cfg)[1])
+        self.assertFalse(any('精彩前置' in s for s in next_steps.guide(t,cfg=w.cfg)[1]))
+        with patch.object(agent_intro,'evidence',side_effect=AssertionError('unneeded intro analysis')), \
+             patch.object(w,'intro_settings',side_effect=AssertionError('intro editor')):
+            for cmd in ('开启精彩前置','调整精彩前置','自动判断精彩前置'):
+                self.assertIn('不加精彩前置',self.submit_wait(w,cmd))
+            self.assertFalse(t['intro_enabled'])
+            self.submit_wait(w,'自动歌切')
+        self.submit_wait(w,'换成港风电台')
+        self.submit_wait(w,'开启精彩前置')
+        self.assertTrue(t['clip_proposal']['intro']['intro_enabled'])
+        self.submit_wait(w,'改成直播原画')
+        draft=t['clip_proposal']
+        self.assertFalse(draft['intro']['intro_enabled'])
+        self.assertFalse(any('精彩前置' in s for s in next_steps.guide(t,cfg=w.cfg)[1]))
+        for cmd in ('开启精彩前置','调整精彩前置','自动判断精彩前置'):
+            self.assertIn('不加精彩前置',self.submit_wait(w,cmd))
+        self.submit_wait(w,'上一个方案')
+        self.assertTrue(t['clip_proposal']['intro']['intro_enabled'])
+        self.submit_wait(w,'改成直播原画')
+        draft=t['clip_proposal']
+        draft['intro']=dict(intro_enabled=True,intro_policy='manual',intro_range=[500,2500])
+        self.assertFalse(clip_review.design(t,draft)['intro_enabled'])
+        self.assertNotIn('手选',clip_review.text(t))
+        with patch.object(autocut,'start_clip') as start:
+            self.submit_wait(w,'确认制作')
+            start.assert_called_once()
+        self.assertFalse(t['intro_enabled'] or t['intro_range'])
+
+    def test_live_intro_old_preview_archived_and_completed_export_preserved(self):
+        from songcut_desktop import render_history
+        w,t=self.review_song()
+        old=t['source']
+        t.update(sample=old,intro_preview=[500,2000],intro_enabled=True,intro_range=[500,2000])
+        completed=dict(t,video=old)
+        render_history.retire_live_intro(completed)
+        self.assertEqual(completed,dict(t,video=old))
+        w.persist()
+        _,tasks=w.store.load()
+        restored=next(item for item in tasks if item['id']==t['id'])
+        self.assertFalse(restored.get('sample') or restored['intro_enabled'] or restored['intro_range'])
+        self.assertEqual(restored['render_history'][0]['sample'],old)
+        self.assertFalse(render_history.reconnect(restored))
+        self.assertTrue(Path(old).is_file())
+
     def test_clip_proposal_previews_then_renders_once(self):
         from songcut_desktop import providers,agent_direction,stage
         w,t=self.review_song()
@@ -2724,7 +2790,8 @@ class DesktopTests(unittest.TestCase):
                 self.assertTrue(Path(t.get('sample','')).is_file(),w.chat.history.recent(t['id']))
                 self.submit_wait(w,'确认制作')
                 self.assertEqual(render.call_count,1)
-            self.assertEqual(t['intro_policy'],'manual')
+            self.assertEqual(t['intro_policy'],'live')
+            self.assertFalse(t['intro_enabled'])
             self.assertEqual(t['cover'],path)
             for tool in (boards,bg,lyrics,export,send):tool.assert_not_called()
 

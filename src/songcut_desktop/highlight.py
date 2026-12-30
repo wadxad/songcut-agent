@@ -57,8 +57,13 @@ def manual(t,start,end):
 
 
 def choose(t,rows,env,attack,*,cuts=()):
-    if not t.get('intro_enabled'):return None
+    if not c.intro_active(t):return None
     if t.get('intro_range'):return manual(t,*t['intro_range'])
+    return candidate(t,rows,env,attack,cuts=cuts)
+
+
+def candidate(t,rows,env,attack,*,cuts=()):
+    """Local evidence for a possible non-live plan, before its mode is known."""
     length=t['end']-t['start']
     if length<3000:raise ValueError('本曲太短，无法自动选段。请手选精彩片段或关闭精彩前置。')
     goal=min(requested(t)*1000,length//2)

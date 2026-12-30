@@ -251,8 +251,10 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
                     step = Guide('选择投稿标题', tuple(choices[:3]), '可说「用第1个标题」或「标题：自定义内容」…')
                     actions = [*choices,'换一批标题',*workflow,*actions]
             if t['kind']=='clip':
-                actions += ['成片设置','自动对词','消除说话声','查看歌切方案','规划歌切形式',
-                            '自动判断精彩前置','调整精彩前置','关闭精彩前置','制作小样','导出正片']
+                actions += ['成片设置','自动对词','消除说话声','查看歌切方案','规划歌切形式']
+                if t['video_mode']!=c.LIVE:
+                    actions += ['自动判断精彩前置','调整精彩前置','关闭精彩前置']
+                actions += ['制作小样','导出正片']
                 if not t['video']:
                     actions += ['自动歌切','自主制作歌切']
                 if t['video_mode'] in c.ILLUSTRATED:
@@ -290,8 +292,9 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
             status='待确认' if ready else '待补封面'
             step=Guide(status+' · '+draft['mode'],(first,'封面换一种形式','换个视频形式'),
                        '可说「换成多图 PV」「封面调暖一点」或「确认制作」…')
-            actions=['查看歌切方案','有哪些形式','关闭精彩前置','开启精彩前置','取消方案','自动歌切',
+            actions=['查看歌切方案','有哪些形式','取消方案','自动歌切',
                      '查看封面','换个封面','这张调亮一点','这张调暖一点','撤销改图','对比上一版']
+            if draft['mode']!=c.LIVE:actions[2:2]=['关闭精彩前置','开启精彩前置']
             if draft.get('previous'):actions.insert(0,'上一个方案')
             from . import clip_review
             if draft.get('scope')!=clip_review.scope(t):

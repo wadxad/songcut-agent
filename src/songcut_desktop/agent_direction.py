@@ -56,7 +56,7 @@ def clip_status(t, cfg):
     context = dict(形象生图授权=allowed, 参考图可用=ref, 视频形式=t['video_mode'],
                    已规划形式=bool(current(t)), 分镜数=len(rows), 缺图数=len(missing),
                    已有正片背景=background, 需要歌词=stage.needs_lyrics(t),
-                   已判断前置=intro.decided(t), 手动前置=intro.manual(t), 精彩前置=bool(t.get('intro_enabled')),
+                   已判断前置=intro.decided(t), 手动前置=intro.manual(t), 精彩前置=c.intro_active(t),
                    已有单曲字幕=subtitle, 已校对歌词=bool(subtitle and t.get('lyric_key')))
     tools = ['review_lyrics'] if editable else []
     if editable and not intro.manual(t) and not intro.decided(t):
@@ -138,7 +138,7 @@ def plan_video(host, goal, *, local_only=False, preview=None, target=None):
         if t.get('boards',{}).get(mode):
             host.reply = '此形式已有分镜，未覆盖。可用“查看分镜”编辑或“补画分镜”继续。'
             return
-        if intro.manual(t):
+        if mode!=c.LIVE and intro.manual(t):
             fields = {}
         if ((t.get('sample') and (mode!=t['video_mode'] or rows or intro.changes_preview(t,fields)))
                 or (scenes.boards(t) and mode!=t['video_mode'])):
@@ -182,7 +182,6 @@ def plan_video(host, goal, *, local_only=False, preview=None, target=None):
     def work(report):
         is_clip = has_lyrics(request)
         rows = (stage.lyrics(request) if is_clip else []) or songbook.evidence(request)
-        facts = intro.evidence(request,rows)
         background = Path(stage.scene(request)).is_file()
         preferred = profile['mode']
         note=profile['creative_note'][:800]
@@ -205,7 +204,10 @@ def plan_video(host, goal, *, local_only=False, preview=None, target=None):
                     mode=choice or next(iter(menu))
                     why='按偏好和本地素材选择可用形式。'
             plan=dict(mode=mode,reason='本机判断。'+why,story=[],shots=[],cover='')
-            return strategy.finish(plan,menu,request,profile),intro.decision(request,facts,goal=goal)
+            plan=strategy.finish(plan,menu,request,profile)
+            target_view=dict(request,video_mode=MODES[plan['mode']])
+            facts={} if target_view['video_mode']==c.LIVE else intro.evidence(request,rows)
+            return plan,intro.decision(target_view,facts,goal=goal)
         if len(rows)>80:
             rows = [rows[round(i*(len(rows)-1)/79)] for i in range(80)]
         lines = [[a,b,s[:140]] for a,b,s in rows]
@@ -215,6 +217,7 @@ def plan_video(host, goal, *, local_only=False, preview=None, target=None):
         narrative = bool(len(lines)>=3 or user_notes or explicit)
         allowed=[k for k in menu if k!='mv' or narrative]
         if not allowed:raise ValueError('叙事 MV 需要剧情依据。请补充故事构想或歌词，当前方案保留。')
+        facts={} if allowed==['live'] else intro.evidence(request,rows)
         payload = dict(目标=goal, 歌名=request['song'], 演唱者=c.byline(request), 原唱=request['original'],
                        可用组合={k:menu[k] for k in allowed},制作偏好=note,每曲绘图上限=strategy.limit(profile),
                        本机人物抠像='actor' in full or any('gradient' in keys for keys in full.values()),
@@ -238,7 +241,7 @@ def plan_video(host, goal, *, local_only=False, preview=None, target=None):
         plan = validate_direction(data, allowed=allowed, kinds=sd.KINDS, narrative=narrative)
         plan['cover_style']=data.get('cover_style')
         strategy.finish(plan,menu,request,profile)
-        return plan, intro.decision(request,facts,plan.get('intro'),goal)
+        return plan, intro.decision(dict(request,video_mode=MODES[plan['mode']]),facts,plan.get('intro'),goal)
     host.run('正在分析歌曲和叙事线索…',work,apply,cancellable=True)
 
 

@@ -52,6 +52,10 @@ def mark(t,key):
     t.setdefault('render_marks',{})[key]=[t[key],stamp(t[key]),signature(t)]
 
 
+def intro_fields(t):
+    return {k:t.get(k) for k in ('intro_enabled','intro_seconds','intro_range','intro_policy','intro_reason','intro_key')}
+
+
 def remember(t):
     """Call before replacing an output or changing any input."""
     if t.get('kind')!='clip' or t.get('locked'):
@@ -64,6 +68,8 @@ def remember(t):
     row=dict(mode=mode,video=video,sample=sample,preview=t.get('intro_preview'),
              inputs=signature(t) if mode==t['video_mode'] else None,
              video_stamp=stamp(video),sample_stamp=stamp(sample))
+    if c.intro_active(t):
+        row['intro']=intro_fields(t)
     for key in ('video','sample'):
         mark=t.get('render_marks',{}).get(key)
         if mark and row[key] and mark[0]==row[key]:
@@ -78,6 +84,18 @@ def remember(t):
         rows.insert(0,row)
 
 
+def retire_live_intro(t):
+    """Keep legacy previews accessible without reusing an obsolete opening."""
+    if (t['video_mode']!=c.LIVE or t['kind']!='clip' or t.get('video') or t.get('locked')
+            or t.get('check') or not (t.get('intro_enabled') or t.get('intro_preview') or t.get('intro_range'))):
+        return
+    if t.get('sample') and (t.get('intro_enabled') or t.get('intro_preview')):
+        remember(t)
+        t.update(sample='',message='直播原画不加精彩前置。旧小样已保留在历史版本，请重新制作小样。')
+    t.update(intro_enabled=False,intro_range=None,intro_preview=None,intro_policy='live',
+             intro_key=None,intro_reason='')
+
+
 def available(row,key):
     return bool(row.get(key+'_stamp') and row[key+'_stamp']==stamp(row.get(key)))
 
@@ -85,9 +103,17 @@ def available(row,key):
 def matching(t,mode):
     rows=[v for v in t.get('render_history',[]) if v['mode']==mode and v.get('inputs')]
     if rows:
-        key=signature(dict(t,video_mode=mode))
+        view=dict(t,video_mode=mode)
+        if mode==c.LIVE:view.update(intro_enabled=False,intro_range=None)
+        key=signature(view)
         for row in rows:
-            if row['inputs']==key and (available(row,'video') or available(row,'sample')):
+            if mode==c.LIVE and row.get('preview'):
+                continue
+            # A live detour must not make a previously rendered PV unrecoverable.
+            expected=key
+            if mode!=c.LIVE and t.get('intro_policy')=='live' and row.get('intro'):
+                expected=signature(dict(view,**intro_fields(row['intro'])))
+            if row['inputs']==expected and (available(row,'video') or available(row,'sample')):
                 return row
 
 
@@ -108,6 +134,8 @@ def reconnect(t):
         t.update(sample=row['sample'],intro_preview=row['preview'])
         restored.append('小样')
     if restored:
+        if t['video_mode']!=c.LIVE and t.get('intro_policy')=='live' and row.get('intro'):
+            t.update(intro_fields(row['intro']))
         for key in ('video','sample'):
             if t.get(key):mark(t,key)
         t['message']='已恢复「'+row['mode']+'」的'+'和'.join(restored)+'。'

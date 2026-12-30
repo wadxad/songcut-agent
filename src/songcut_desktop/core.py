@@ -55,12 +55,17 @@ VIDEO_GUIDES={
     CYCLE:'三张无人场景跟随乐句切换，本机叠加人物抠像与歌词。',
     SINGLE:'参考人设绘制一张主题插画，缓慢推进并叠加歌词。',
     STAGE:'拖框保留主播和框内原画，框外铺满所选背景，底部加歌词。保留现场动作和声音。',
-    LIVE:'直接剪录播，保留直播画面和原音，可烧录字幕。',
+    LIVE:'从原切点直接播放直播画面，不加精彩前置，可选字幕。',
     CONCERT:'保留现场画面，在下方叠加校时歌词。可用单语或双语。',
     PV:'多张独立插画随乐句切换。穿插远景、人物和道具特写，不要求完整剧情。',
     MV:'用一个意象串起故事，每次副歌推进情节，结尾呼应开场。',
     RADIO:'直播特写与歌名分列两侧，配电台刻度、酒红底和米色字，副歌切大特写。',
     OP:'用多张动作原画做二维分层动画，按节拍换姿势，先做带声短样。'}
+
+
+def intro_active(t):
+    """A saved selection can never prepend footage to a live cut."""
+    return t.get('video_mode')!=LIVE and bool(t.get('intro_enabled'))
 
 
 def video_guide(artist,mode):
@@ -280,7 +285,9 @@ class Store:
             cfg['image_service']='可灵 MCP'
         tasks = list(items.values())
         organize(tasks)
+        from . import render_history
         for t in tasks:
+            render_history.retire_live_intro(t)
             if restore_posting_state(t):
                 self.save(t['id'], t)
         return cfg, tasks

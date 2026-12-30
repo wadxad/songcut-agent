@@ -19,7 +19,7 @@ ALIASES = {**{v.replace(' ','').upper():v for v in c.VIDEO_GUIDES},
 CONFIRM = {'确认制作','确认方案','确认歌切','确认开始制作','按这个方案做','就按这个做',
            '用这个方案','就用这个','开始制作','确认','确定制作','按这个做','确认做小样','确认生成小样',
            '确认方案并制作','确认制作小样','就按这个方案制作','按这个方案制作','就按这个方案做'}
-HELP = '可以说「封面换一种形式」「换个视频形式」「封面调暖一点」「关闭精彩前置」。满意后说「确认制作」。'
+HELP = '可以说「封面换一种形式」「换个视频形式」「封面调暖一点」。满意后说「确认制作」。'
 BLOCKED = {'make','produce','auto_clip','sample','export','raw','background','draw_board','board',
            'plan_video','review_lyrics','find_lyrics','lyrics','auto_intro','edit_intro','repair_speech',
            'restore_mode','production_settings','pick_video','publish','check','cut','candidate'}
@@ -47,6 +47,8 @@ def route(t,text,command):
         return 'clip_review','show'
     if s.rstrip('?？') in ('有哪些形式','有哪些歌切形式','可选形式','查看形式','换什么形式','选择形式','还有什么形式','都有哪些形式','还有哪些形式'):
         return 'clip_review','choices'
+    if pending['mode']==c.LIVE and command and command[0] in ('auto_intro','edit_intro','show_intro'):
+        return 'clip_review','show_live_intro'
     if s in ('开启精彩前置','打开精彩前置','加精彩前置','关闭精彩前置','取消精彩前置','不要精彩前置','不加前置','关掉前置'):
         return 'clip_review','intro_on' if s.startswith(('开启','打开','加')) else 'intro_off'
     phrase=re.sub(r'^(?:封面(?:不动|不变|保留)|保留封面)[，,]?','',s)
@@ -90,7 +92,7 @@ def stale_message(t):
 def design(t,draft):
     """Materialize a preview without replacing the active mode, sample or storyboard."""
     mode=draft['mode']
-    view=dict(t,video_mode=mode,**draft['intro'])
+    view=dict(t,video_mode=mode,**intro.for_mode(t,mode,draft['intro']))
     if draft.get('shots') and not scenes.boards(view):
         view['boards']={**t.get('boards',{}),mode:draft['shots']}
     view['agent_direction']=dict(scope=direction.scope(view),reason=draft['reason'],
@@ -118,7 +120,7 @@ def text(t):
         lines.append('**剧情**　'+' → '.join(draft['story']))
     if rows:
         lines.append(f'**分镜**　共 {len(rows)} 镜，'+(f'待绘制 {missing} 张' if missing else '沿用已有原画'))
-    if intro.decided(view):
+    if mode!=c.LIVE and intro.decided(view):
         lines.append('**精彩前置**　'+(highlight.describe(view) if view.get('intro_enabled') else '关闭'))
     steps=[]
     if not intro.decided(view):steps.append('判断精彩前置')
@@ -131,14 +133,14 @@ def text(t):
     if missing:steps.append(f'补画 {missing} 张分镜')
     if mode==c.STAGE and not Path(stage.scene(view)).is_file():steps.append('生成正片背景')
     steps.append('制作小样')
-    if t.get('sample') and mode==t['video_mode'] and not intro.changes_preview(t,draft['intro']):
+    if t.get('sample') and mode==t['video_mode'] and not intro.changes_preview(t,intro.for_mode(t,mode,draft['intro'])):
         steps=['保留并复用现有小样']
     lines.append('**确认后**　'+' → '.join(steps))
     if any('画' in step or '背景' in step for step in steps):
         lines.append('> 生成图片可能计费，已有图片会保留。')
     lines.append('> '+HELP)
     lines.extend(['### 方案依据',draft['reason']])
-    if intro.decided(view):lines.append(intro.describe(view))
+    if mode!=c.LIVE and intro.decided(view):lines.append(intro.describe(view))
     if rows:
         lines.append('### 分镜草案')
         lines.extend(f"**{n:02}**　{row.get('prompt') or '沿用原画'}" for n,row in enumerate(rows,1))
@@ -184,8 +186,10 @@ def prepare(host,target=None,*,goal='',force=False,intro_change='keep',tone=None
         return
     original=copy.deepcopy(scope(t))
     def apply_edits():
+        draft=t['clip_proposal']
         if intro_change!='keep':
-            t['clip_proposal']['intro']=dict(intro_enabled=intro_change=='on',intro_policy='manual')
+            draft['intro']=dict(intro_enabled=intro_change=='on',intro_policy='manual')
+        draft['intro']=intro.for_mode(t,draft['mode'],draft['intro'])
         host.persist()
         if tone:
             from . import pictures
@@ -263,9 +267,10 @@ def confirm(host):
     if missing and draft['mode'] in c.CHARACTER and not (autocut.deep_enabled(host) and autocut.can_draw(host)):
         host.reply='缺少生图服务或授权参考图。可说「换成直播原画」，当前方案保留。'
         return
-    if draft['mode']!=t['video_mode'] or intro.changes_preview(t,draft['intro']):
+    fields=intro.for_mode(t,draft['mode'],draft['intro'])
+    if draft['mode']!=t['video_mode'] or intro.changes_preview(t,fields):
         host.reset_render()
-    t.update(video_mode=draft['mode'],agent_direction=view['agent_direction'],**draft['intro'])
+    t.update(video_mode=draft['mode'],agent_direction=view['agent_direction'],**fields)
     if 'boards' in view:t['boards']=view['boards']
     if 'video_material' in draft:t['video_material']=draft['video_material']
     if draft.get('cover_style') in strategy.COVERS:
@@ -342,6 +347,9 @@ def execute(host,arg):
     if arg=='choices':
         menu=strategy.pairs(host,free=True,local=not autocut.deep_enabled(host))
         host.reply='## 可选形式\n'+'\n'.join(f'- **{k}**　{v}' for k,v in c.VIDEO_GUIDES.items() if strategy.CODES[k] in menu)+'\n> 例如「改成多图 PV」。封面会保留。'
+        return
+    if arg=='show_live_intro' or (draft['mode']==c.LIVE and arg in ('intro_on','intro_off')):
+        host.reply=intro.LIVE_NOTE+' 说「确认制作」即可继续。'
         return
     if arg in ('intro_on','intro_off'):
         draft['intro']=dict(intro_enabled=arg=='intro_on',intro_policy='manual')

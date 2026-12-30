@@ -101,7 +101,7 @@ def confident_runs(runs, frames):
 
 def analyze(t,part,rows,lyrics,model_path,report):
     length = t["end"]-t["start"]
-    windows,gaps = cues(part,rows,lyrics,t.get("intro_range") if t.get("intro_enabled") else None)
+    windows,gaps = cues(part,rows,lyrics,t.get("intro_range") if c.intro_active(t) else None)
     if not windows or not part.get("ced",{}).get("vocals"):
         return "",[]
     model_file = c.MODELS/"ced-small"/"model.onnx"

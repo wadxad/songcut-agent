@@ -373,7 +373,7 @@ class AgentStudio(PlannerMixin, ToolHost):
             msg='**已重新取景** · 本机多帧定位人物，正片会沿用这个取景框。原小样保留在历史版本。'
         if not msg and action == 'sample' and t.get('sample') and t['sample']!=self.previous_sample:
             msg = '已生成带声小样。\n'+t['sample']
-            if t.get('intro_enabled'):
+            if c.intro_active(t):
                 msg += '\n'+agent_intro.describe(t)
         if not error and t and action in ('sample','export','raw','produce'):
             from .speech_edit import render_summary

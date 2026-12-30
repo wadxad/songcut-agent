@@ -20,6 +20,7 @@ select 先筛选当前候选并勾选，明确建项时工具会自动建项目�
 batch 表示直接制作本场剩下的已建项目。宿主已锁定本场并自动跳过所有已完成和待确认的单曲，你无需名单，不要追问。mode 仅用于明确统一指定形式，否则 keep。创意要求会传给每首的导演。
 挑选完整无聊天的建项目 → {"tool":"select","complete":true,"clean":true}。剩余的都做完 → {"tool":"batch","mode":"keep"}。
 用户要故事感但未点名 MV 时首选 pv。若提供可用形式，只能选可用值。要求的形式不可用则 ask。
+直播原画一律不加精彩前置，选择 live 时设置 intro 为 off。
 示例：封面不动，来点故事感，去掉精彩前置 → {"tool":"proposal","mode":"pv","intro":"off","cover":"keep"}。"""
 TONES={'warm':'调暖一点','cool':'调冷一点','light':'调亮一点','dark':'调暗一点'}
 

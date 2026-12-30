@@ -15,7 +15,7 @@ mode 必须来自 allowed。遵守用户明确要求。结合曲风、节奏、�
 热血、疾速、强节奏、动作表现突出选 op 动漫关键帧，六镜分解同一动作，保持机位、造型与光线一致。
 歌曲有具体人物行动、事件变化和结果，或用户明确提供剧情构想时可选 mv，八镜，story 用恰好三条简短描述分别写开端、转折、结局。
 MV 第一二镜引出关键物件和人物目标，三至六镜推动选择和变化，最后两镜回收物件并展现后果，禁止仅换景充当剧情。
-非 mv 的 story 为空数组。每种形式都独立判断精彩前置。慢热且中后段有辨识度的反复唱句或强烈起伏时可开。
+非 mv 的 story 为空数组。live 一律不加精彩前置，intro.enabled 必须为 false，忽略之前的前置设置。其他形式独立判断，慢热且中后段有辨识度的反复唱句或强烈起伏时可开。
 原开头已精彩、短曲、需保持叙事悬念或依据不足时关闭。seconds 只选 6、8、12，紧凑用 6，通常 8，长乐句 12。
 已有手动设置优先。不要指定起止点，实际选段由宿主完成。
 不要按歌名猜测原作故事，不要引用、续写或补全歌词，不写虚构时间码或真人经历。只设计原创画面。
@@ -60,7 +60,9 @@ def validate_direction(data, *, allowed, kinds, narrative):
     result = dict(mode=mode, reason=_text(data.get("reason"), 240), story=story,
                   shots=rows, cover=_text(data.get("cover"), 650))
     # Older clients may omit intro and let the host decide locally.
-    if "intro" in data:
+    if mode == "live" and "intro" in data:
+        result["intro"] = dict(enabled=False, seconds=8, reason="直播原画从原切点播放")
+    elif "intro" in data:
         intro = data["intro"]
         if (not isinstance(intro, dict) or type(intro.get("enabled")) is not bool
                 or type(intro.get("seconds")) is not int or intro["seconds"] not in (6, 8, 12)):

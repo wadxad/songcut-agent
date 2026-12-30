@@ -4,7 +4,9 @@
 
 **Windows x64 · 内置 Python · Apache-2.0**　[下载安装包](https://github.com/wadxad/songcut-agent/releases/latest) · [安装与升级](docs/windows.md) · [桌面图文指南](docs/desktop.md) · [更新记录](CHANGELOG.md)
 
-## v2.1.6 · Agent 自主编导
+## v2.1.7 · Agent 自主编导
+
+选择「直播原画」时，正片从你选的起点开始，不加精彩前置。单曲、批量制作和小样都遵守这条规则。其他形式仍可自动判断或手动设置前置。
 
 自动歌切只在封面上优先使用主播抠像，搭配 AI 无人背景或本地渐变。视频由 Agent 根据人设图授权、曲风、可用素材和绘图额度独立选择。说「封面换一种形式」只换封面，说「换个视频形式」保留封面。录播选帧仍可明确指定。
 

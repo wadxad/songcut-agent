@@ -297,6 +297,9 @@ def validate(t,*,check_lyrics=True):
 
 
 def render(t,cfg,progress,preview=None,*,reframe=False):
+    if t['video_mode']==c.LIVE:
+        # Also cover old projects and batch jobs submitted without the editor.
+        t=dict(t,intro_enabled=False,intro_range=None)
     if songbook.recording_only(t):
         # Bypass the entire processing chain, including separation and cached mixes.
         validate(t)
@@ -338,7 +341,7 @@ def render(t,cfg,progress,preview=None,*,reframe=False):
         except (ValueError,OSError):
             protected=[(0,b-a,'字幕不可用')]
     t,repair=speech_edit.automatic(t,cfg,progress,protected)
-    if (not t.get('intro_enabled') and preview is None and t['video_mode']==c.LIVE and not t['burn'] and not t.get('portrait')
+    if (preview is None and t['video_mode']==c.LIVE and not t['burn'] and not t.get('portrait')
             and not repair and not t.get('speech') and sound.choice(t)==sound.RAW):
         return c.export_cut(t,cfg,progress)
     sample=preview is not None

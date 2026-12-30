@@ -36,7 +36,12 @@ class DirectionTests(unittest.TestCase):
             self.assertNotIn("intro", validate(data))
             for seconds in (6, 8, 12):
                 info = dict(enabled=True, seconds=seconds, reason="后段更突出")
-                self.assertEqual(validate(dict(data, intro=dict(info, start=42, path="x")))["intro"], info)
+                actual=validate(dict(data, intro=dict(info, start=42, path="x")))["intro"]
+                if mode=="live":
+                    self.assertFalse(actual["enabled"])
+                    self.assertNotIn("start",actual)
+                else:
+                    self.assertEqual(actual,info)
         for bad in (None, {}, dict(info, enabled="false"), dict(info, seconds=6.0),
                     dict(info, seconds=20), dict(info, reason=" ")):
             with self.assertRaises(ValueError):

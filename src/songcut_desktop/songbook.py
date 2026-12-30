@@ -94,9 +94,11 @@ def restore_mode(t):
     saved=t.get('lyric_return') or {}
     if uncaptioned(t) and t['video_mode']==c.LIVE and saved.get('mode') in c.VIDEO_GUIDES:
         visual=saved.get('visual',{})
+        fields=('portrait','burn')
+        if saved['mode']!=c.LIVE:
+            fields+=('intro_enabled','intro_range','intro_key','intro_policy','intro_reason')
         return dict(video_mode=saved['mode'],agent_direction=saved.get('plan',{}),
-                    **{k:visual[k] for k in ('intro_enabled','intro_range','intro_key','intro_policy',
-                                             'intro_reason','portrait','burn') if k in visual})
+                    **{k:visual[k] for k in fields if k in visual})
     return {}
 
 

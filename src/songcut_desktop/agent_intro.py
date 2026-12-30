@@ -4,13 +4,14 @@ from pathlib import Path
 import re
 import subprocess
 
-from . import highlight
+from . import core as c, highlight
 from . import sound
 from . import stage
 from .design import ask
 
 
 def manual(t):
+    if t.get('video_mode')==c.LIVE:return False
     return bool(t.get('intro_range') or t.get('intro_policy') == 'manual'
                 or (not t.get('intro_policy') and (t.get('intro_enabled') or highlight.requested(t) != 8)))
 
@@ -20,10 +21,21 @@ def key(t):
 
 
 def decided(t):
-    return manual(t) or t.get('intro_key') == key(t)
+    return t.get('video_mode')==c.LIVE or manual(t) or (t.get('intro_policy')!='live' and t.get('intro_key')==key(t))
+
+
+LIVE_NOTE='直播原画从原切点播放，不加精彩前置。'
+
+
+def for_mode(t, mode, fields):
+    """Constrain the proposed mode, which can differ from the active one."""
+    if mode!=c.LIVE:
+        return {} if fields.get('intro_policy')=='live' else fields
+    return dict(intro_enabled=False,intro_range=None,intro_policy='live',intro_key=key(t),intro_reason=LIVE_NOTE)
 
 
 def describe(t):
+    if t.get('video_mode')==c.LIVE:return LIVE_NOTE
     state = '开启 · '+highlight.describe(t) if t.get('intro_enabled') else '关闭'
     reason = '保留手动设置' if manual(t) else t.get('intro_reason','') if decided(t) else ''
     return '精彩前置 · '+state+(' · '+reason if reason else '')
@@ -39,7 +51,7 @@ def evidence(t, rows):
     except (OSError, ValueError, subprocess.SubprocessError):
         return {}
     try:
-        candidate = highlight.choose(dict(t, intro_enabled=True, intro_range=None), rows, env, attack)
+        candidate = highlight.candidate(t, rows, env, attack)
     except ValueError:
         return dict(可用片段=False)
     opening = float(env[:120].mean())
@@ -49,6 +61,8 @@ def evidence(t, rows):
 
 
 def decision(t, facts, suggestion=None, goal=''):
+    if t.get('video_mode')==c.LIVE:
+        return for_mode(t,c.LIVE,{})
     if manual(t):
         return {}
     length = t['end']-t['start']
@@ -85,7 +99,7 @@ def save(host, fields):
 
 def adjust(host, action):
     t = host.t
-    if action=='show_intro':
+    if action=='show_intro' or t['video_mode']==c.LIVE:
         host.reply = describe(t)
         return
     if t['video'] or t.get('check'):
