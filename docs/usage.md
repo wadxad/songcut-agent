@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [零基础学习教程](beginner.md) · [安装](#install) · [模拟选歌](#demo) · [剪出视频](#cut) · [参数速查](#options) · [排错](#errors)
 
-本手册适用于 **开源版 2.0.5**。Windows 用户可以直接使用[内置 Python 的安装器](windows.md)。两版均安装基础分段模型和 Whisper Large-v3 Turbo，在线版支持国内镜像自动切换，离线版可断网安装。安装完成后可离线剪辑，无需填写 API 密钥或登录 B 站。桌面版从录播到小样的步骤见[自动歌切](desktop.md#自动歌切)。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
+本手册适用于 **开源版 2.1.0**。Windows 用户可以直接使用[内置 Python 的安装器](windows.md)。两版均安装基础分段模型和 Whisper Large-v3 Turbo，在线版支持国内镜像自动切换，离线版可断网安装。安装完成后可离线剪辑，无需填写 API 密钥或登录 B 站。桌面版从录播到小样的步骤见[自动歌切](desktop.md#自动歌切)。连接外部 Agent 请看 [MCP 使用手册](mcp.md)。
 
 在对话框左下角点击模型名即可切换并保存。双击未建项目的候选，可以在本机生成的波形上拖动起点和终点，试听后再保存。详见[双击改歌名和切点](desktop.md#双击改歌名和切点)。
 
@@ -330,9 +330,9 @@ print(part["start"] + note["cue_sec"] * 1000)  # 原录播第 52000 毫秒
 
 [形式规划模块](../src/songcut_agent/direction.py) 提供中文提示词与结果校验，宿主负责选择模型、判断授权、调用画图工具和渲染。命令行剪辑流程仍可离线运行。
 
-1. 从项目设置读取形象生图授权，默认关闭。未授权时将 `allowed` 限定在 `live` 直播原画、`concert` 现场字幕、`stage` 常规歌切和 `radio` 复古港风电台。这四种形式保留录播人物，`shots` 必须为空。
+1. 由宿主根据授权、可用素材、服务、绘图余额和指定形式生成允许的视频与封面组合。人物抠像与固定背景路径仅由宿主使用。除原画、字幕、电台与常规歌切，还可用 `player`、`actor` 和 `backdrop` 制作本地画面。无人背景授权可开放 `air` 和 `cycle`，分别为一镜和三镜环境空镜。人设授权和有效参考图可开放 `single` 一镜人物插画。
 2. 获得授权后还可以加入 `pv` 多图插画（6 镜）和 `op` 动漫关键帧（6 镜）。有叙事依据再加入 `mv` 高级叙事（8 镜，含开端、转折和结局）。使用 `DIRECTION` 请求方案前，告知用户要发送的歌曲信息、备注、字幕范围、音频特征摘要和费用。
-3. 调用 `validate_direction(data, allowed=allowed, kinds=kinds, narrative=has_story_context)`。校验器只保留镜头类型和描述。七种形式均可返回 `"intro": {"enabled": true, "seconds": 8, "reason": "后段起伏明显"}`。时长只接受整数 6、8 或 12。旧方案没有 `intro` 时由宿主自行判断。
+3. 调用 `validate_direction(data, allowed=allowed, kinds=kinds, narrative=has_story_context)`。校验器只保留镜头类型和描述。各形式均可返回 `"intro": {"enabled": true, "seconds": 8, "reason": "后段起伏明显"}`。时长只接受整数 6、8 或 12。旧方案没有 `intro` 时由宿主自行判断。
 4. `plan_video` 可同时判断精彩前置。已有方案想单独判断时可开放 `auto_intro`，保留用户手选结果。宿主根据本地唱句、节拍和插话标记选取实际起止点，先试听衔接，再从原切点完整播放。忽略模型返回的路径和时间码。
 5. 常规歌切缺背景时可开放 `background`，只画无人场景。多图、叙事和动漫形式可用 `draw_board` 补缺图。每次制作分镜和封面前重新检查形象授权，确认参考图、服务和张数。准备好背景、原画和所需字幕后再开放 `sample`。
 6. 单独调整封面或歌词时可开放 `replace_cover` 或 `review_lyrics`。前者应保留成片和分镜，后者在本机按实唱核对时间，缺少单曲歌词时自动查找版本。匹配可靠时另存，证据不足时保留原版。

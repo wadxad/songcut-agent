@@ -198,7 +198,7 @@ def start(host,action):
     pic=next((p for p in pictures.items(t) if p.key==key),None)
     cfg=host.cfg.copy()
     ref=agent_direction.reference(t,cfg)
-    if not pic or not pic.generated or pic.role not in ('cover','shot') or not ref:
+    if not pic or not pic.generated or pic.role not in ('cover','shot') or not ref or pic.path in t.get('local_composites',[]):
         host.reply='请选中已生成的封面或人物分镜，并在主播管理中设置授权人设图。未发送图片。'
         return
     if not audio_review.available(cfg):

@@ -28,18 +28,32 @@ DEFAULT_COLLECTIONS = {}
 PORTRAIT = '千问参考人设画整张封面'
 BACKGROUND = '千问画背景，保留人物原图'
 COMPOSE = '用已有背景和人物原图合成'
+GRADIENT = '渐变底色＋人物'
+FIXED = '固定背景图'
 LOCAL = '直接使用做好的封面'
 LEGACY_ART = {'AI 人物参考图':PORTRAIT, 'AI 无人背景 + 本地人物':BACKGROUND, '纯本地素材':LOCAL}
 LIVE, PV, MV = '直播原画', '多图插画 PV', '高级叙事 MV'
 STAGE, RADIO, OP = '常规歌切', '复古港风电台', '动漫关键帧 OP'
 CONCERT='现场字幕版'
-ILLUSTRATED=(PV,MV,OP)
+PLAYER,ACTOR,BACKDROP='音乐播放器','人物舞台','固定背景'
+AIR,CYCLE,SINGLE='氛围舞台','场景轮换','单图插画'
+CHARACTER=(PV,MV,OP,SINGLE)
+SCENERY=(AIR,CYCLE)
+ILLUSTRATED=(*CHARACTER,*SCENERY)
 COVER_GUIDES={
-    PORTRAIT:'上传人设参考图，千问按歌曲意境重画人物、场景并排字。',
-    BACKGROUND:'千问只画场景。人物原图不上传，软件在本机加上人物、歌名和演唱者。',
-    COMPOSE:'选场景图和透明人物 PNG，在本机排版。不上传图片，不调用千问。',
+    PORTRAIT:'只发送已授权的人设图，AI 按曲意绘制人物和场景，本机加歌名和歌手。',
+    GRADIENT:'从抠像文件夹选透明人物 PNG，搭配单色渐变、歌名和歌手。',
+    FIXED:'从固定背景文件夹选一张完整底图，只加歌名和歌手，不再贴人物。',
+    BACKGROUND:'AI 只画场景。人物原图不上传，软件在本机加上人物、歌名和演唱者。',
+    COMPOSE:'选场景图和透明人物 PNG，在本机排版，不上传图片。',
     LOCAL:'导入带歌名、演唱者的完整 JPG 或 PNG。直接使用，不再加字或生图。'}
 VIDEO_GUIDES={
+    PLAYER:'用封面制作旋转唱片，搭配柔焦背景、音量条和同步歌词。',
+    ACTOR:'本地抠像搭配渐变舞台、粒子和动态灯光，保留人物原貌。',
+    BACKDROP:'固定背景图缓慢运镜，下方叠加同步歌词。',
+    AIR:'AI 绘制一张无人场景，本机叠加人物抠像与歌词。',
+    CYCLE:'三张无人场景跟随乐句切换，本机叠加人物抠像与歌词。',
+    SINGLE:'参考人设绘制一张主题插画，缓慢推进并叠加歌词。',
     STAGE:'拖框保留主播和框内原画，框外铺满所选背景，底部加歌词。保留现场动作和声音。',
     LIVE:'直接剪录播，保留直播画面和原音，可烧录字幕。',
     CONCERT:'保留现场画面，在下方叠加校时歌词。可用单语或双语。',
@@ -82,7 +96,7 @@ def production_notes(t):
 
 
 def policies(artist):
-    return [LOCAL, COMPOSE, BACKGROUND, PORTRAIT]
+    return [LOCAL, COMPOSE, BACKGROUND, PORTRAIT, GRADIENT, FIXED]
 
 
 def art_policy(t):

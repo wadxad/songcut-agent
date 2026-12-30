@@ -184,7 +184,10 @@ class PlannerMixin:
                 if not self.t['cover'] and 'cover' not in tools:
                     tools.append('cover')
                 if not self.remote_art:
-                    tools = [name for name in tools if name not in ('draw_board','background')]
+                    from . import autocut
+                    tools = [name for name in tools if (name!='draw_board' or
+                             self.t['video_mode'] in c.SCENERY and autocut.image_ready(self)) and
+                             (name!='background' or autocut.stage_ready(self))]
                 if self.t.get('sample'):
                     tools = [name for name in tools if name=='cover']
             if 'plan_video' in tools and 'plan_video' not in self.plan_used:

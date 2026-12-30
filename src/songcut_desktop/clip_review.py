@@ -6,11 +6,11 @@ from pathlib import Path
 from PIL import Image
 
 from . import agent_direction as direction, agent_intro as intro, autocut, core as c
-from . import highlight, render_history, scenes, selection, stage
+from . import highlight, render_history, scenes, selection, stage, strategy
 
 
 ALIASES = {**{v.replace(' ','').upper():v for v in c.VIDEO_GUIDES},
-           '直播':c.LIVE,'原画':c.LIVE,'直播原画版':c.LIVE,'现场':c.LIVE,
+           '原录播':c.LIVE,'播放器':c.PLAYER,'固定背景图':c.BACKDROP,'单图':c.SINGLE,'直播':c.LIVE,'原画':c.LIVE,'直播原画版':c.LIVE,'现场':c.LIVE,
            '字幕版':c.CONCERT,'现场字幕':c.CONCERT,'原画字幕':c.CONCERT,
            '常规':c.STAGE,'常规版':c.STAGE,'换背景':c.STAGE,
            '电台':c.RADIO,'复古电台':c.RADIO,'港风':c.RADIO,'港风电台':c.RADIO,
@@ -52,6 +52,9 @@ def route(t,text,command):
                       r'(?:换成|换回|换为|改成|改为|切换到|切换成|换|改|用|做成|我要|来个|选|设为|[:：])?(.+?)(?:吧)?',phrase)
     if mode and mode[1] in ALIASES:
         return 'clip_review',ALIASES[mode[1]]
+    for name,key in (('人设插画','portrait'),('AI人设插画','portrait'),('AI背景','background'),('渐变','gradient'),('渐变底色','gradient'),('固定背景','fixed'),('固定背景图','fixed'),('录播选帧','frame')):
+        if s in ('封面换成'+name,'封面改成'+name,'封面用'+name,'换成'+name+'封面','用'+name+'封面'):
+            return 'clip_review','cover_'+key
     if s in ('换个封面','换一个封面','换封面','更换封面','重画封面','重新生成封面','换一张封面','封面换一张'):
         return 'clip_review','cover'
     if s in ('自动歌切','自动切歌','一键歌切','自主制作歌切','规划歌切形式','生成封面'):
@@ -89,7 +92,8 @@ def design(t,draft):
     if draft.get('shots') and not scenes.boards(view):
         view['boards']={**t.get('boards',{}),mode:draft['shots']}
     view['agent_direction']=dict(scope=direction.scope(view),reason=draft['reason'],
-                                 story=draft['story'],cover=draft['scene'])
+                                 story=draft['story'],cover=draft['scene'],**strategy.fields(draft))
+    if 'video_material' in draft:view['video_material']=draft['video_material']
     return view
 
 
@@ -101,6 +105,13 @@ def text(t):
     missing=sum(not r.get('path') for r in rows)
     lines=[f"## 《{t['song']}》 · 待确认",f'**歌切形式**　{mode}',c.VIDEO_GUIDES[mode],
            f"**封面**　{'已生成' if t['cover'] in t.get('ai_covers',[]) else '已就绪'}，可直接说怎么改。"]
+    label=strategy.LABELS.get(draft.get('cover_style'),'现有封面')
+    count=missing+int(mode==c.STAGE and not Path(stage.scene(view)).is_file())
+    lines[3]=f'**封面**　{label} · 已就绪，可直接说怎么改。'
+    drawn=t.get('images_made',0)
+    lines.append(f'**预计绘图**　共 {count+drawn} 张 · 已绘 {drawn} 张 · 确认后 {count} 张'+
+                 (f" · 上限 {draft['image_limit']} 张" if 'image_limit' in draft else ''))
+    if draft.get('cover_note'):lines.append(draft['cover_note'])
     if draft['story']:
         lines.append('**剧情**　'+' → '.join(draft['story']))
     if rows:
@@ -151,16 +162,13 @@ def cover(host,*,replace=False):
     if t.get('cover') and not replace:
         return show(host)
     host.reply='未生成新封面，方案已保留。'
-    if autocut.can_draw(host):
-        direction.generate_cover(host,design=design(t,draft))
-    else:
-        autocut.local_cover(host,alternate=replace)
+    return autocut.automatic_cover(host,design=design(t,draft),alternate=replace)
 
 
 def prepare(host,target=None,*,goal='',force=False,intro_change='keep',tone=None):
     t=host.t
     pending=t.get('clip_proposal')
-    if pending and pending['scope']==scope(t) and not target and not goal:
+    if pending and pending['scope']==scope(t) and not target and not goal and not force:
         return cover(host)
     if (target and not pending and not goal) or ((target or goal) and pending and pending['scope']!=scope(t)):
         host.reply='单曲已变化，请重新发送「自动歌切」。'
@@ -181,8 +189,17 @@ def prepare(host,target=None,*,goal='',force=False,intro_change='keep',tone=None
             raise ValueError('项目状态变化，请重新查看方案。')
         draft=dict(scope=original,mode=mode,reason=plan['reason'],
                    story=plan.get('story',[]),shots=plan.get('shots',[]),
-                   scene=plan.get('cover',''),intro=fields)
+                   scene=plan.get('cover',''),intro=fields,**strategy.fields(plan))
+        if 'cover_style' not in draft:
+            menu=strategy.pairs(host,target=mode)
+            defaults=strategy.finish(dict(mode=strategy.CODES[mode]),menu,t,strategy.profile(host))
+            draft.update(strategy.fields(defaults))
         if pending and pending['scope']==original:
+            if pending.get('cover_drawn'):
+                draft['cover_drawn']=True
+                if strategy.pending(t,mode)>strategy.remaining(t,strategy.profile(host)):
+                    raise ValueError('封面已用 1 张，换成此形式将超出绘图上限。')
+            if t['cover'] and pending.get('cover_style'):draft['cover_style']=pending['cover_style']
             draft['previous']={k:v for k,v in pending.items() if k not in ('previous','cover_stamp')}
             if pending['intro'].get('intro_policy')=='manual':
                 draft['intro']=pending['intro']
@@ -194,10 +211,10 @@ def prepare(host,target=None,*,goal='',force=False,intro_change='keep',tone=None
         return proposed(mode,dict(previous,cover=previous['scene']),previous['intro'])
     rows=t.get('boards',{}).get(mode,[])
     if target and mode not in c.ILLUSTRATED:
-        if mode==c.STAGE and not Path(stage.scene(t)).is_file() and not (autocut.deep_enabled(host) and autocut.can_draw(host)):
+        if mode==c.STAGE and not autocut.stage_ready(host):
             host.reply='常规歌切还缺背景。请先准备背景或配置生图，原方案保留。'
             return
-        reasons={c.LIVE:'保留现场演唱，不需要另画背景。',c.CONCERT:'保留现场画面，让观众跟着歌词听歌。',
+        reasons={**c.VIDEO_GUIDES,c.LIVE:'保留现场演唱，不需要另画背景。',c.CONCERT:'保留现场画面，让观众跟着歌词听歌。',
                  c.RADIO:'用复古电台版式突出人声和歌名。',c.STAGE:'保留主播动作，用场景背景烘托歌曲氛围。'}
         return proposed(mode,dict(reason=reasons[mode]),(pending or {}).get('intro',{}))
     if not force and (rows or (not target and (direction.current(t) or t.get('sample')))):
@@ -205,7 +222,7 @@ def prepare(host,target=None,*,goal='',force=False,intro_change='keep',tone=None
         return proposed(mode,plan or dict(reason='沿用当前单曲已有的画面设置。'),{})
     host.automatic_plan=True
     host.remote_art=autocut.deep_enabled(host) and autocut.can_draw(host)
-    if target and not host.remote_art:
+    if target and target in c.CHARACTER and not host.remote_art:
         host.reply='此形式需要分镜。请先配置规划和生图服务，在主播管理中授权并选择人设图。当前方案保留。'
         return
     goal='只规划这首歌的形式、封面场景和精彩前置，先供用户确认。'+goal
@@ -228,14 +245,20 @@ def confirm(host):
         return
     view=design(t,draft)
     missing=any(not r.get('path') for r in scenes.boards(view))
-    if (missing or (draft['mode']==c.STAGE and not Path(stage.scene(t)).is_file())) and not (
-            autocut.deep_enabled(host) and autocut.can_draw(host)):
+    if draft['mode']==c.STAGE and not autocut.stage_ready(host):
+        host.reply='常规歌切缺少背景，请准备背景、连接生图服务或说「换成直播原画」。'
+        return
+    strategy.check(host,draft['mode'])
+    if missing and draft['mode'] in c.CHARACTER and not (autocut.deep_enabled(host) and autocut.can_draw(host)):
         host.reply='缺少生图服务或授权参考图。可说「换成直播原画」，当前方案保留。'
         return
     if draft['mode']!=t['video_mode'] or intro.changes_preview(t,draft['intro']):
         host.reset_render()
     t.update(video_mode=draft['mode'],agent_direction=view['agent_direction'],**draft['intro'])
     if 'boards' in view:t['boards']=view['boards']
+    if 'video_material' in draft:t['video_material']=draft['video_material']
+    if draft.get('cover_style') in strategy.COVERS:
+        t.update(art_policy=strategy.COVERS[draft['cover_style']],frame_only=draft['cover_style']=='frame')
     t.pop('clip_proposal')
     host.persist()
     host.load()
@@ -260,12 +283,21 @@ def execute(host,arg):
         return
     if arg=='show':return show(host)
     if arg=='choices':
-        host.reply='## 可选形式\n'+'\n'.join(f'- **{k}**　{v}' for k,v in c.VIDEO_GUIDES.items())+'\n> 例如「改成多图 PV」。封面会保留。'
+        menu=strategy.pairs(host,free=True,local=not autocut.deep_enabled(host))
+        host.reply='## 可选形式\n'+'\n'.join(f'- **{k}**　{v}' for k,v in c.VIDEO_GUIDES.items() if strategy.CODES[k] in menu)+'\n> 例如「改成多图 PV」。封面会保留。'
         return
     if arg in ('intro_on','intro_off'):
         draft['intro']=dict(intro_enabled=arg=='intro_on',intro_policy='manual')
         host.persist()
         return show(host)
+    if arg.startswith('cover_'):
+        selection.ensure_source(t)
+        style=arg[6:]
+        menu=strategy.pairs(host,target=draft['mode'],replace=True,free=True)
+        if style not in menu[strategy.CODES[draft['mode']]]:
+            host.reply='该封面缺少素材或授权，或超出绘图上限。保留原方案。'
+            return
+        return autocut.automatic_cover(host,design=design(t,draft),alternate=True,style=style)
     if arg=='cover':
         selection.ensure_source(t)
         return cover(host,replace=True)

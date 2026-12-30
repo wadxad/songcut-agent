@@ -174,9 +174,9 @@ def delegate(host,tool):
                  偏好=memory.brief(host,t),歌名=t['song'],已有封面=bool(t['cover']),
                  当前方案=draft.get('mode',t['video_mode']),已建数=len(children(host)),候选数=len(t['candidates']))
     if tool=='proposal':
-        payload['可用形式']=['keep','auto','live','concert','radio']
-        if autocut.can_draw(host):
-            payload['可用形式']+=['stage','pv','op','mv']
+        from . import strategy
+        payload['可用形式']=['keep','auto',*strategy.pairs(host,free=True)]
+        payload['形式名称']=MODES
     if tool=='batch':
         payload['已锁定待制作数']=sum(not autocut.skip_reason(r) for r in children(host))
     cfg=host.cfg.copy()

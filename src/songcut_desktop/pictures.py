@@ -178,7 +178,7 @@ def apply(host,pic,path,generated):
         # Keep the most recently replaced cover last, even after several restores.
         t['covers']=[p for p in t['covers'] if p not in (pic.path,path)]
         host.assign_cover(path,generated and path not in t.get('ai_covers',[]))
-        return '成片和小样保持不变。'
+        return '已有小样和成片会保留原唱片画面，重新制作时使用新封面。' if t.get('video_mode')==c.PLAYER else '成片和小样保持不变。'
     history=[list(pair) for pair in pic.history if pair[0]!=path]+[[pic.path,pic.generated]]
     host.reset_render()
     if pic.key=='scene':
@@ -256,14 +256,26 @@ def execute(host,request):
     cfg=host.cfg.copy()
     character=''
     if not kind:
+        from . import strategy
+        p=strategy.profile(host)
+        if pic.path in t.get('local_composites',[]):
+            host.reply='这张封面含本地人物抠像，未上传。可以换封面或在本机调整色调。'
+            return
+        scenery=pic.role=='scene' or pic.role!='cover' and t.get('video_mode') in c.SCENERY
+        if not strategy.remaining(t,p) or (scenery and not p['ai_background']):
+            host.reply='制作策略未允许此类绘图，未上传。'
+            return
         if not pic.generated:
             host.reply='这张是本地图片，未上传。可以直接说「这张调亮一点」或「这张调暖一点」在本机调色。'
             return
-        if pic.role!='scene' and not agent_direction.permitted(t,cfg):
+        if not scenery and not agent_direction.permitted(t,cfg):
             host.reply='主播未授权 Agent 形象生图，未发送图片。可在主播管理中开启授权。'
             return
+        if not scenery and not agent_direction.reference(t,cfg):
+            host.reply='已授权但找不到有效人设图，未提交改图。请在「资料与人设」重新选择图片。'
+            return
         if needs_character(instruction):
-            if pic.role=='scene':
+            if scenery:
                 host.reply='正片背景是无人场景，未发送人设图。请选封面或人物分镜。'
                 return
             character=agent_direction.reference(t,cfg)
@@ -289,6 +301,8 @@ def execute(host,request):
         if (host.t is not t or agent_direction.scope(t)!=agent_direction.scope(snapshot)
                 or c.stamp(pic.path)!=stamp or pic not in items(t) or t['locked']):
             raise ValueError('项目或原图已变化，未替换。新图已另存到 '+path)
+        if not kind:strategy.record(t,1)
+        if kind and pic.path in t.get('local_composites',[]):t['local_composites'].append(path)
         note=apply(host,pic,path,pic.generated or not kind)
         method='在本机调整' if kind else '用当前图和主播人设图生成新版' if character else '生成新版'
         host.reply=f'已{method}{pic.label}。{note}\n可对比上一版，或说「撤销改图」。'

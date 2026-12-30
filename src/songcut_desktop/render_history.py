@@ -23,6 +23,8 @@ def signature(t):
                   speech=t.get('speech',''),auto_speech=t.get('auto_speech',True),
                   separate=bool(t.get('separate')))
     paths=[t.get('source'),t.get('instrumental')]
+    if mode==c.PLAYER:paths.append(t.get('cover'))
+    if mode in (c.ACTOR,c.BACKDROP,*c.SCENERY):paths.append(t.get('video_material'))
     if mode!=c.LIVE or t.get('burn'):
         params.update(lyrics=True,offset=t.get('lyric_offset',0),style=t.get('lyric_style','清晰白'))
         paths.append(t.get('subtitle'))

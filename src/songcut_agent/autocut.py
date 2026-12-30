@@ -32,7 +32,7 @@ def clip_policy(request):
     # The video director decides the creative details. Enforce dependencies
     # locally so the model cannot skip approvals or decide to publish.
     tools, state = request["tools"], request["context"]
-    if state.get("已有小样") and "cover" in tools:
+    if (state.get("已有小样") or state.get("视频形式")=="音乐播放器" and "plan_video" not in tools) and "cover" in tools:
         return {"tool":"cover"}
     for name in ("plan_video", "auto_intro"):
         if name in tools:

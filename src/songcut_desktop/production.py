@@ -52,6 +52,8 @@ def append(grid,values):
 
 
 def multi_prompt(t,number):
+    if t['video_mode'] in c.SCENERY:return f'{number} 镜，只用环境空镜，画面无人，中央为本地人物留白。'
+    if t['video_mode']==c.SINGLE:return '一镜人物动作，绘制一幅完整的主题插画，底部为歌词留白。'
     if t['video_mode']==c.OP:return '设计一个连续动作，分解为起势、中间动作、动作落点和停留。保持衣装、光线、机位和人物尺度一致。'
     if t['video_mode']==c.MV:return '用一种关键道具串起完整起承转合。每个段落有新动作或场景推进，结尾呼应开场。'
     flow='同一意象在开场和结尾呼应，中间穿插人物、环境和物件，不能每镜都出现人物。'
@@ -613,14 +615,19 @@ class Production:
                 except Exception as e:return self.warn(str(e))
             workers=parallel.currentIndex()+1
             if action in ('draw','redraw'):
+                from . import strategy
+                profile=strategy.profile(self)
+                if len(todo)>strategy.remaining(t,profile):return self.warn('超出绘图上限，请先检查制作策略。')
+                if mode in c.SCENERY and not profile['ai_background']:return self.warn('未开启 AI 背景。')
+                if mode in c.CHARACTER and not agent_direction.reference(t,self.cfg):return self.warn('请先授权并选择人设图。')
                 if redraw is not None and not redraw:return self.warn('请勾选要重画的原画，或点「勾选全部」勾选整组。')
                 if not kling.valid_service(self.cfg):return self.warn(kling.LOCK)
                 if kling.selected(self.cfg) and not kling.TOKEN.exists():return self.warn('请先连接可灵。')
                 if not todo:return self.warn('请先添加画面描述。已有图片的镜头不会重复生成。')
                 if len(todo)>24:return self.warn('一次最多生成 24 张，请分批操作。')
-                ref=reference.text().strip()
+                ref=agent_direction.reference(t,self.cfg)
                 using=[str(i+1) for i in indices if sd.needs_ref(t,shots[i])]
-                if using and not Path(ref).is_file():return self.warn('第 '+'、'.join(using)+' 镜需要人设图。请先选择图片，或改为其他镜头类型。')
+                if using and not Path(ref).is_file():return self.warn('第 '+'、'.join(using)+' 镜需要人设图。请在「资料与人设」勾选授权并选图，或更改镜头类型。')
                 for i in indices:
                     if not shots[i]['prompt']:return self.warn(f'第 {i+1} 镜没有画面描述。')
                     try:sd.request(t,shots[i],ref)
@@ -644,9 +651,6 @@ class Production:
                         self.persist()
                     else:self.stage_change(boards=boards)
                 if any(v.get('generated') for v in values):self.fields['statement'].setCurrentText('含AI生成内容')
-            if reference.text().strip()!=t.get('board_ref',''):
-                t.update(board_ref=reference.text().strip())
-                self.persist()
             commit(shots)
             d.accept()
             if action=='plan':
@@ -658,6 +662,7 @@ class Production:
             elif action in ('draw','redraw'):
                 def done(result):
                     values,n,error=result
+                    strategy.record(t,n)
                     commit(values)
                     if error:self.warn(f'已保留 {n} 张新原画，另有 {len(todo)-n} 张待补画。'+error)
                     else:self.say(f'已补画 {n} 张原画，按分镜顺序保存。')
@@ -685,15 +690,10 @@ class Production:
         if grid.rowCount():grid.selectRow(0)
         lay.addLayout(row(button('查看本镜提示词',inspect,'outline'),button('恢复旧图',restore_image),
                           1,button('勾选全部',toggle_group),redraw_btn))
-        reference=line('仅人物动作镜头需要参考图')
-        if c.PORTRAIT in c.policies(t['artist']):
-            ref=t.get('board_ref',cover_design.reference(t))
-            if Path(ref).is_file():reference.setText(ref)
-            def choose():
-                ref=QFileDialog.getOpenFileName(d,'选人物参考图','','图片 (*.jpg *.jpeg *.png *.webp)')[0]
-                if ref:reference.setText(ref)
-            lay.addLayout(row(label('仅人物动作传图'),(reference,1),button('更换',choose)))
-        else:lay.addWidget(hint('此主播的原画只生成场景。可直接导入本机原画。'))
+        from . import agent_direction
+        ref=agent_direction.reference(t,self.cfg)
+        lay.addWidget(hint('人物动作镜头使用已授权人设图  ·  '+Path(ref).name if ref else
+                           '未设置授权人设图。可绘制空景，或在「资料与人设」勾选授权并选图。'))
         lay.addLayout(row(button('DeepSeek 拟分镜',lambda:save('plan'),icon='pen'),label('同时画','muted'),parallel,
                           button('可灵补画缺图' if kling.selected(self.cfg) else '千问补画缺图',lambda:save('draw'),'outline',icon='picture'),1,
                           button('取消',d.reject),button('保存分镜',lambda:save(),'primary')))

@@ -1,7 +1,9 @@
 """主播素材目录、封面选材和本地排版。"""
 from pathlib import Path
+from functools import lru_cache
 from datetime import datetime
 import re
+import hashlib
 from PySide6.QtCore import Qt, QRect, QSize
 from PySide6.QtGui import QImageReader, QPixmap, QPainter, QColor, QLinearGradient, QFont, QFontMetrics
 from . import core as c
@@ -60,6 +62,31 @@ def validate_cutout(path):
         if lo==255 or hi==0:raise ValueError('这张图没有可用的透明人物，请换一张 PNG。')
 
 
+@lru_cache(maxsize=24)
+def _valid_image(path,mtime,size,cutout):
+    """Cache the check, never the image. Recheck when the file changes."""
+    try:
+        if cutout:
+            validate_cutout(path)
+        else:
+            if size>10*1024*1024:return False
+            with c.Image.open(path) as image:
+                if image.format not in ('PNG','JPEG','WEBP'):return False
+                image.verify()
+        return True
+    except (OSError,ValueError,SyntaxError,c.Image.DecompressionBombError):
+        return False
+
+
+def usable(path,*,cutout=False):
+    if not path:return False
+    try:
+        info=Path(path).stat()
+        return _valid_image(path,info.st_mtime_ns,info.st_size,cutout)
+    except (OSError,ValueError):
+        return False
+
+
 def recording_cover(t, frame, output):
     """Use a local source frame and credit the performer. QImage is worker safe."""
     from PySide6.QtGui import QImage
@@ -100,19 +127,49 @@ def recording_cover(t, frame, output):
     return str(path)
 
 
-def compose(t,background,output):
-    bg=QPixmap(str(background))
-    fg=QPixmap(t['ref'])
-    if bg.isNull() or fg.isNull():raise ValueError('背景或人物原图无法读取，请重新选择。')
-    bg=bg.scaled(1600,1200,Qt.KeepAspectRatioByExpanding,Qt.SmoothTransformation)
-    canvas=bg.copy((bg.width()-1600)//2,(bg.height()-1200)//2,1600,1200)
+def material(folder,*,cutout=False,seed='',previous=''):
+    """Pick predictably per song, moving to the next file only for a replacement."""
+    if not folder:return ''
+    try:
+        extensions=('.png',) if cutout else ('.png','.jpg','.jpeg','.webp')
+        files=sorted(str(p) for p in Path(folder).iterdir()
+                     if p.suffix.lower() in extensions and p.is_file() and not p.is_symlink())
+    except (OSError,ValueError):
+        return ''
+    if not files:return ''
+    start=(files.index(previous)+1 if previous in files else
+           int.from_bytes(hashlib.sha256(seed.encode()).digest()[:4],'big'))%len(files)
+    return next((p for p in files[start:]+files[:start] if usable(p,cutout=cutout)),'')
+
+
+def compose(t,background,output,*,overlay=True):
+    if background:
+        reader=QImageReader(str(background))
+        reader.setAutoTransform(True)
+        bg=QPixmap.fromImage(reader.read())
+        if bg.isNull():raise ValueError('背景无法读取，请重新选择。')
+        bg=bg.scaled(1600,1200,Qt.KeepAspectRatioByExpanding,Qt.SmoothTransformation)
+        canvas=bg.copy((bg.width()-1600)//2,(bg.height()-1200)//2,1600,1200)
+    elif c.art_policy(t)==c.GRADIENT:
+        canvas=QPixmap(1600,1200)
+        hue=int.from_bytes(hashlib.sha256(t['song'].encode()).digest()[:2],'big')%360
+        wash=QLinearGradient(0,0,1500,1200)
+        wash.setColorAt(0,QColor.fromHsv(hue,112,90))
+        wash.setColorAt(1,QColor.fromHsv(hue,91,188))
+        painter=QPainter(canvas)
+        painter.fillRect(canvas.rect(),wash)
+        painter.end()
+    else:raise ValueError('请选择封面底图。')
     left=t.get('placement')=='人物在左'
-    with c.Image.open(t['ref']) as im:
-        bounds=im.convert('RGBA').getchannel('A').getbbox()
-    if not bounds:raise ValueError('人物 PNG 为空。')
-    x0,y0,x1,y1=bounds
-    fg=fg.copy(x0,y0,x1-x0,y1-y0)
-    fg=fg.scaled(1070,1190,Qt.KeepAspectRatio,Qt.SmoothTransformation)
+    if overlay:
+        fg=QPixmap(t['ref'])
+        if fg.isNull():raise ValueError('人物原图无法读取，请重新选择。')
+        with c.Image.open(t['ref']) as im:
+            bounds=im.convert('RGBA').getchannel('A').getbbox()
+        if not bounds:raise ValueError('人物 PNG 为空。')
+        x0,y0,x1,y1=bounds
+        fg=fg.copy(x0,y0,x1-x0,y1-y0)
+        fg=fg.scaled(875,1190,Qt.KeepAspectRatio,Qt.SmoothTransformation)
     x=880 if left else 60
     p=QPainter(canvas)
     try:
@@ -121,9 +178,7 @@ def compose(t,background,output):
         shade.setColorAt(0,QColor(10,18,36,182))
         shade.setColorAt(1,QColor(10,18,36,0))
         p.fillRect(canvas.rect(),shade)
-        # Let the outer edge bleed while preserving the title's clear area.
-        inset=max(0,fg.width()-875)
-        p.drawPixmap(-inset if left else 1600-fg.width()+inset,1200-fg.height(),fg)
+        if overlay:p.drawPixmap(0 if left else 1600-fg.width(),1200-fg.height(),fg)
         font=QFont('Microsoft YaHei UI')
         font.setBold(True)
         flags=Qt.AlignCenter|Qt.TextWrapAnywhere
@@ -139,7 +194,9 @@ def compose(t,background,output):
         p.drawText(box,flags,t['song'])
         y=475+bounds.height()//2+55
         p.fillRect(x+220,y,214,4,QColor('#ffdc9c'))
-        font.setPixelSize(63)
+        for size in range(63,10,-2):
+            font.setPixelSize(size)
+            if QFontMetrics(font).horizontalAdvance(c.byline(t))<=654:break
         p.setFont(font)
         p.setPen(QColor('white'))
         p.drawText(QRect(x,y+26,654,110),Qt.AlignCenter,c.byline(t))
@@ -148,6 +205,6 @@ def compose(t,background,output):
     name=c.safe_name(t['song'])
     dest=Path(output)/c.safe_name(t['artist'])/name/'封面候选'/datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     dest.mkdir(parents=True,exist_ok=False)
-    path=dest/f"{name} - {c.byline(t)} 封面.jpg"
+    path=dest/f"{name} - {c.safe_name(c.byline(t))} 封面.jpg"
     if not canvas.save(str(path),'JPEG',96):raise ValueError('保存封面失败，请检查输出目录。')
     return str(path)

@@ -4,7 +4,11 @@
 
 **Windows x64 · 内置 Python · Apache-2.0**　[下载安装包](https://github.com/wadxad/songcut-agent/releases/latest) · [安装与升级](docs/windows.md) · [桌面图文指南](docs/desktop.md) · [更新记录](CHANGELOG.md)
 
-## v2.0.5 · 本地粤语转写
+## v2.1.0 · Agent 自主编导
+
+在「主播管理 → 制作策略」选择自主编导，填写偏好并设置每曲绘图上限。Agent 根据歌曲、授权和素材搭配封面与视频。单曲可说「封面换成渐变」「换成音乐播放器」，预览满意后再「确认制作」。也可以指定固定形式。[查看 13 种视频形式和授权范围](docs/desktop.md#主播授权和视频形式)
+
+### 本地粤语转写
 
 内置 Whisper Large-v3 Turbo。自动歌切时，中文短段线索不足会尝试用粤语补转。说「38用粤语转写」查看本机转写预览，或说「38用粤语重查」重新核对歌名。整场录播和单曲也能指定粤语。[转写与核验](docs/desktop.md#粤语转写)
 
@@ -138,7 +142,7 @@
 
 **本地分段、手动剪辑和导出不需要 API Key、NVIDIA 显卡或额外的分段软件。** 自动歌切可在本机规划基础画面并从录播制作封面。想让 DeepSeek 根据歌曲内容和主播授权选择更多视频形式，在左下角「模型与路径设置」保存自己的 DeepSeek Key，直接对话并确认首次云端规划请求。计费由服务商直接向使用者收取。可选千问短段识曲、千问或可灵生图。投稿使用自己的 B 站账号。点击「上传并填稿」即开始本次操作，最终发布由本人操作。
 
-- [桌面使用指南](docs/desktop.md)介绍可选账号、主播形象授权、七种制作形式、歌词时间轴和投稿。
+- [桌面使用指南](docs/desktop.md)介绍可选账号、主播形象授权、制作策略、歌词时间轴和投稿。
 - 希望修改源码，可安装 64 位 [Python 3.12](https://www.python.org/downloads/)，解压[项目 ZIP](https://github.com/wadxad/songcut-agent/archive/refs/heads/main.zip)，双击 `Songcut.cmd`。源码包另提供 `Scan.cmd` 和 `Whisper.cmd`，分别用于按编号剪片和安装可选转写。命令行和其他平台见[分段与导出](docs/usage.md#ced)。
 
 | 我想做什么 | 从这里开始 |
@@ -150,7 +154,7 @@
 | 让 Agent 根据实际结果决定下一步 | [自主规划练习](docs/beginner.md#planner) · [接入自己的模型](docs/usage.md#planner) |
 | 通过音频检查演唱、插话和缺段 | [历史意见与本地疑点](docs/usage.md#listening) |
 | 用停顿和转写精修切点、拆连唱和补查漏歌 | [离线分段示例](docs/usage.md#refinement) |
-| 让 Agent 从七种形式中选方案并判断精彩前置 | [歌切形式与权限](docs/usage.md#direction) |
+| 让 Agent 选方案并判断精彩前置 | [歌切形式与权限](docs/usage.md#direction) |
 | 用其他 Agent 查候选、提请建项目 | [MCP 接入手册和只读演示](docs/mcp.md) |
 | 安装、剪一段真实视频，或查命令报错 | [使用手册 · 从安装到导出 MKV](docs/usage.md) |
 | 把选歌、制作和投稿前确认接进自己的应用 | [开发接入示例](#在应用中接入) |

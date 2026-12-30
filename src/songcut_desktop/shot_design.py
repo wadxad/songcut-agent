@@ -11,6 +11,8 @@ KINDS=(ACTION,ENV,PROP,DETAIL,DISTANT)
 
 
 def allowed(t):
+    if t.get('video_mode') in c.SCENERY:return (ENV,)
+    if t.get('video_mode')==c.SINGLE:return (ACTION,)
     return KINDS if c.PORTRAIT in c.policies(t['artist']) else (ENV,PROP)
 
 

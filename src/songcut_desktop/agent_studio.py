@@ -1202,15 +1202,18 @@ class AgentStudio(PlannerMixin, ToolHost):
             if not 1 <= arg <= len(t.get('titles',[])):
                 raise ValueError('没有这个编号，请先生成标题。')
             return self.set_field('title',t['titles'][arg-1])
+        if action in ('cover','replace_cover','redraw_cover') and t['kind']=='clip':
+            if self.automatic_plan and action=='cover':
+                return autocut.automatic_cover(self)
+            if t.get('frame_only') or c.art_policy(t) in (c.COMPOSE,c.BACKGROUND,c.GRADIENT,c.FIXED):
+                return autocut.automatic_cover(self,alternate=bool(t['cover']))
         if action=='replace_cover':
             return direction.replace_cover(self,self.plan_goal if self.plan_loop else '')
         if action=='redraw_cover':
             return direction.replace_cover(self)
         if action=='cover':
-            if (self.automatic_plan and not self.remote_art) or (
-                    t['kind']=='clip' and c.art_policy(t)==c.LOCAL and not direction.reference(t,self.cfg)
-                    and not t['cover']):
-                return autocut.local_cover(self)
+            if t['kind']=='clip' and not t['cover'] and c.art_policy(t)==c.LOCAL:
+                return autocut.automatic_cover(self)
             if c.art_policy(t)==c.LOCAL and t['cover']:
                 return direction.replace_cover(self)
             if c.art_policy(t) in (c.PORTRAIT,c.LOCAL) or (direction.permitted(t,self.cfg) and

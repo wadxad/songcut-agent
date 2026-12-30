@@ -9,7 +9,8 @@ import numpy as np
 from PIL import Image,ImageOps,ImageFont,ImageDraw
 from . import core as c
 
-MINIMUM={c.PV:2,c.MV:3,c.OP:3}
+MINIMUM={c.PV:2,c.MV:3,c.OP:3,c.SINGLE:1,c.AIR:1,c.CYCLE:3}
+LOCAL=(c.ACTOR,c.PLAYER,c.BACKDROP)
 MOTIONS=['自动','留静','推进','拉远','向左','向右']
 
 
@@ -19,6 +20,10 @@ def boards(t):
 
 def validate(t):
     mode=t['video_mode']
+    if mode==c.PLAYER and not Path(t.get('cover','')).is_file():
+        raise ValueError('音乐播放器需要先制作封面。')
+    if mode in (c.ACTOR,c.BACKDROP,*c.SCENERY) and not Path(t.get('video_material','')).is_file():
+        raise ValueError('缺少本地舞台素材，请在主播管理设置素材后重新规划。')
     if mode in (c.STAGE,*MINIMUM) and t.get('foreground') and not Path(t['foreground']).is_file():
         raise ValueError('前景 PNG 已移动，请在成片设置里重新选择或清空。')
     if mode not in MINIMUM:return
@@ -106,6 +111,10 @@ class Layout:
         self.env,self.attack,self.bg=env,attack,bg
         self.portrait=h>w
         self.front=None
+        self.layer=None
+        if self.mode in (*LOCAL,*c.SCENERY):
+            from .local_stage import Layer
+            self.layer=Layer(t,work,w,h)
         if self.mode in (c.STAGE,*MINIMUM) and t.get('foreground'):
             src=Path(t['foreground'])
             dst=work/'前景.png'
@@ -169,12 +178,12 @@ class Layout:
             cv.blendLinear(pose[:,:,:3].copy(),roi,alpha,1-alpha,dst=roi)
             return canvas
         motion=self.shots[i].get('motion','自动')
-        if motion=='自动':motion=['留静','推进','向左','拉远','向右'][i%5]
+        if motion=='自动':motion='推进' if self.mode in (c.SINGLE,*c.SCENERY) else ['留静','推进','向左','拉远','向右'][i%5]
         z={'推进':1+.095*ease,'拉远':1.095-.095*ease,'留静':1}.get(motion,1.12)
         x={'向左':.88-.76*ease,'向右':.12+.76*ease}.get(motion,.5)
         if op:z+=.04*math.exp(-elapsed/130)
         out=fill(frame,w,h,z,x,.42)
-        if self.mode==c.MV and i and elapsed<min(480,(b-a)*.2):
+        if self.mode in (c.MV,c.CYCLE) and i and elapsed<min(480,(b-a)*.2):
             mix=elapsed/min(480,(b-a)*.2)
             prev=fill(self.load(i-1),w,h,1.03)
             out=cv.addWeighted(prev,1-mix,out,mix,0)
@@ -214,7 +223,9 @@ class Layout:
                 out[y:y+fh]=cv.resize(frame,(w,fh))
                 return out
             return frame
-        art=self.board(ms,strength) if self.shots else fill(self.bg,w,h,1.03+.035*level,.5+.25*math.sin(ms/14000))
+        art=self.board(ms,strength) if self.shots else None
+        if self.layer:art=self.layer.compose(art,ms,strength,pulse)
+        elif art is None:art=fill(self.bg,w,h,1.03+.035*level,.5+.25*math.sin(ms/14000))
         if mode==c.STAGE:
             if self.portrait:
                 art=composite(frame,art,key,level,None,portrait=True)

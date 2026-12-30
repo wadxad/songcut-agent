@@ -8,6 +8,7 @@ from .design import label,heading,hint,button,row,card
 
 # Each group has a source caption, practical requirements and ordered frames.
 GUIDES={
+    **{m:(m,c.VIDEO_GUIDES[m],[(m,m)]) for m in (c.PLAYER,c.ACTOR,c.BACKDROP,c.SINGLE,c.AIR,c.CYCLE)},
     c.STAGE:('框选人物与录播原画对比',
              '选好背景后点「调整取景」。框住主播，避开榜单和旧字幕，再看带声小样。',
              [('framed','横屏框选'),('live1','对照原画'),('framed_portrait','竖屏框选')]),
@@ -29,12 +30,14 @@ GUIDES={
     c.OP:('动作分解参考',
           '至少 3 张不同姿势的原画。按动作顺序排好，透明人物 PNG 还需要独立底图。',
           [('op1','望向灯光'),('op2','伸手触灯'),('op3','抬头')]),
-    c.PORTRAIT:('封面排版参考','准备人设参考图和描述。确认后会把参考图发给千问。',[('portrait','整张绘制')]),
+    c.PORTRAIT:('封面排版参考','在资料与人设勾选授权并选好人设图。歌名和歌手由本机排版。',[('portrait','人设插画')]),
+    c.GRADIENT:('本地制作','只需要抠像文件夹。',[('compose','渐变底色')]),
+    c.FIXED:('本地制作','选择已含人物的底图，并在一侧给歌名留白。',[('local','固定背景')]),
     c.BACKGROUND:('Agent 封面','适合只有透明人物 PNG 的情况。画好场景后可复用底图，换人物时不用重新生图。',[('background','背景合成')]),
     c.COMPOSE:('封面排版参考','人物放在背景留白的一侧。标题会排在另一侧，先检查人物有没有挡住场景主体。',[('compose','本机排版')]),
     c.LOCAL:('已有投稿封面','准备带有歌名、署名的 4∶3 成品图。请核对文字和裁切边缘。',[('local','成品导入')])
 }
-TITLES={c.PORTRAIT:'千问绘制整张',c.BACKGROUND:'千问画背景',c.COMPOSE:'本地合成',c.LOCAL:'导入成品封面'}
+TITLES={c.PORTRAIT:'AI 整张绘制',c.BACKGROUND:'AI 只画背景',c.COMPOSE:'本地合成',c.LOCAL:'导入成品封面'}
 
 
 def picture(key,width=0):
@@ -63,6 +66,8 @@ def picture(key,width=0):
             block(515,48,395,620,'人物主体','#407f91',29)
             block(46,224,445,134,'《歌曲名》','#293455',39)
             block(86,380,300,75,'演唱者','#314969',22)
+        elif mode in (c.PLAYER,c.ACTOR,c.BACKDROP,c.SINGLE,c.AIR,c.CYCLE):
+            block(128,55,704,338,mode,'#315072',34)
         elif mode==c.RADIO:
             block(42,58,378,340,'现场特写','#813951',29)
             block(448,100,460,160,'FM   /   歌曲名','#56253c',30)

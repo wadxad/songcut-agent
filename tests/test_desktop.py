@@ -137,6 +137,249 @@ class DesktopTests(unittest.TestCase):
         QTest.keyClick(dialog.name,Qt.Key_Return)
         self.assertEqual(dialog.change,('新主播',performers.new_profile('新主播'),True))
 
+    def test_profile_choices_depend_on_consent_and_files_not_service(self):
+        from songcut_desktop import performers,autocut,kling
+        w,t=self.rendered_clip()
+        c=self.core
+        before=t.copy()
+        folder=self.folder/'art'
+        folder.mkdir()
+        ref=folder/'sheet.jpg'
+        c.Image.new('RGB',(32,32),'teal').save(ref)
+        w.cfg.update(image_service=kling.QWEN,profiles={t['artist']:dict(mode=c.PV,policy=c.PORTRAIT,
+                    agent_art=True,agent_ref=str(ref),projects='C:/archive',pictures='C:/old')})
+        def visible(choices):
+            return {k for k,b in choices.items.items() if not b.isHidden()}
+        with patch.object(autocut,'image_ready',return_value=False) as ready:
+            d=performers.Manager(w)
+            self.assertFalse(hasattr(d,'use_kling'))
+            self.assertEqual(len(d.tabs.buttons()),3)
+            self.assertTrue(d.auto.isChecked() and d.mode.panel.isHidden())
+            d.manual.click()
+            self.assertEqual(visible(d.mode),{*c.CHARACTER,c.LIVE,c.CONCERT,c.RADIO,c.PLAYER})
+            self.assertEqual(visible(d.policy),{c.PORTRAIT,performers.FRAME})
+            d.backgrounds.setText(str(folder))
+            d.cutouts.setText(str(folder))
+            self.assertEqual(visible(d.policy),{c.PORTRAIT,c.FIXED,performers.FRAME})
+            d.save(False)
+            self.assertIn('透明背景',d.error.text())
+            c.Image.new('RGBA',(32,32),(1,2,3,180)).save(folder/'actor.png')
+            d.summarize()
+            self.assertNotIn(c.BACKGROUND,visible(d.policy))
+            d.ai_background.click()
+            self.assertEqual(visible(d.mode),set(c.VIDEO_GUIDES))
+            self.assertEqual(visible(d.policy),{c.PORTRAIT,c.FIXED,c.GRADIENT,c.BACKGROUND,performers.FRAME})
+            d.agent_art.click()
+            ready.return_value=True
+            d.summarize()
+            self.assertEqual(visible(d.policy),{c.FIXED,c.GRADIENT,c.BACKGROUND,performers.FRAME})
+            self.assertFalse(set(c.CHARACTER)&visible(d.mode))
+            self.assertTrue(set(c.SCENERY)<=visible(d.mode))
+            d.mode.items[c.ACTOR].click()
+            self.assertTrue(d.mode.groups[c.SINGLE][0].isHidden())
+            self.assertEqual(d.values()['policy'],c.PORTRAIT)
+            d.policy.items[c.GRADIENT].click()
+            d.save(False)
+            self.assertIsNotNone(d.change,d.error.text())
+            self.assertEqual(t,before)
+            w.save_performer(*d.change)
+            self.assertEqual(w.cfg['image_service'],kling.QWEN)
+            self.assertEqual(performers.Manager(w).values(),d.change[1])
+            self.assertEqual(d.change[1]['projects'],'C:/archive')
+            self.assertEqual(d.change[1]['pictures'],'C:/old')
+            new=c.task(kind='clip',artist=t['artist'])
+            performers.apply_profile(new,w.cfg,defaults=True)
+            self.assertEqual(c.art_policy(new),c.GRADIENT)
+            self.assertEqual(t['video'],before['video'])
+
+    def test_performer_filters_ai_choices_and_preserves_hidden_preferences(self):
+        from songcut_desktop import performers,agent_direction
+        w,t=self.rendered_clip()
+        c=self.core
+        img=self.folder/'local.png'
+        c.Image.new('RGBA',(32,32),(1,2,3,180)).save(img)
+        t.update(ref=str(img))
+        w.cfg['profiles']={t['artist']:dict(agent_art=True,mode=c.MV,policy=c.PORTRAIT)}
+        d=performers.Manager(w)
+        self.assertFalse(agent_direction.reference(t,w.cfg))
+        self.assertTrue(d.policy.items[c.PORTRAIT].isHidden())
+        self.assertTrue(d.mode.items[c.MV].isHidden())
+        d.agent_ref.setText(str(img))
+        self.assertTrue(d.mode.items[c.MV].isChecked())
+        self.assertFalse(d.policy.items[c.PORTRAIT].isHidden())
+        d.agent_art.click()
+        d.save(False)
+        self.assertEqual(d.change[1]['mode'],c.MV)
+        self.assertFalse(agent_direction.reference(t,dict(profiles={t['artist']:d.change[1]})))
+
+    def test_format_examples_are_read_only_and_follow_filters(self):
+        from songcut_desktop import profile_styles,performers,autocut
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        w,t=self.rendered_clip()
+        c=self.core
+        root=self.folder/'samples'
+        root.mkdir()
+        for k,name in profile_styles.SAMPLES.items():
+            c.Image.new('RGB',(160 if k in c.VIDEO_GUIDES else 120,90),'teal').save(root/(name+'.png'))
+        ref=root/'live.png'
+        w.cfg['profiles']={t['artist']:dict(agent_art=True,agent_ref=str(ref))}
+        before=t.copy()
+        popups=[]
+        with patch.object(autocut,'image_ready',return_value=True), \
+                patch.object(autocut,'deep_enabled',return_value=True), \
+                patch.object(profile_styles.Viewer,'exec',lambda viewer:popups.append(viewer)):
+            d=performers.Manager(w,examples=root)
+            d.setAttribute(Qt.WA_DontShowOnScreen,True)
+            d.show()
+            self.app.processEvents()
+            self.assertTrue(d.ref_preview.isVisible())
+            d.manual.click()
+            self.assertEqual(len(d.mode.samples),13)
+            self.assertEqual(len(d.policy.samples),5)
+            self.assertTrue(d.policy.items[c.BACKGROUND].isHidden())
+            values=d.values()
+            for choice in (d.mode.items[c.PV],d.policy.items[c.PORTRAIT]):
+                QTest.mouseClick(choice.sample,Qt.LeftButton)
+                popup=popups[-1]
+                self.assertIn(choice.accessibleName(),popup.title.text())
+                self.assertNotIn('AI 背景 ＋ 原人物  ·  静态示例',[e[0] for e in popup.entries])
+                popup.select(-1)
+                self.assertEqual(popup.index,len(popup.entries)-1)
+                self.assertEqual(d.values(),values)
+            d.ref_preview.click()
+            self.assertEqual(popups[-1].entries[0][1],str(ref))
+            d.mode.items[c.PV].click()
+            self.assertEqual(d.values()['mode'],c.PV)
+            d.agent_art.click()
+            self.assertFalse(d.ref_preview.isVisible())
+            self.assertFalse(d.mode.items[c.PV].sample.isVisible())
+            self.assertEqual(t,before)
+            d.reject()
+
+    def test_profile_local_materials_rotate_and_never_draw(self):
+        from songcut_desktop import autocut,cover_design
+        w,t=self.review_song()
+        c=self.core
+        cutouts=self.folder/'people'
+        scenes=self.folder/'scenes'
+        cutouts.mkdir()
+        scenes.mkdir()
+        (cutouts/'bad.png').write_bytes(b'broken')
+        for n in range(2):
+            c.Image.new('RGB',(160,120),(90*n,90,130)).save(scenes/f'{n}.jpg')
+            c.Image.new('RGBA',(40,90),(100,80*n,150,200)).save(cutouts/f'{n}.png')
+        w.cfg['profiles']={t['artist']:dict(cutouts=str(cutouts),backgrounds=str(scenes))}
+        with patch.object(w,'generate_art') as draw,patch.object(autocut,'local_cover') as frame:
+            for mode,folder in [(c.GRADIENT,cutouts),(c.FIXED,scenes)]:
+                t.update(art_policy=mode,cover='')
+                autocut.automatic_cover(w)
+                old=t['cover_material']
+                self.assertEqual(Path(old).parent,folder)
+                self.assertEqual(cover_design.material(str(folder),cutout=mode==c.GRADIENT,
+                                 seed=t['artist']+'|'+t['song']),old)
+                self.assertNotIn(t['cover'],t.get('ai_covers',[]))
+                with c.Image.open(t['cover']) as result:self.assertEqual(result.size,(1600,1200))
+                w.execute('redraw_cover',None)
+                self.assertNotEqual(old,t['cover_material'])
+            draw.assert_not_called()
+            frame.assert_not_called()
+
+    def test_portrait_paints_without_type_and_only_uses_authorized_reference(self):
+        from songcut_desktop import autocut,providers
+        w,t=self.review_song()
+        c=self.core
+        ref=self.folder/'sheet.png'
+        scene=self.folder/'scene.png'
+        c.Image.new('RGB',(32,32),'orange').save(ref)
+        c.Image.new('RGB',(400,300),'navy').save(scene)
+        w.cfg['profiles']={t['artist']:dict(agent_art=True,agent_ref=str(ref))}
+        t.update(art_policy=c.PORTRAIT,ref=str(scene))
+        def paint(request,done):
+            self.assertEqual(request['ref'],str(ref))
+            self.assertIn('严禁出现任何文字',providers.art_brief(request))
+            done(str(scene),'','')
+        with patch.object(autocut,'image_ready',return_value=True),patch.object(w,'generate_art',side_effect=paint):
+            autocut.automatic_cover(w)
+            self.assertNotEqual(t['cover'],str(scene))
+            self.assertIn(t['cover'],t['ai_covers'])
+            with c.Image.open(t['cover']) as result:self.assertEqual(result.size,(1600,1200))
+
+    def test_cover_policy_is_independent_of_portrait_permission(self):
+        from songcut_desktop import autocut,agent_direction
+        w,t=self.review_song()
+        c=self.core
+        cutout=self.folder/'character.png'
+        scene=self.folder/'scene.png'
+        im=c.Image.new('RGBA',(100,120),(0,0,0,0))
+        im.paste((100,180,210,255),(20,10,80,100))
+        im.save(cutout)
+        c.Image.new('RGB',(320,240),'navy').save(scene)
+        w.cfg['profiles']={t['artist']:dict(cutout=str(cutout),agent_art=False,ai_background=True)}
+        t.update(art_policy=c.BACKGROUND)
+        def paint(request,done):
+            self.assertEqual(request['ref'],'')
+            self.assertEqual(request['art_policy'],c.BACKGROUND)
+            done(str(scene),'','')
+        with patch.object(autocut,'image_ready',return_value=True), \
+                patch.object(w,'generate_art',side_effect=paint) as draw, \
+                patch.object(agent_direction,'generate_cover') as portrait:
+            self.assertIn('待确认',self.submit_wait(w,'自动歌切'))
+            with c.Image.open(t['cover']) as result:self.assertEqual(result.size,(1600,1200))
+            self.assertIn(t['cover'],t['ai_covers'])
+            self.assertFalse(t.get('background'))
+            self.assertEqual(t['art_policy'],c.BACKGROUND)
+            old=t['cover']
+            self.submit_wait(w,'自动歌切')
+            self.assertEqual(t['cover'],old)
+            w.automatic_plan=True
+            t.update(cover='',art_policy=c.COMPOSE,background=str(scene))
+            w.execute('cover',None)
+            self.assertTrue(Path(t['cover']).is_file())
+            self.assertNotEqual(t['cover'],old)
+            draw.assert_called_once()
+            portrait.assert_not_called()
+
+    def test_stage_background_does_not_need_or_allow_portrait_generation(self):
+        from songcut_desktop import autocut,providers
+        w,t=self.review_song()
+        c=self.core
+        w.cfg['profiles']={t['artist']:dict(mode=c.STAGE,agent_art=False,ai_background=True)}
+        t.update(frame_only=True,art_policy=c.LOCAL)
+        with patch.object(autocut,'image_ready',return_value=True), \
+                patch.object(autocut,'deep_enabled',return_value=True), \
+                patch.object(providers,'chat',return_value=dict(mode='stage',reason='保留动作',cover='舞台灯光')) as model, \
+                patch.object(w,'generate_art') as paint:
+            self.assertIn('待确认',self.submit_wait(w,'自动歌切'))
+            self.assertEqual(t['clip_proposal']['mode'],c.STAGE)
+            self.assertEqual(set(model.call_args.args[2]['allowed']),{'stage','radio','live','concert','player'})
+            self.assertFalse(model.call_args.args[2]['形象生图授权'])
+            paint.assert_not_called()
+            with patch.object(w,'start_plan') as start:
+                self.submit_wait(w,'确认制作')
+                start.assert_called_once()
+
+    def test_automatic_frame_only_and_missing_local_art_never_send_portrait(self):
+        from songcut_desktop import autocut,agent_direction
+        w,t=self.review_song()
+        c=self.core
+        with patch.object(autocut,'can_draw',return_value=True), \
+                patch.object(agent_direction,'generate_cover') as portrait,patch.object(w,'generate_art') as draw:
+            t.update(frame_only=True,art_policy=c.LOCAL)
+            self.assertIn('待确认',self.submit_wait(w,'自动歌切'))
+            self.assertTrue(Path(t['cover']).is_file())
+            with patch.object(autocut,'local_cover') as frames:
+                w.execute('redraw_cover',None)
+                w.finish()
+                frames.assert_called_once_with(w,alternate=True)
+            t.update(art_policy=c.BACKGROUND,frame_only=False)
+            t['clip_proposal']['cover_style']='background'
+            w.cfg['profiles']={t['artist']:dict(ai_background=True)}
+            self.assertIn('缺少有效的透明人物 PNG',self.submit_wait(w,'换一个封面'))
+            self.assertTrue(Path(t['cover']).is_file())
+            draw.assert_not_called()
+            portrait.assert_not_called()
+
     def test_performer_optional_settings_and_custom_signature(self):
         from songcut_desktop import performers
         w=self.window()
@@ -162,7 +405,7 @@ class DesktopTests(unittest.TestCase):
         d.reset_tags.click()
         self.assertEqual(d.values()['default_tags'],'翻唱，歌切，艺名')
         d.category.clear()
-        d.local.click()
+        d.basic.click()
         self.assertTrue(d.post_card.isHidden())
         d.save(False)
         self.assertIsNone(d.change)
@@ -249,7 +492,10 @@ class DesktopTests(unittest.TestCase):
         c=self.core
         key=t['artist']
         defaults=performers.profile(w.cfg,key)
-        defaults.update(mode=c.STAGE,policy=c.LOCAL)
+        sheet=self.folder/'reference.png'
+        c.Image.new('RGB',(64,64),'green').save(sheet)
+        defaults.update(mode=c.STAGE,policy=c.LOCAL,autodirect=False,ai_background=True,
+                        agent_art=True,agent_ref=str(sheet))
         w.cfg['profiles']={key:defaults}
         dialog=performers.Manager(w)
         dialog.policy.setCurrentText(c.COMPOSE)
@@ -2735,7 +2981,132 @@ class DesktopTests(unittest.TestCase):
             t["source"]=str(video)
             with self.assertRaisesRegex(ValueError,"原始录播"):c.preflight(t,cfg)
 
-    def test_all_seven_preview_modes_on_cpu(self):
+    def strategy_assets(self,w,t):
+        from songcut_desktop import performers
+        c=self.core
+        people=self.folder/'people'
+        fixed=self.folder/'backgrounds'
+        people.mkdir()
+        fixed.mkdir()
+        c.Image.new('RGBA',(60,80),(0,90,120,190)).save(people/'actor.png')
+        c.Image.new('RGB',(120,90),'navy').save(fixed/'scene.png')
+        ref=self.folder/'ref.png'
+        c.Image.new('RGB',(32,32),'teal').save(ref)
+        p=performers.new_profile(t['artist'])
+        p.update(creative_note='原人物，柔和暖光',cutouts=str(people),backgrounds=str(fixed),
+                 agent_ref=str(ref),agent_art=True,ai_background=True,image_limit=3)
+        w.cfg['profiles']={t['artist']:p}
+        return p
+
+    def test_strategy_menu_is_enforced_per_pair(self):
+        from songcut_desktop import strategy,autocut
+        w,t=self.review_song()
+        p=self.strategy_assets(w,t)
+        with patch.object(autocut,'image_ready',return_value=True):
+            menu=strategy.pairs(w)
+            self.assertIn('single',menu)
+            self.assertIn('portrait',menu['single'])
+            self.assertNotIn('pv',menu)
+            self.assertNotIn('background',menu['cycle'])
+            with self.assertRaises(ValueError):
+                strategy.finish(dict(mode='cycle',cover_style='portrait'),menu,t,p)
+            p.update(agent_art=False)
+            menu=strategy.pairs(w)
+            self.assertNotIn('single',menu)
+            self.assertIn('air',menu)
+            p.update(ai_background=False)
+            self.assertNotIn('air',strategy.pairs(w))
+            p.update(image_limit=0,ai_background=True,agent_art=True)
+            menu=strategy.pairs(w)
+            self.assertEqual(set(menu),{'player','backdrop','actor','radio','live','concert'})
+            self.assertEqual(set(menu['actor']),{'fixed','gradient','frame'})
+            p.update(autodirect=False,policy=self.core.FIXED,mode=self.core.PLAYER)
+            self.assertEqual(strategy.pairs(w),{'player':['fixed']})
+
+    def test_strategy_automatic_joint_choice_and_revoke(self):
+        from songcut_desktop import autocut,providers
+        w,t=self.review_song()
+        p=self.strategy_assets(w,t)
+        model=dict(mode='air',reason='舒缓',shots=[dict(kind='环境空镜',prompt='夕阳下的空旷海岸')],
+                   cover_style='gradient',cover='海风')
+        with patch.object(autocut,'deep_enabled',return_value=True),patch.object(autocut,'image_ready',return_value=True), \
+                patch.object(providers,'chat',return_value=model) as chat,patch.object(w,'generate_art') as draw, \
+                patch.object(w,'start_plan') as start:
+            msg=self.submit_wait(w,'自动歌切')
+            self.assertIn('渐变底色',msg)
+            self.assertIn('确认后 1 张',msg)
+            data=chat.call_args.args[2]
+            self.assertIn('air',data['可用组合'])
+            self.assertEqual(data['制作偏好'],p['creative_note'])
+            self.assertNotIn(str(self.folder),str(data))
+            self.assertTrue(Path(t['cover']).is_file())
+            self.assertEqual(t['video_mode'],self.core.LIVE)
+            self.assertIn('固定背景图',self.submit_wait(w,'封面换成固定背景'))
+            p['ai_background']=False
+            self.submit_wait(w,'确认制作')
+            self.assertIn('clip_proposal',t)
+            start.assert_not_called()
+            p['ai_background']=True
+            self.submit_wait(w,'确认制作')
+            start.assert_called_once()
+            self.assertEqual(t['video_mode'],self.core.AIR)
+            self.assertEqual(t['art_policy'],self.core.FIXED)
+            self.assertEqual(Path(t['video_material']).parent.name,'people')
+            draw.assert_not_called()
+
+    def test_strategy_disabled_cloud_images_in_batch(self):
+        from songcut_desktop import autocut,stage,providers
+        w,root,clips,source=self.built_songs()
+        p=self.strategy_assets(w,root)
+        p.update(image_limit=0,autodirect=False,mode=self.core.LIVE,policy=self.core.FIXED)
+        with patch.object(autocut,'image_ready',return_value=True),patch.object(w,'generate_art') as draw, \
+                patch.object(providers,'chat') as model,patch.object(stage,'render',return_value=str(source)):
+            self.assertIn('完成 3 首',self.submit_wait(w,'做已建项目歌切'))
+            self.assertTrue(all(c['agent_direction']['cover_style']=='fixed' for c in clips[1:]))
+            self.assertTrue(all(c.get('cover_material','').endswith('scene.png') for c in clips[1:]))
+            draw.assert_not_called()
+            model.assert_not_called()
+
+    def test_strategy_scene_requests_never_take_character(self):
+        from songcut_desktop import shot_design as sd
+        from songcut_agent.direction import validate_direction,MODES
+        for code in ('air','cycle'):
+            t=dict(artist='虚构歌手',video_mode=MODES[code])
+            row=dict(kind=sd.ACTION,prompt='黄昏')
+            request=sd.request(t,row,'sheet.png')
+            self.assertEqual(request['shot_kind'],sd.ENV)
+            self.assertFalse(request['ref'])
+            with self.assertRaises(ValueError):
+                validate_direction(dict(mode=code,shots=[row],reason='空景',cover='黄昏'),
+                                   allowed=[code],kinds=sd.KINDS,narrative=True)
+
+    def test_strategy_limit_counts_new_covers_across_requests(self):
+        from songcut_desktop import autocut,strategy
+        w,t=self.review_song()
+        p=self.strategy_assets(w,t)
+        p.update(image_limit=1,autodirect=False,mode=self.core.LIVE,policy=self.core.PORTRAIT)
+        def draw(request,done):done(p['agent_ref'],'','')
+        with patch.object(autocut,'image_ready',return_value=True),patch.object(w,'generate_art',side_effect=draw) as paint:
+            self.assertIn('已绘 1 张',self.submit_wait(w,'自动歌切'))
+            self.assertEqual(strategy.remaining(t,p),0)
+            first=t['cover']
+            self.submit_wait(w,'换一个封面')
+            self.assertEqual(t['cover'],first)
+            paint.assert_called_once()
+            self.assertIn('渐变底色',self.submit_wait(w,'封面换成渐变'))
+            self.assertEqual(t['images_made'],1)
+
+    def test_strategy_vertical_layout(self):
+        from songcut_desktop import scenes
+        w,t=self.review_song()
+        p=self.strategy_assets(w,t)
+        t.update(cover=p['agent_ref'],video_material=str(Path(p['cutouts'])/'actor.png'))
+        for mode in (self.core.PLAYER,self.core.ACTOR,self.core.BACKDROP):
+            t.update(video_mode=mode)
+            layout=scenes.Layout(t,self.folder,360,640,[],[.8],[.4],None)
+            self.assertEqual(layout.compose(None,60,None,None).shape,(640,360,3))
+
+    def test_all_preview_modes_on_cpu(self):
         from songcut_desktop import stage,sound,video_encoder
         c=self.core
         source=self.video()
@@ -2747,10 +3118,13 @@ class DesktopTests(unittest.TestCase):
             path=self.folder/f"shot{number}.png"
             c.Image.new("RGB",(640,360),color).save(path)
             shots.append(dict(path=str(path),at=500*number))
+        actor=self.folder/'actor.png'
+        c.Image.new('RGBA',(100,120),(33,200,80,190)).save(actor)
         for mode in c.VIDEO_GUIDES:
             with self.subTest(mode=mode):
                 t=c.task(kind="clip",artist="测试主播",song="预览",start=0,end=1500,duration=4000,
                          source=str(source),identity=c.stamp(source),subtitle=str(captions),
+                         cover=shots[1]["path"],video_material=shots[0]["path"] if mode==c.BACKDROP else str(actor),
                          video_mode=mode,sound=sound.RAW,stage_scene=shots[0]["path"],boards={mode:shots})
                 output=stage.render(t,cfg,lambda _:None,preview=0)
                 self.assertAlmostEqual(c.probe(output)["duration"],1500,delta=200)

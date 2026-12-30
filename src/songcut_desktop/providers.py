@@ -233,13 +233,14 @@ def art_brief(t):
         side='左' if t.get('placement')=='人物在左' else '右'
         return ('横版4:3，只生成无人场景。禁止人物、动物、剪影、文字。'+side+'侧留人物合成空间，另一侧留标题空间。'
                 '结合本曲意象，明确场所、光源和关键道具，前后景有层次，避免纯色渐变。'+style)
-    if c.art_policy(t) in (c.LOCAL,c.COMPOSE):return ''
+    if c.art_policy(t) in (c.LOCAL,c.COMPOSE,c.GRADIENT,c.FIXED):return ''
     role='保留已授权参考图中可见的标志性配饰，核对头饰、眼镜、耳饰的款式与佩戴位置，禁止自创或移位。'
+    side='左' if t.get('placement')=='人物在左' else '右'
     return ('横版4:3独立封面，精致日系动漫插画。'+style+
             '参考图只用于辨认角色和服装，按场景重新画姿势、神情与视线。'+role+
             '\n人物和环境统一受光，发丝有环境色，轮廓自然融入景深。禁止正面站桩、立绘贴图、白边、纯色光斑背景和拼图。'
-            f'\n只排两处中文，主标题“{t["song"]}”，署名“{c.byline(t)}”。'
-            '字形贴合曲意，歌名在留白处最大，署名稍小，缩略图清晰，避开脸部和关键道具。不加书名号、引号、歌词、原唱、口号或水印。')
+            f'\n按照歌曲《{t["song"]}》的情绪创作，主体置于{side}侧，另一侧留出四成干净暗部空间。'
+            '只绘制插画，严禁出现任何文字、标题、署名、字母、标志或水印，文字之后由软件添加。')
 
 
 def cover_prompt(t,description):
@@ -287,7 +288,7 @@ def auto_description(t,cfg,lyrics,use_deep):
     theme=f'以歌曲《{song}》的意境为灵感' if song else '以音乐的情绪为灵感'
     prompt=(theme+'，把歌名当作主题参考，不要在画面中写出歌名。选择与歌曲相关的具体地点、一个能代表歌曲的道具，'
             '用有层次的环境光、真实材质和远景氛围表现曲意，细腻的电影感插画，避免空泛渐变。')
-    return prompt,'千问按歌名构图'
+    return prompt,'按歌名构图'
 
 
 def write_copy(t,cfg):
@@ -310,7 +311,7 @@ def write_copy(t,cfg):
 
 
 def write_art_plan(t,cfg):
-    local=c.art_policy(t) in (c.LOCAL,c.COMPOSE)
+    local=c.art_policy(t) in (c.LOCAL,c.COMPOSE,c.GRADIENT,c.FIXED)
     brief=('只返回 JSON 分镜建议，不需要绘图提示。' if local else
            '按以下规则写中文封面提示。'+art_brief(t)+'返回 {"prompt":"提示词"}。')
     if c.art_policy(t)==c.PORTRAIT:
@@ -379,7 +380,7 @@ def decode_image(result):
 def generate(t,cfg):
     kling.guard(cfg)
     policy=c.art_policy(t)
-    if policy in (c.LOCAL,c.COMPOSE):raise ValueError('此操作不调用千问生图。')
+    if policy in (c.LOCAL,c.COMPOSE,c.GRADIENT,c.FIXED):raise ValueError('此操作不调用千问生图。')
     background=policy==c.BACKGROUND
     scene=background and t.get('for_stage')
     shot=t.get('shot_prompt')

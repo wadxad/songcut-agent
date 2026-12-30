@@ -26,12 +26,96 @@ def deep_enabled(host):
         (c.CONFIG/"deep.bin").is_file() or os.getenv(providers.ENV["deep"], "").strip())
 
 
-def can_draw(host):
-    if not kling.valid_service(host.cfg) or not agent_direction.reference(host.t,host.cfg):
+def image_ready(host):
+    if not kling.valid_service(host.cfg):
         return False
     if kling.selected(host.cfg):
         return kling.TOKEN.is_file()
     return bool((c.CONFIG/"image.bin").is_file() or os.getenv(providers.ENV["image"], "").strip())
+
+
+def can_draw(host):
+    return image_ready(host) and bool(agent_direction.reference(host.t,host.cfg))
+
+
+def stage_ready(host):
+    from . import stage
+    from . import strategy
+    return Path(stage.scene(host.t)).is_file() or (strategy.profile(host)['ai_background'] and image_ready(host))
+
+
+def automatic_cover(host, *, design=None, alternate=False, style=None):
+    """Use the same cover preferences for single proposals and recording batches."""
+    from . import cover_design, performers, stage, strategy
+    t=host.t
+    draft=t.get('clip_proposal') if design else agent_direction.current(t)
+    draft=draft or {}
+    style=style or draft.get('cover_style')
+    policy=strategy.COVERS.get(style,c.art_policy(t))
+    profile=performers.profile(host.cfg,t['artist'])
+    if design and style in ('portrait','background'):
+        strategy.check(host,design['video_mode'],cover=True)
+    def mark(key):
+        if draft:
+            draft.update(cover_style=key,cover_drawn=key in ('portrait','background'))
+    if t.get('cover') and not alternate:
+        host.reply='已保留现有封面。'
+        return
+    def fallback(reason):
+        if t.get('clip_proposal'):
+            t['clip_proposal']['cover_note']=reason+'，已改用录播选帧。'
+        if getattr(host,'project_batch',None):
+            host.chat.append('assistant',f"《{t['song']}》{reason}，改用录播选帧。")
+        mark('frame')
+        return local_cover(host,alternate=alternate)
+    if t.get('clip_proposal'):t['clip_proposal'].pop('cover_note',None)
+    if style=='frame' or policy==c.LOCAL and t.get('frame_only'):
+        mark('frame')
+        return local_cover(host,alternate=alternate)
+    if policy in (c.LOCAL,c.PORTRAIT):
+        if strategy.remaining(t,profile) and can_draw(host):
+            return agent_direction.generate_cover(host,design=design,on_ready=lambda:mark('portrait'))
+        if policy==c.PORTRAIT:return fallback('整张绘制缺少生图服务或授权人设图')
+        return local_cover(host,alternate=alternate)
+    fixed=policy==c.FIXED
+    folder=profile.get('backgrounds' if fixed else 'cutouts')
+    seed=t['artist']+'|'+t['song']
+    chosen=cover_design.material(folder,cutout=not fixed,seed=seed,
+                                 previous=t.get('cover_material','') if alternate else '')
+    if fixed:
+        if not chosen:return fallback('固定背景文件夹中没有可用图片')
+        ref=''
+    elif chosen:
+        ref=chosen
+    else:
+        legacy=() if folder else (profile.get('cutout'),'' if policy==c.GRADIENT else t.get('ref'))
+        ref=next((p for p in legacy if cover_design.usable(p,cutout=True)),'')
+        if not ref:return fallback('缺少有效的透明人物 PNG')
+    request=dict(design or t,ref=ref,art_policy=policy)
+    def compose(path,generated):
+        out=cover_design.compose(request,path,host.cfg['output'],overlay=not fixed)
+        mark(next(k for k,v in strategy.COVERS.items() if v==policy))
+        if not fixed:t.setdefault('local_composites',[]).append(out)
+        t['cover_material']=chosen
+        host.assign_cover(out,generated)
+    if fixed:return compose(chosen,chosen in t.get('ai_backgrounds',[]))
+    if policy==c.GRADIENT:return compose('',False)
+    if policy==c.COMPOSE:
+        bg=t.get('background') or stage.scene(t)
+        if not Path(bg).is_file():bg=cover_design.find_background(t,host.cfg['output'])
+        if not bg or not Path(bg).is_file():return fallback('缺少本地背景')
+        return compose(bg,bg in t.get('ai_backgrounds',[]))
+    if not profile['ai_background'] or not strategy.remaining(t,profile):return fallback('背景绘图未授权或额度已用完')
+    if not image_ready(host):return fallback('生图服务未配置')
+    def painted(path,description,source):
+        if host.t is not t or t['locked'] or t.get('cover')!=request.get('cover'):
+            raise ValueError('项目已变化，背景已另存，未替换封面。')
+        t.setdefault('ai_backgrounds',[]).append(path)
+        strategy.record(t,1)
+        compose(path,True)
+    # Keep the local cutout out of the generated image request and project background.
+    prompt=agent_direction.current(request).get('cover','') if style=='background' and not alternate else ''
+    return host.generate_art(dict(request,ref='',art_policy=c.BACKGROUND,prompt=prompt),painted)
 
 
 def local_cover(host, *, alternate=False):
@@ -543,7 +627,7 @@ def start_clip(host, *, preview=False):
     selection.ensure_source(t)
     if preview:
         from . import clip_review
-        return clip_review.prepare(host)
+        return clip_review.prepare(host,force=getattr(host,'action','')=='refresh_proposal')
     batch=host.project_batch
     goal="自动歌切，按主播授权与已有素材选择形式，判断精彩前置，制作小样和封面。"
     if batch:
@@ -556,10 +640,8 @@ def start_clip(host, *, preview=False):
                 if s['parent_id']==batch.root['id'] and (s.get('sample') or s.get('video')))[:250]
         if mode and mode!=t['video_mode'] and (t.get('sample') or agent_direction.current(t) or t.get('boards',{}).get(t['video_mode'])):
             raise ValueError('已有方案或小样，请在单曲中确认换形式。')
-        if mode==c.STAGE:
-            from . import stage
-            if not Path(stage.scene(t)).is_file() and not (can_draw(host) and deep_enabled(host)):
-                raise ValueError('指定的常规歌切需要背景，当前没有可用素材或授权。')
+        if mode==c.STAGE and not stage_ready(host):
+            raise ValueError('指定的常规歌切需要背景，请准备背景或连接生图服务。')
     else:
         agenda.save(host,t['id'],dict(kind='sample',todo=agenda.sample_key(t)))
     host.start_plan(goal,

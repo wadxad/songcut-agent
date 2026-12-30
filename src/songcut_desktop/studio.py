@@ -824,7 +824,8 @@ class ToolHost(QMainWindow,Production):
         if self.busy:return
         self.pause_preview()
         dialog=performers.Manager(self,create=create)
-        if dialog.exec()==QDialog.Accepted:self.save_performer(*dialog.change)
+        if dialog.exec()==QDialog.Accepted:
+            self.save_performer(*dialog.change)
         dialog.deleteLater()
 
     def save_performer(self,key,values,use=False):
@@ -888,6 +889,9 @@ class ToolHost(QMainWindow,Production):
                or (name=='background' and self.t['video_mode'] in (c.STAGE,c.OP) and not self.t.get('stage_scene')))
         if reset:self.reset_render()
         self.t[name]=val
+        if name=='video_mode' and val in (c.ACTOR,c.BACKDROP,*c.SCENERY):
+            from . import strategy
+            self.t['video_material']=strategy.materials(self.t,strategy.profile(self))[int(val==c.BACKDROP)]
         if name in ('song','art_policy','video_mode','placement') and self.t.get('auto_cover_prompt')==self.t.get('prompt') and self.t.get('prompt'):
             self.t.pop('auto_cover_prompt',None)
             self.prompt.clear()
@@ -909,7 +913,9 @@ class ToolHost(QMainWindow,Production):
             self.t['original_edited']=False
             self.t['song_edited']=True
             self.identify_btn.setVisible(bool(self.t['source'] and not val))
-        if name=='art_policy':self.t['art_custom']=True
+        if name=='art_policy':
+            self.t['art_custom']=True
+            self.t.pop('frame_only',None)
         if name=='artist':
             self.t.update(background='',stage_scene='',ref='',foreground='',boards={},prompt='')
             self.t.pop('frame_box',None)
@@ -1804,6 +1810,14 @@ class ToolHost(QMainWindow,Production):
         if path:self.stage_change(stage_scene=path,scene_prompt='')
 
     def generate_art(self,request,done):
+        from . import strategy,agent_direction
+        profile=strategy.profile(self)
+        if not strategy.remaining(self.t,profile):raise ValueError('本曲已达到绘图上限，请检查制作策略。')
+        if c.art_policy(request)==c.BACKGROUND:
+            if not profile['ai_background']:raise ValueError('请先在制作策略中允许 AI 绘制无人背景。')
+            request=dict(request,ref='')
+        elif not request.get('ref') or request['ref']!=agent_direction.reference(self.t,self.cfg):
+            raise ValueError('请在资料与人设中授权并选择参考图。')
         if getattr(self,'chat',None):
             from . import memory
             request=dict(request,_preferences=memory.brief(self,self.t))
@@ -1817,7 +1831,7 @@ class ToolHost(QMainWindow,Production):
         if text and background and c.mentions_artist(request,text):
             return self.warn('请从背景描述里删去主播名，或清空描述让软件自动拟词。')
         deep=not text and bool((c.CONFIG/'deep.bin').is_file() or os.getenv(ai.ENV['deep']))
-        purpose='正片背景' if scene else '封面背景' if background else '整张封面'
+        purpose='正片背景' if scene else '封面背景' if background else '封面插画'
         size=('9∶16' if request.get('portrait') else '16∶9') if scene else '4∶3'
         notes=[f"《{request['song']}》  ·  {purpose}  ·  {size}"]
         if deep:
@@ -1828,7 +1842,7 @@ class ToolHost(QMainWindow,Production):
         else:notes.append('使用已有描述，本次不调用 DeepSeek。')
         if text and not background:notes.append('封面场景\n'+text[:235]+('…' if len(text)>235 else ''))
         notes.append('千问只接收场景描述，不上传录播或人物图。' if background else
-                     '千问接收场景描述、歌名、主播名及参考图\n'+request['ref'])
+                     '千问接收场景描述、歌名及已授权人设图\n'+request['ref'])
         notes.append(f"{self.cfg['image']} 生成 1 张，模型调用可能计费。继续？")
         if use_kling:
             notes=[v.replace('千问','可灵') for v in notes[:-1]]
@@ -1868,6 +1882,7 @@ class ToolHost(QMainWindow,Production):
             path,description,source,note,others=result
             if self.t is not original or original['locked']:
                 raise ValueError('项目已变化，图片已另存。')
+            strategy.record(original,len(others))
             for other in others:
                 original['covers'].append(other)
                 original.setdefault('ai_covers',[]).append(other)
@@ -1879,6 +1894,8 @@ class ToolHost(QMainWindow,Production):
     def draw_scene(self,custom=False):
         t=self.t
         if not t or self.busy or t['locked'] or not self.require_song():return
+        from . import strategy
+        strategy.check(self,c.STAGE)
         text=''
         if custom:
             text,ok=QInputDialog.getMultiLineText(self,'自定义正片背景','可选填场景和光线。留空按歌曲自动生成。',t.get('scene_prompt',''))
@@ -1886,6 +1903,7 @@ class ToolHost(QMainWindow,Production):
         side={stage.CLOSEUP:'右',stage.RIGHT:'右',stage.LEFT:'左'}.get(stage.method(t),'中')
         request=dict(t,art_policy=c.BACKGROUND,prompt=text,for_stage=True,subject_side=side,ref='')
         def done(path,description,source):
+            strategy.record(t,1)
             t.setdefault('ai_backgrounds',[]).append(path)
             self.stage_change(stage_scene=path,scene_prompt=description)
             self.fields['statement'].setCurrentText('含AI生成内容')
@@ -2038,6 +2056,7 @@ class ToolHost(QMainWindow,Production):
         upload=policy==c.PORTRAIT
         compose=policy==c.COMPOSE
         ready=policy==c.LOCAL
+        preset=policy in (c.GRADIENT,c.FIXED)
         drawing=upload or policy==c.BACKGROUND
         self.policy.blockSignals(True)
         self.policy.clear()
@@ -2047,7 +2066,7 @@ class ToolHost(QMainWindow,Production):
         self.preview_layout.setDirection(QBoxLayout.TopToBottom if ready else QBoxLayout.LeftToRight)
         art_ui.preview_size(self)
         self.placement.setVisible(not ready and not upload)
-        for w in (self.gallery,self.ref_btn,self.source_title,self.ref_hint):w.setVisible(not ready)
+        for w in (self.gallery,self.ref_btn,self.source_title,self.ref_hint):w.setVisible(not ready and not preset and not upload)
         self.gallery_arrows()
         for w in (self.background,self.bg_btn):w.setVisible(compose)
         for w in (self.prompt,self.prompt_title):w.setVisible(drawing)
@@ -2058,7 +2077,8 @@ class ToolHost(QMainWindow,Production):
         self.import_btn.style().polish(self.import_btn)
         self.import_btn.setText('选择做好的 JPG / PNG 封面' if ready else '导入封面')
         self.copy_btn.setToolTip('根据实唱备注、强弱变化和单曲歌词拟标题。画面建议可在制作单中生成。')
-        self.generate_btn.setText({c.PORTRAIT:'千问绘制整张封面',c.BACKGROUND:'千问画背景并合成',
+        self.generate_btn.setText({c.GRADIENT:'合成渐变封面',c.FIXED:'使用固定背景',
+                                   c.PORTRAIT:'绘制人设插画并排版',c.BACKGROUND:'千问画背景并合成',
                                    c.COMPOSE:'在本机合成封面',c.LOCAL:'导入封面'}[policy])
         self.source_title.setText('人设参考图' if upload else '人物原图')
         self.ref_btn.setText('另选参考图' if upload else '另选透明 PNG')
@@ -2069,8 +2089,8 @@ class ToolHost(QMainWindow,Production):
             guide='导入带人物和文字的成品图，无需再生成。'
         elif compose:
             guide='用人物原图和场景图在本机合成，不上传图片。'
-        elif upload:
-            guide='选择有权使用的参考图。生成时会将图片和描述发送给所选服务商。'
+        elif upload or preset:
+            guide=c.COVER_GUIDES[policy]
         else:
             guide='千问只画背景。人物和文字在本机合成，原图不上传。'
         if kling.selected(self.cfg):
@@ -2154,7 +2174,9 @@ class ToolHost(QMainWindow,Production):
     def refresh_gallery(self):
         t=self.t
         policy=c.art_policy(t)
-        if policy==c.LOCAL:
+        if policy in (c.LOCAL,c.PORTRAIT,c.FIXED,c.GRADIENT):
+            self.gallery.hide()
+            self.gallery_arrows()
             self.refresh_draft()
             return
         root=design.art_dir(t)
@@ -2239,7 +2261,7 @@ class ToolHost(QMainWindow,Production):
 
     def art_plan(self):
         if not self.require_song() or self.t['locked']:return
-        if self.t['video_mode']==c.LIVE and c.art_policy(self.t) in (c.LOCAL,c.COMPOSE):
+        if self.t['video_mode']==c.LIVE and c.art_policy(self.t) in (c.LOCAL,c.COMPOSE,c.GRADIENT,c.FIXED):
             return self.say('直播原画和本地封面无需生成画面建议。')
         if not c.auto_services(self) and not ask(self,'生成画面建议',
                 '向 DeepSeek 发送本曲信息、备注、选段内部分转写和分镜文字，生成制作建议，可能计费。继续？'):return
@@ -2254,36 +2276,17 @@ class ToolHost(QMainWindow,Production):
         policy=c.art_policy(t)
         if policy==c.LOCAL:return self.pick_cover()
         if not self.require_song():return
-        self.refresh_cover_scene()
+        if policy in (c.GRADIENT,c.FIXED,c.PORTRAIT,c.BACKGROUND):
+            from . import autocut
+            return autocut.automatic_cover(self,alternate=True)
         ref=design.reference(t)
-        if not Path(ref).is_file():
-            return self.warn('找不到人设图，请检查 '+ref if ref else '请先点选人物原图，或选择一张透明 PNG。')
-        request=dict(t,ref=ref)
-        if policy in (c.COMPOSE,c.BACKGROUND):
-            try:design.validate_cutout(ref)
-            except (OSError,ValueError) as e:return self.warn(str(e))
-        if policy==c.COMPOSE:
-            if not Path(t['background']).is_file():return self.warn('请选这首歌的场景图。没有背景时可切换到「千问画背景，保留人物原图」。')
-            try:out=design.compose(request,t['background'],self.cfg['output'])
-            except (OSError,ValueError) as e:return self.warn(str(e))
-            return self.assign_cover(out,t['background'] in t.get('ai_backgrounds',[]))
-        background=policy==c.BACKGROUND
-        def done(f,description,source):
-            if not request['prompt'].strip():
-                self.prompt.setPlainText(description)
-                t['auto_cover_prompt']=description
-                if not background:t['cover_context']=cover_scene.visual_context(request)
-            if background:
-                t.setdefault('ai_backgrounds',[]).append(f)
-                if t['video_mode']==c.STAGE and not t.get('stage_scene'):self.reset_render()
-                t.update(background=f,art_policy=c.COMPOSE,art_custom=True)
-                self.persist()
-                self.background.setText(f)
-                self.configure_art()
-                f=design.compose(request,f,self.cfg['output'])
-            self.assign_cover(f,True)
-            if background:self.say(source+'  ·  背景已保存。换人物或位置后，可在本机合成封面，不再付费生图。')
-        self.generate_art(request,done)
+        if not Path(ref).is_file():return self.warn('请先选好透明人物 PNG。')
+        if not Path(t['background']).is_file():return self.warn('请选这首歌的场景图。')
+        try:
+            design.validate_cutout(ref)
+            out=design.compose(t,t['background'],self.cfg['output'])
+        except (OSError,ValueError) as e:return self.warn(str(e))
+        self.assign_cover(out,t['background'] in t.get('ai_backgrounds',[]))
 
     def package(self):
         if not self.require_song():return

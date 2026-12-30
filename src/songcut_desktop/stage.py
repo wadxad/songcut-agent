@@ -348,7 +348,7 @@ def render(t,cfg,progress,preview=None):
     scale=f'fps={fps},'+recording_scale(fw,fh)
     dec=[*common,*seek,'-an','-frames:v',str(count),'-vf',scale,*raw,'pipe:1']
     audio=['-c:a','aac','-b:a','192k'] if sample else ['-c:a','flac','-sample_fmt','s32']
-    use_recording=t['video_mode'] not in scenes.MINIMUM
+    use_recording=t['video_mode'] not in (*scenes.MINIMUM,*scenes.LOCAL)
     direct=t['video_mode'] in (c.LIVE,c.CONCERT) and not t.get('portrait')
     vf=('ass=lyrics.ass' if burn and visible else 'null')
     audio_input=['-ss',f'{offset/1000:.3f}','-i',str(track)]
