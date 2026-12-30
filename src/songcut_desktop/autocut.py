@@ -655,6 +655,9 @@ def start_clip(host, *, preview=False):
     if preview:
         from . import clip_review
         return clip_review.prepare(host,force=getattr(host,'action','')=='refresh_proposal')
+    from . import songbook
+    if songbook.uncaptioned(t) and not t.get('sample'):
+        host.use_recording()
     batch=host.project_batch
     goal="自动歌切，按主播授权与已有素材选择形式，判断精彩前置，制作小样和封面。"
     if batch:

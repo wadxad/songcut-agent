@@ -34,6 +34,7 @@ class AutoLyricsTests(unittest.TestCase):
         h.worker=SimpleNamespace(isInterruptionRequested=lambda:False)
         h.run=lambda msg,work,done,**kw:done(work(lambda _:None))
         h.stage_change=self.t.update
+        h.load=Mock()
         h.say=Mock()
 
     def choose(self,**kwargs):
@@ -83,11 +84,12 @@ class AutoLyricsTests(unittest.TestCase):
         self.assertEqual(self.t['song'],'Fixture (live)')
         self.assertEqual(self.heard.call_count,1)
 
-    def test_unmatched_does_not_write_or_resume(self):
+    def test_unmatched_resumes_with_recording_and_no_subtitle_file(self):
         self.find.return_value=[('wrong',self.wrong,None)]
         resume=Mock()
         self.host.prepare_lyrics(resume)
-        resume.assert_not_called()
+        resume.assert_called_once()
+        self.assertTrue(self.book.recording_only(self.t))
         self.assertTrue(self.host.lyrics_pending)
         self.assertFalse(self.t['subtitle'])
         self.assertFalse(list(self.folder.rglob('*.srt')))
@@ -104,6 +106,22 @@ class AutoLyricsTests(unittest.TestCase):
         self.find.return_value=[]
         self.assertIsNone(self.choose()[0])
         self.heard.assert_not_called()
+
+    def test_failed_retiming_detaches_but_does_not_delete_old_captions(self):
+        self.host.sync_lyrics()
+        old=self.t['subtitle']
+        self.heard.return_value=(self.wrong,[])
+        self.host.sync_lyrics()
+        self.assertTrue(self.book.recording_only(self.t))
+        self.assertEqual(self.book.restore(self.t)['subtitle'],old)
+        self.assertTrue(Path(old).is_file())
+        self.assertFalse(self.t['auto_speech'])
+        self.heard.return_value=(self.rows,[])
+        self.host.sync_lyrics()
+        self.assertEqual(self.t['video_mode'],self.auto.c.CONCERT)
+        self.assertTrue(self.book.available(self.t))
+        self.assertFalse(self.t['auto_speech'])
+        self.assertEqual(self.book.restore(self.t)['subtitle'],old)
 
     def test_tentative_lines_not_misreported_as_zero_or_accepted(self):
         self.heard.return_value=(self.rows[:2],[])

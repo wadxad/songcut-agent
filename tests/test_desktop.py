@@ -3311,7 +3311,8 @@ class DesktopTests(unittest.TestCase):
         w,t=self.review_song()
         bg=self.folder/'bg.png'
         self.core.Image.new('RGB',(640,360),'navy').save(bg)
-        t.update(stage_scene=str(bg),auto_speech=False,sound=sound.RAW)
+        t.update(stage_scene=str(bg),auto_speech=True,sound=sound.AUTO,portrait=True,
+                 speech='0.4-1.0',instrumental='missing.wav',intro_enabled=True,intro_range=[500,1700])
         self.submit_wait(w,'自动歌切')
         cover=t['cover']
         msg=self.submit_wait(w,'改成常规歌切')
@@ -3323,6 +3324,10 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse(agenda.read(w,t['id'])['todo'])
             self.assertEqual(t['video_mode'],self.core.LIVE)
             self.assertEqual(t['cover'],cover)
+            self.assertTrue(songbook.recording_only(t))
+            self.assertEqual(t['sound'],sound.RAW)
+            self.assertFalse(t['auto_speech'] or t['speech'] or t['instrumental'])
+            self.assertFalse(t['portrait'] or t['intro_enabled'] or t['intro_range'])
             self.assertFalse(t['subtitle'])
             self.assertFalse(stage.needs_lyrics(t))
             self.assertFalse(songbook.restore_mode(dict(t,end=t['end']-1)))
@@ -3345,6 +3350,61 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse(t.get('sample'))
             self.assertTrue(sample.is_file())
 
+    def test_caption_failure_direct_sample_and_export_preserve_source(self):
+        from songcut_desktop import auto_lyrics,speech_edit,songbook,sound,stage,studio,video_encoder
+        w=self.window()
+        src=self.video('sine=frequency=650:sample_rate=44100')
+        w.cfg.update(auto_services=True,output=str(self.folder),video_encoder=video_encoder.CPU)
+        t=self.core.task(kind='clip',artist='测试',song='原声测试',source=str(src),
+                         identity=self.core.stamp(src),start=1000,end=3400,duration=4000,
+                         video_mode=self.core.PV,portrait=True,burn=True,auto_speech=True,
+                         speech='0.2-0.8',separate=True,sound=sound.POP,instrumental='missing.wav',
+                         intro_enabled=True,intro_range=[300,1400])
+        w.new(t)
+        w.conversation()
+        def pcm(path,*opts):
+            return subprocess.check_output(['ffmpeg','-v','error','-i',str(path),*opts,
+                                            '-map','0:a:0','-f','s16le','pipe:1'],timeout=15)
+        with patch.object(auto_lyrics,'choose',return_value=(None,'时间轴不可靠。')) as align, \
+             patch.object(w,'open_file'),patch.object(studio,'ask',return_value=True) as ask, \
+             patch.object(speech_edit,'automatic',side_effect=AssertionError('speech correction')), \
+             patch.object(sound,'arrange',side_effect=AssertionError('processed mix')), \
+             patch.object(stage.scenes,'Layout',side_effect=AssertionError('layout')):
+            self.submit_wait(w,'制作小样')
+            self.assertTrue(songbook.recording_only(t),w.chat.history.recent(t['id']))
+            self.assertTrue(Path(t['sample']).is_file())
+            self.submit_wait(w,'导出正片')
+            align.assert_called_once()
+            self.assertIn('录播直出',ask.call_args.args[2])
+            self.assertEqual(t['rendered_mode'],self.core.LIVE)
+            for path in [t['sample'],t['video']]:
+                meta=self.core.probe(path)
+                self.assertAlmostEqual(meta['duration'],2400,delta=120)
+                self.assertIn('320 × 240',meta['info'])
+                self.assertIn('44100 Hz',meta['info'])
+                self.assertFalse((Path(path).parent/'工程'/'lyrics.srt').exists())
+            self.assertEqual(pcm(src,'-ss','1','-t','2.4'),pcm(t['video']))
+
+    def test_caption_failure_retires_old_preview_once_and_preserves_cover(self):
+        from songcut_desktop import auto_lyrics,songbook,sound
+        w,t=self.review_song()
+        old=t['source']
+        t.update(video_mode=self.core.STAGE,sound=sound.AUTO,sample=old,
+                 intro_enabled=True,auto_speech=True,speech='1-2',instrumental='old.wav')
+        t['lyric_fallback']=songbook.preview_key(t)
+        w.load()
+        with patch.object(auto_lyrics,'choose',return_value=(None,'无法对齐。')), \
+             patch.object(w,'render_sample') as render:
+            self.assertIn('录播直出',self.submit_wait(w,'自动对词'))
+            self.assertTrue(songbook.recording_only(t))
+            self.assertFalse(t.get('sample'))
+            self.assertEqual(t['render_history'][0]['sample'],old)
+            self.assertTrue(Path(old).is_file())
+            self.submit_wait(w,'自动对词')
+            self.assertEqual(len(t['render_history']),1)
+            self.assertEqual(t['lyric_return']['mode'],self.core.STAGE)
+            render.assert_not_called()
+
     def test_caption_failure_batch_finishes_and_marks_previews(self):
         from songcut_desktop import auto_lyrics,stage,agenda,songbook
         w,root,clips,src=self.built_songs()
@@ -3357,7 +3417,7 @@ class DesktopTests(unittest.TestCase):
             self.assertIn('无歌词小样',msg)
             self.assertEqual(align.call_count,3)
             self.assertEqual(render.call_count,3)
-            self.assertTrue(all(songbook.uncaptioned(item) and item['video_mode']==self.core.LIVE for item in clips[1:]))
+            self.assertTrue(all(songbook.recording_only(item) for item in clips[1:]))
             self.assertFalse(agenda.read(w,root['id'])['todo'])
 
     def test_auto_frame_consensus_and_manual_override(self):

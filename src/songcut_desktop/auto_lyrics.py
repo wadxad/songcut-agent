@@ -90,7 +90,7 @@ def choose(t, report, *, online, current=False):
         from . import stage
         match = compare([('当前单曲',stage.lyrics(t),None if t.get('lyric_offset') else t['subtitle'])])
         if match:return match,''
-        return None,'现有歌词与实唱的匹配不足，已保留原版。可发送“重新找歌词”尝试其他版本。'
+        return None,'现有歌词与实唱的匹配不足，原字幕文件已保留。可发送“重新找歌词”尝试其他版本。'
     if online:
         titles = dict.fromkeys([t['song'],rec.base_title(t['song'])])
         for netease in (False,True):

@@ -64,6 +64,8 @@ def remember_framing(t,path):
 
 
 def guide(t):
+    if songbook.recording_only(t):
+        return '录播直出 · 只按切点截取原画原声，不加字幕或前置，不精修、不去插话。'
     if songbook.uncaptioned(t):
         return '歌词未可靠对齐，保留当前画面，不叠加歌词。'
     if t['video_mode']==c.STAGE and method(t)!=BOX:
@@ -295,6 +297,16 @@ def validate(t,*,check_lyrics=True):
 
 
 def render(t,cfg,progress,preview=None,*,reframe=False):
+    if songbook.recording_only(t):
+        # Bypass the entire processing chain, including separation and cached mixes.
+        validate(t)
+        cut=dict(t,transcript='')
+        if preview is not None:
+            length=t['end']-t['start']
+            cut['start']+=max(0,min(preview,length-8000))
+            cut['end']=min(t['end'],cut['start']+8000)
+        progress('按切点截取录播原画和原声…')
+        return c.export_cut(cut,cfg,progress,sample=preview is not None,original_rate=True)
     from . import speech_edit
     try:
         import cv2 as cv

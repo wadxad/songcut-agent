@@ -1920,16 +1920,19 @@ class ToolHost(QMainWindow,Production):
         if not self.times():return
         try:changes=songbook.restore(self.t)
         except (OSError,ValueError) as e:return self.warn(str(e))
+        restore=songbook.restore_mode(self.t)
+        if restore:changes.update(restore,lyric_fallback=None,lyric_return=None)
         self.stage_change(**changes)
+        if restore:self.load()
         self.say('已恢复上一版歌词，点「试听调整」检查。')
 
     def render_sample(self,*,reframe=False):
         if not self.times():return
         t=self.t
         if not t['artist']:return self.warn('请选择或添加主播。')
+        if not reframe and not self.prepare_lyrics(self.render_sample):return
         try:stage.validate(t,check_lyrics=False)
         except ValueError as e:return self.warn(str(e))
-        if not self.prepare_lyrics(self.render_sample):return
         try:pos=stage.sample_at(t,self.slider.value())
         except Exception as e:return self.warn(str(e))
         def done(path):
@@ -1954,10 +1957,10 @@ class ToolHost(QMainWindow,Production):
                 if c.interval(seg)==c.interval(t):return self.open_segment(seg,i+1)
             return self.open_segment(dict(start=t['start'],end=t['end'],song=t['song'],origin='手动切点',reason='请试听确认'))
         if not t['artist']:return self.warn('请先选择演唱者。')
-        mode=t['video_mode']
+        if not self.prepare_lyrics(self.export):return
         try:stage.validate(t,check_lyrics=False)
         except ValueError as e:return self.warn(str(e))
-        if not self.prepare_lyrics(self.export):return
+        mode=t['video_mode']
         description=stage.guide(t)+'  ·  '+sound.choice(t)
         description+='\n视频编码 · '+self.cfg['video_encoder']
         if t.get('intro_enabled'):description+='\n精彩前置 · '+highlight.describe(t)+'，随后从头播放完整正片。'

@@ -59,22 +59,44 @@ def uncaptioned(t):
                 and t['lyric_fallback']==preview_key(t))
 
 
+def recording_only(t):
+    from . import sound
+    return (uncaptioned(t) and t['video_mode']==c.LIVE and not t.get('intro_enabled')
+            and not t.get('portrait') and not t.get('intro_range')
+            and sound.choice(t)==sound.RAW and not t.get('auto_speech',True)
+            and not any(t.get(k) for k in ('speech','instrumental','separate')))
+
+
 def fallback_to_live(t):
-    """Save the requested layout so a later successful alignment can restore it."""
-    from . import agent_direction as direction
-    previous=direction.current(t)
-    t['lyric_return']=dict(mode=t['video_mode'],plan=previous)
-    t['video_mode']=c.LIVE
-    t['lyric_fallback']=preview_key(t)
-    t['agent_direction']=dict(scope=direction.scope(t),reason='歌词时间轴未通过校验，自动改用无歌词直播原画。',
-                              story=[],cover=previous.get('cover',''),cover_style=previous.get('cover_style'))
+    """Use only the source recording. Keep a recoverable visual plan, never a processed mix."""
+    from . import agent_direction as direction, agent_intro, sound
+    if t.get('video') or t.get('check') or t.get('locked'):return {}
+    old=direction.current(t)
+    prior=t.get('lyric_return') if uncaptioned(t) and t['video_mode']==c.LIVE else None
+    if recording_only(t) and prior and 'visual' in prior:return {}
+    saved=dict(prior or dict(mode=t['video_mode'],plan=old))
+    saved.setdefault('visual',{k:t.get(k) for k in ('intro_enabled','intro_range','intro_key',
+                                                     'intro_policy','intro_reason','portrait','burn')})
+    live=dict(t,video_mode=c.LIVE)
+    plan=dict(scope=direction.scope(live),reason='对词未通过，按原切点保留录播原画和原声。',
+              story=[],cover=old.get('cover',''),cover_style=old.get('cover_style'))
+    changes=dict(video_mode=c.LIVE,burn=False,portrait=False,intro_enabled=False,intro_range=None,
+                 intro_key=agent_intro.key(t),intro_policy='auto',intro_reason='录播直出，保留原开头',
+                 sound=sound.RAW,auto_speech=False,speech='',instrumental='',separate=False,lyric_return=saved,
+                 lyric_fallback=preview_key(live),agent_direction=plan)
+    if t.get('subtitle'):
+        changes.update(previous_lyrics=previous(t),subtitle='',lyric_key=None,lyric_stamp=None,
+                       lyric_origin='',lyric_review=[],lyric_offset=0)
+    return changes
 
 
 def restore_mode(t):
     saved=t.get('lyric_return') or {}
-    if (uncaptioned(t) and t['video_mode']==c.LIVE and saved.get('mode') in c.VIDEO_GUIDES
-            and saved['mode']!=c.LIVE):
-        return dict(video_mode=saved['mode'],agent_direction=saved.get('plan',{}))
+    if uncaptioned(t) and t['video_mode']==c.LIVE and saved.get('mode') in c.VIDEO_GUIDES:
+        visual=saved.get('visual',{})
+        return dict(video_mode=saved['mode'],agent_direction=saved.get('plan',{}),
+                    **{k:visual[k] for k in ('intro_enabled','intro_range','intro_key','intro_policy',
+                                             'intro_reason','portrait','burn') if k in visual})
     return {}
 
 

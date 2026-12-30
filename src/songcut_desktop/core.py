@@ -515,7 +515,7 @@ def safe_name(s):
     return name
 
 
-def export_cut(t, cfg, progress):
+def export_cut(t, cfg, progress, *, sample=False, original_rate=False):
     """Explicit raw clip exporter. UI dispatches composited video to stage.render."""
     a,b=t['start'],t['end']
     if not 0<=a<b<=t['duration'] or b-a<500:
@@ -526,21 +526,25 @@ def export_cut(t, cfg, progress):
     lines=excerpt(t) if t['burn'] or Path(t['transcript']).is_file() else []
     if t['burn'] and not lines:
         raise ValueError('所选区间没有字幕，请取消烧录或先在本机转写录播。')
-    folder=Path(cfg['output']).resolve()/safe_name(t['artist'])/name/datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    folder=Path(cfg['output']).resolve()/safe_name(t['artist'])/name
+    if sample:folder=folder/'预览'
+    folder=folder/datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     work=folder/'工程'
     work.mkdir(parents=True)
     if lines:
         def ts(v):
             return clock(v).replace('.',',')
         (work/'lyrics.srt').write_text('\n\n'.join(f'{n}\n{ts(x)} --> {ts(y)}\n{z}' for n,(x,y,z) in enumerate(lines,1)),encoding='utf-8')
-    out=folder/(name+'.mkv')
-    temp=work/'render.mkv'
+    out=folder/(name+(' - 带声小样.mp4' if sample else '.mkv'))
+    temp=work/('render'+out.suffix)
     args=['ffmpeg','-nostdin','-n','-loglevel','error','-progress','pipe:1','-ss',f'{a/1000:.3f}',
           '-i',t['source'],'-t',f'{(b-a)/1000:.3f}','-map','0:v:0','-map','0:a:0']
     if t['burn']:
         args+=['-vf',"subtitles=lyrics.srt:force_style='FontName=Microsoft YaHei,FontSize=18,Outline=1,MarginV=25'"]
     def write(codec,label):
-        run([*args,*codec,'-pix_fmt','yuv420p','-c:a','flac','-sample_fmt','s32','-ar','48000',temp],
+        audio=['-c:a','aac','-b:a','192k'] if sample else ['-c:a','flac','-sample_fmt','s32']
+        if not original_rate:audio+=['-ar','48000']
+        run([*args,*codec,'-pix_fmt','yuv420p',*audio,temp],
             cwd=work,progress=lambda msg:progress(label+' · '+msg))
     try:
         encoder=video_encoder.encode(cfg,progress,temp,write)

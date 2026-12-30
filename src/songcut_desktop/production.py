@@ -149,16 +149,19 @@ class Production:
         allowed={}
         for t in sorted(choices,key=lambda x:x['start']):
             reason=''
+            changes=songbook.fallback_to_live(t) if songbook.uncaptioned(t) else {}
+            view=dict(t,**changes)
             if t['locked'] or t.get('check'):reason='正在上传或已预检'
             else:
-                try:stage.validate(t)
+                try:stage.validate(view)
                 except ValueError as e:reason=str(e)
             suffix=' · '+t['version_label'] if t.get('version_label') else ''
-            lead=' · 精彩前置' if t.get('intro_enabled') else ''
-            item=QListWidgetItem(f"{c.clip_name(t)}{suffix}    /    {t['video_mode']}{lead}    /    "+(reason or ('已有成片，另存新版' if t['video'] else '可制作')))
+            lead=' · 精彩前置' if view.get('intro_enabled') else ''
+            mode='录播直出 · 原画原声' if songbook.recording_only(view) else view['video_mode']
+            item=QListWidgetItem(f"{c.clip_name(t)}{suffix}    /    {mode}{lead}    /    "+(reason or ('已有成片，另存新版' if t['video'] else '可制作')))
             if reason:item.setFlags(Qt.NoItemFlags)
             else:
-                allowed[t['id']]=t
+                allowed[t['id']]=(t,changes)
                 item.setData(Qt.UserRole,t['id'])
                 item.setCheckState(Qt.Unchecked if t['video'] else Qt.Checked)
             box.addItem(item)
@@ -174,25 +177,28 @@ class Production:
         sample=preview.isChecked()
         def work(p):
             results=[]
-            for i,t in enumerate(targets):
+            for i,(t,changes) in enumerate(targets):
                 name=c.clip_name(t)
                 def report(msg):
                     if not msg.startswith('out_time='):p(f'{i+1}/{len(targets)}  {name}  ·  {msg}')
                     else:p(f'{i+1}/{len(targets)}  {name}  ·  {msg[9:]}')
                 try:
                     report('准备')
-                    path=stage.render(t,self.cfg,report,stage.sample_at(t,t['start']) if sample else None)
-                    results.append((t,path,''))
+                    view=dict(t,**changes)
+                    path=stage.render(view,self.cfg,report,stage.sample_at(view,t['start']) if sample else None)
+                    results.append((t,path,'',changes))
                 except Exception as e:
-                    results.append((t,'',str(e)))
+                    results.append((t,'',str(e),{}))
                     if QThread.currentThread().isInterruptionRequested():break
             return results
         def done(results):
             saved=[]
             lines=[]
-            for t,path,error in results:
+            for t,path,error,changes in results:
                 if path:
                     render_history.remember(t)
+                    if changes:
+                        t.update(changes,sample='',intro_preview=None)
                     stage.remember_framing(t,path)
                     if sample:t.update(sample=path,intro_preview=highlight.sample_details(path),message='小样已就绪，请在单曲页播放核对。')
                     else:
@@ -314,7 +320,16 @@ class Production:
             self.stage_change(**{k:v for k,v in fields.items() if initial[k]!=v})
             break
 
+    def use_recording(self):
+        changes=songbook.fallback_to_live(self.t)
+        if changes:
+            self.stage_change(**changes)
+            self.load()
+        return songbook.recording_only(self.t)
+
     def prepare_lyrics(self,resume):
+        if songbook.uncaptioned(self.t):
+            return self.use_recording()
         if not stage.needs_lyrics(self.t) or songbook.available(self.t):return True
         self.lyric_library(resume)
         return False
@@ -355,17 +370,26 @@ class Production:
             match,reason=value
             if not match:
                 self.lyrics_pending=True
-                self.reply=f"《{t['song']}》歌词待核。"+reason+' 已保留项目和已有素材。'
-                if songbook.uncaptioned(t):
-                    self.reply+=' 当前仍为无歌词版本。'
+                self.reply=f"《{t['song']}》歌词未对齐。"+reason
+                if fresh and songbook.available(t):
+                    self.reply+=' 没有找到更可靠的版本，已保留现有字幕。'
+                elif self.use_recording():
+                    self.reply+='\n\n**已改为录播直出**　保留封面，按切点使用原画原声。无歌词、无前置，不精修、不去插话。'
                     if t.get('sample') and Path(t['sample']).is_file():
-                        self.reply+='\n\n**可以直接导出**　试听满意后点「导出正片」，无需重复对词。'
+                        self.reply+=' 试听满意后点「导出正片」，无需重复对词。'
+                    elif not resume and not getattr(self,'automatic_plan',False):
+                        self.reply+=' 可点「制作小样」试听。'
                 self.say(self.reply)
+                if resume and songbook.recording_only(t):
+                    self.reply=''
+                    resume()
                 return
             result=match.result
             path=songbook.store(t,result.rows,self.cfg)
             values=songbook.reviewed(t,path,match.origin+' · 自动校准')
             restore=songbook.restore_mode(t)
+            if restore and not values.get('previous_lyrics'):
+                values['previous_lyrics']=t.get('previous_lyrics')
             values.update(lyric_review=result.review,lyric_fallback=None,lyric_return=None,**restore)
             self.stage_change(**values)
             msg=f"《{t['song']}》已保存 {len(result.rows)} 句歌词。{match.origin}，{result.detail}。"

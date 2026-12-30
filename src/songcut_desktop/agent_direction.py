@@ -93,7 +93,7 @@ def plan_text(t):
     if t['video_mode']==c.STAGE and not Path(stage.scene(t)).is_file():
         lines.append('需选择正片背景，或说“生成背景”制作无人场景。')
     if stage.needs_lyrics(t) and not has_lyrics(t):
-        lines.append('先查同步歌词并对轨，未通过时自动歌切将改用无歌词直播原画。')
+        lines.append('先对词，时间轴不可靠时改为录播原画原声直出，不精修、不去插话。')
     elif songbook.uncaptioned(t):
         lines.append('歌词未可靠对齐，当前不叠加歌词。说「自动对词」可重试。')
     lines.extend(a+' · '+b for a,b in zip(('开端','转折','结局'), plan['story']))
