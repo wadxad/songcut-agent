@@ -206,7 +206,6 @@ def prepare(host,target=None,*,goal='',force=False,intro_change='keep',tone=None
             if t['cover'] and pending.get('cover_style'):
                 draft['cover_style']=pending['cover_style']
                 draft['cover_explicit']=pending.get('cover_explicit',False)
-            if target:draft['video_explicit']=True
             draft['previous']={k:v for k,v in pending.items() if k not in ('previous','cover_stamp')}
             if pending['intro'].get('intro_policy')=='manual':
                 draft['intro']=pending['intro']
@@ -286,9 +285,6 @@ def upgrade_frame(host):
     actor,fixed=strategy.materials(t,p)
     if not actor and not fixed:return False
     old=copy.deepcopy(draft)
-    if not draft.get('video_explicit') and not draft.get('previous') and draft['mode'] in (c.LIVE,c.CONCERT,c.RADIO):
-        draft.update(mode=c.ACTOR if actor else c.BACKDROP,video_material=actor or fixed,
-                     reason='新方案优先使用主播的本地素材，原封面已保留。',shots=[],story=[],scene='')
     try:
         autocut.automatic_cover(host,design=design(t,draft),alternate=True,style='gradient' if actor else 'fixed')
     except Exception:
@@ -360,8 +356,9 @@ def execute(host,arg):
         if autocut.deep_enabled(host):
             selection.ensure_source(t)
             return prepare(host,goal='结合这首歌和素材，换一个形式，不能再选'+draft['mode']+'。',force=True)
-        menu=strategy.pairs(host,local=True,free=True,exclude=draft['mode'])
-        arg=next(m for m in c.VIDEO_GUIDES if strategy.CODES[m] in strategy.preferred(menu))
+        choices=[c.LIVE,c.CONCERT,c.RADIO]
+        index=choices.index(draft['mode']) if draft['mode'] in choices else -1
+        arg=choices[(index+1)%len(choices)]
     if arg in c.VIDEO_GUIDES:
         if arg==draft['mode']:return show(host)
         selection.ensure_source(t)

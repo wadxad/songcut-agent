@@ -3109,26 +3109,55 @@ class DesktopTests(unittest.TestCase):
                 patch.object(autocut,'local_cover') as frames:
             msg=self.submit_wait(w,'自动歌切')
             self.assertIn('渐变底色',msg)
-            self.assertIn('人物舞台',msg)
+            self.assertIn('现场字幕版',msg)
             allowed=model.call_args.args[2]['可用组合']
-            self.assertEqual(set(allowed),{'actor','air','cycle'})
+            self.assertEqual(set(allowed),{'live','concert','stage','radio','player','actor','air','cycle'})
+            self.assertFalse(model.call_args.args[2]['形象生图授权'])
+            self.assertEqual(allowed['concert'],['background','gradient'])
             self.assertEqual(allowed['cycle'],['gradient'])
             self.assertEqual(allowed['air'],['background','gradient'])
-            self.assertEqual(t['cover_material'],t['clip_proposal']['video_material'])
+            self.assertTrue(t['cover_material'])
+            self.assertFalse(t['clip_proposal']['video_material'])
             self.assertEqual(t['video_mode'],self.core.LIVE)
             frames.assert_not_called()
             paint.assert_not_called()
+
+    def test_priority_authorized_art_keeps_storyboard_with_cutout_cover(self):
+        from songcut_desktop import autocut,providers,strategy
+        w,t=self.review_song()
+        p=self.strategy_assets(w,t)
+        p.update(image_limit=9)
+        shots=[dict(kind='人物动作',prompt='人物走向海边')]
+        data=dict(mode='single',cover_style='frame',shots=shots,reason='静谧氛围',cover='海岸')
+        with patch.object(autocut,'deep_enabled',return_value=True),patch.object(autocut,'image_ready',return_value=True), \
+                patch.object(providers,'chat',return_value=data) as chat,patch.object(w,'generate_art') as draw:
+            self.assertIn('单图插画',self.submit_wait(w,'自动歌切'))
+            payload=chat.call_args.args[2]
+            self.assertTrue(payload['形象生图授权'])
+            self.assertTrue({'live','concert','actor','pv','op','single'}<=set(payload['allowed']))
+            draft=t['clip_proposal']
+            self.assertEqual(draft['shots'],shots)
+            self.assertEqual(draft['cover_style'],'gradient')
+            self.assertEqual(draft['image_count'],1)
+            draw.assert_not_called()
+            p.update(agent_art=False)
+            self.submit_wait(w,'确认制作')
+            self.assertIn('clip_proposal',t)
+            self.assertEqual(t['video_mode'],self.core.LIVE)
+            p.update(agent_art=True,agent_ref='')
+            self.assertNotIn('single',strategy.pairs(w))
 
     def test_priority_fixed_background_beats_recording_and_manual_still_wins(self):
         from songcut_desktop import autocut,strategy
         w,t=self.review_song()
         p=self.strategy_assets(w,t)
         p.update(image_limit=0,cutouts='')
-        self.assertEqual(strategy.preferred(strategy.pairs(w)),{'backdrop':['fixed']})
+        menu=strategy.pairs(w)
+        self.assertEqual(strategy.preferred_covers(menu),{k:['fixed'] for k in menu})
         with patch.object(autocut,'local_cover') as frames:
             msg=self.submit_wait(w,'自动歌切')
             self.assertIn('固定背景图',msg)
-            self.assertEqual(t['clip_proposal']['mode'],self.core.BACKDROP)
+            self.assertEqual(t['clip_proposal']['mode'],self.core.LIVE)
             frames.assert_not_called()
         self.submit_wait(w,'取消方案')
         p.update(autodirect=False,policy=self.core.LOCAL,mode=self.core.CONCERT)
@@ -3154,7 +3183,7 @@ class DesktopTests(unittest.TestCase):
             self.assertIn(frame,t['covers'])
             self.assertIn('固定背景图',self.submit_wait(w,'封面换个样式'))
             self.assertIn('渐变底色',self.submit_wait(w,'撤销改图'))
-            self.assertIn('人物舞台',self.submit_wait(w,'视频换一种形式'))
+            self.assertIn('复古港风电台',self.submit_wait(w,'视频换一种形式'))
             self.assertEqual(t['clip_proposal']['cover_style'],'gradient')
             frames.assert_not_called()
             edit.assert_not_called()
@@ -3167,7 +3196,7 @@ class DesktopTests(unittest.TestCase):
         p=self.strategy_assets(w,t)
         p.update(image_limit=0)
         msg=self.submit_wait(w,'自动歌切')
-        self.assertIn('人物舞台',msg)
+        self.assertIn('直播原画',msg)
         self.assertIn('渐变底色',msg)
         self.assertIn(old,t['covers'])
         self.submit_wait(w,'封面换成录播选帧')
@@ -3186,13 +3215,13 @@ class DesktopTests(unittest.TestCase):
             msg=self.submit_wait(w,'自动歌切')
             self.assertIn('渐变底色',msg)
             self.assertIn('未重复请求',msg)
-            self.assertEqual(t['clip_proposal']['mode'],self.core.ACTOR)
+            self.assertEqual(t['clip_proposal']['mode'],self.core.LIVE)
             self.assertEqual(t.get('images_made',0),0)
             self.assertEqual(draw.call_args.args[0]['ref'],'')
             draw.assert_called_once()
             frames.assert_not_called()
 
-    def test_priority_batch_uses_same_local_material(self):
+    def test_priority_batch_keeps_live_video_with_cutout_cover(self):
         from songcut_desktop import stage,autocut
         w,root,clips,src=self.built_songs()
         p=self.strategy_assets(w,root)
@@ -3206,9 +3235,10 @@ class DesktopTests(unittest.TestCase):
             msg=self.submit_wait(w,'做已建项目歌切')
             self.assertIn('完成 3 首',msg)
             for item in clips[1:]:
-                self.assertEqual(item['video_mode'],self.core.ACTOR)
+                self.assertEqual(item['video_mode'],self.core.LIVE)
                 self.assertEqual(item['art_policy'],self.core.GRADIENT)
-                self.assertEqual(item['cover_material'],item['video_material'])
+                self.assertTrue(item['cover_material'])
+                self.assertFalse(item.get('video_material'))
             frames.assert_not_called()
 
     def test_strategy_vertical_layout(self):

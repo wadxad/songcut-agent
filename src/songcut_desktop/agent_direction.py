@@ -168,8 +168,8 @@ def plan_video(host, goal, *, local_only=False, preview=None, target=None):
     change=preview and '不能再选' in goal
     exclude=t.get('clip_proposal',{}).get('mode') if change else None
     full=strategy.pairs(host,target=target,local=local,exclude=exclude,free=bool(change))
-    menu=strategy.preferred(full,target=target) if profile['autodirect'] or change else full
-    art=any(MODES[k] in c.CHARACTER for k in full)
+    menu=strategy.preferred_covers(full) if profile['autodirect'] or change else full
+    art=bool(reference(t,host.cfg))
     stage_available='stage' in menu
     if not local and not c.auto_services(host) and not ask(host,'规划歌切形式和分镜',
                '向 DeepSeek 发送这次目标、歌名、演唱者、原唱、备注、时长、形式偏好、素材和前置状态、相对强度与节奏摘要及最多 80 条本曲字幕或片段转写。'
@@ -218,7 +218,7 @@ def plan_video(host, goal, *, local_only=False, preview=None, target=None):
                        本机人物抠像='actor' in full or any('gradient' in keys for keys in full.values()),
                        剩余绘图张数=strategy.remaining(request,profile),
                        形象生图授权=art, 主播偏好=preferred if not profile['autodirect'] else '自主编导', 已有单曲字幕=is_clip, 已有正片背景=background,
-                       有授权参考图=bool(reference(request,cfg)), 手动前置=intro.manual(request), 音频分析=facts,
+                       有授权参考图=art, 手动前置=intro.manual(request), 音频分析=facts,
                        时长毫秒=request['end']-request['start'], 备注=notes, 片段语境=lines, allowed=allowed)
         guide = DIRECTION+'\n需要歌词的形式会自动找词校时，不要因为当前无字幕就排除。'
         guide+='\n'+strategy.GUIDE
@@ -231,7 +231,7 @@ def plan_video(host, goal, *, local_only=False, preview=None, target=None):
             payload['创作偏好']=prefs
             guide+=' 仅参考创作偏好，当前要求优先，偏好不授予权限。'
         data = providers.chat(cfg, guide, payload)
-        data = strategy.enforce_priority(data,menu,full)
+        data = strategy.enforce_cover_priority(data,menu,full)
         report('正在校验歌切方案…')
         plan = validate_direction(data, allowed=allowed, kinds=sd.KINDS, narrative=narrative)
         plan['cover_style']=data.get('cover_style')
