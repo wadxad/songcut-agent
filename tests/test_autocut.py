@@ -134,6 +134,50 @@ class AutoRecordingTests(unittest.TestCase):
         self.assertTrue(self.auto.awaiting_pick(self.root))
         self.ask.assert_not_called()
 
+    def test_outage_recovery_uses_single_song_coverage_and_keeps_order(self):
+        r=self.auto.recognition
+        self.root.update(duration=8200000,end=8200000)
+        self.parts[:]=[dict(start=i*200000,end=i*200000+192200,song='',reason='test') for i in range(40)]
+        self.parts[31].update(song='手填',song_edited=True,recognition='手动确认')
+        self.host.checked_spans.add((6400000,6592200))
+        seen=set()
+        def match(source,at,tools):
+            n=at//200000+1
+            self.assertNotIn(n,(32,33))
+            if n in (24,25) and n not in seen:
+                seen.add(n)
+                raise TimeoutError()
+            return dict(song=f'作品{n}',artist='')
+        with patch.object(r,'fingerprint',side_effect=match) as fp, \
+             patch.object(self.auto.song_evidence,'available',return_value=True), \
+             patch.object(r.time,'sleep') as wait, \
+             patch.object(self.auto.song_evidence,'recover',side_effect=AssertionError('no fallback')):
+            self.auto.AutoRun(self.host).start()
+        parts=self.root['candidates']
+        self.assertEqual(len(parts),40)
+        self.assertEqual(wait.call_count,3)
+        self.assertEqual(parts[35]['song'],'作品36')
+        self.assertEqual([v['at'] for v in parts[35]['probe_log']],r.spread_starts(self.parts[35]))
+        self.assertEqual(parts[39]['song'],'作品40')
+        self.assertEqual(parts[31]['song'],'手填')
+        self.assertIn('指纹识曲已恢复',self.host.reply)
+        self.assertNotIn('指纹未查完',self.host.reply)
+        probes=sorted(call.args[1] for call in fp.call_args_list)
+        self.assertTrue(all(b-a>=12000 for a,b in zip(probes,probes[1:])))
+        self.assertTrue(all(s.get('probe_count',0)<=5 for s in parts))
+
+    def test_outage_stops_after_two_waits_and_reports_unfinished(self):
+        from songcut_desktop import chat_report
+        r=self.auto.recognition
+        self.parts[2].update(song='',song_edited=False,recognition='待核')
+        with patch.object(r,'fingerprint',side_effect=TimeoutError()) as fp,patch.object(r.time,'sleep') as wait:
+            self.auto.AutoRun(self.host).start()
+        self.assertEqual(fp.call_count,4)
+        self.assertEqual(wait.call_count,11)
+        self.assertEqual(r.missed_numbers(self.root['candidates']),[1,2,3])
+        self.assertIn('补查漏识',chat_report.report(self.host.reply).markdown)
+        self.assertFalse(any(s['song'] for s in self.root['candidates']))
+
     def test_no_evidence_remains_pending_and_capped(self):
         with patch.object(self.auto.recognition,"fingerprint",return_value=None) as network:
             self.auto.AutoRun(self.host).start()

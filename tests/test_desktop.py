@@ -1390,6 +1390,32 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(autocut.awaiting_pick(t))
         self.assertEqual(w.store.load()[1][0]["candidates"][1]["song"],"新歌名")
 
+    def test_resume_only_interrupted_skips_manual_verified_and_unmatched(self):
+        from songcut_desktop import recognition as r,autocut,agent,song_evidence
+        w,t,parts=self.dispute()
+        w.cfg['auto_services']=True
+        for i in (1,3,13,14):parts[i]['probe_note']=r.PAUSED
+        parts[13].update(song='手改',song_edited=True)
+        parts[14].update(original_edited=True)
+        parts[16]['probe_log']=[dict(at=parts[16]['start'],status='无匹配')]
+        t['music']=parts
+        t['auto_pick']=autocut.pick_token(t)
+        w.load()
+        with patch.object(w,'retry_titles',wraps=type(w).retry_titles.__get__(w)), \
+             patch.object(song_evidence,'deep_ready',return_value=False), \
+             patch.object(r,'fingerprint',return_value=dict(song='新识曲',artist='')) as fp:
+            answer=self.submit_wait(w,'补查漏识')
+            self.assertIn('复核了 1 段',answer)
+            self.assertEqual(fp.call_count,5)
+            self.assertIn('没有因指纹',self.submit_wait(w,'补查漏识'))
+            self.assertEqual(fp.call_count,5)
+        self.assertEqual([i for i,p in enumerate(t['candidates']) if p!=parts[i]],[3])
+        self.assertEqual(t['candidates'][3]['song'],'新识曲')
+        self.assertEqual(t['music'],t['candidates'])
+        self.assertTrue(autocut.awaiting_pick(t))
+        self.assertIsNone(agent.parse('不要补查漏识'))
+        self.assertIsNone(agent.parse('可以补查漏识吗？'))
+
     def test_single_title_outlier_summary_and_decline(self):
         from songcut_desktop import recognition,title_review,chat_report
         w,t,parts=self.dispute()

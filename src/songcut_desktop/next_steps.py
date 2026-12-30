@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import agent, core as c, pictures, scenes, songbook, stage
+from . import agent, core as c, pictures, recognition, scenes, songbook, stage
 
 
 @dataclass(frozen=True)
@@ -30,6 +30,8 @@ def recording(t, picker):
         return Guide('选择歌曲', ('候选歌曲','查看疑点'), '选择一行试听，或勾选要制作的歌曲…')
     pending = n in picker.pending
     third = '勾选推荐' if picker.priority and picker.priority <= picker.visible_numbers else '查看疑点'
+    if recognition.missed_numbers(t['candidates']):
+        third='补查漏识'
     return Guide(f'第 {n:02} 首' + (' · 歌名待核' if pending else ' · 试听选歌'),
                  ('试听这首','重查这首' if pending else '调整这首',third),
                  f'可以说「{n:02}重新识曲」或勾选后建项目…')
@@ -134,7 +136,7 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
             actions.insert(0,'查看图片')
         if t['candidates']:
             actions += ['候选歌曲','试听这首','调整这首','重查这首','查看疑点','勾选推荐','全部候选',
-                        '复核待定歌名','撤销调整','撤销合并','试听第1首','调整第1首','第1首开头提前2秒']
+                        '复核待定歌名','补查漏识','撤销调整','撤销合并','试听第1首','调整第1首','第1首开头提前2秒']
             if picker and picker.selected():
                 actions += ['建立项目','勾选的歌名重新识别','查看勾选的歌曲','清空勾选']
                 if len(picker.selected())>1:

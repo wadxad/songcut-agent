@@ -211,7 +211,7 @@ class AutoRun(polish.QualityRun):
             self.deep = bool(self.deep and groups)
             notes = [f"共 {len(parts)} 段候选，其中 {len(targets)} 段可识曲。补查待核歌名和疑似混入多首歌的长段。"]
             if self.tools:
-                notes.append("向网易云发送本地音频指纹，"+recognition.PROBE_NOTICE+"首次使用会下载指纹工具。")
+                notes.append("向网易云发送本地音频指纹，"+recognition.PROBE_NOTICE+"遇到短暂故障会在次数内自动补查。首次使用会下载指纹工具。")
             if groups:
                 notes.append("按歌名向 LRCLIB 查询歌词，在本机与字幕比对。")
             if self.deep:
@@ -252,7 +252,7 @@ class AutoRun(polish.QualityRun):
         parts = self.data["candidates"]
         targets = self.pending()
         state = dict(count=len(parts),pending=len(targets),fresh=self.fresh,online=self.online,
-                     retry=bool((self.tools and self.session.failures<2) or
+                     retry=bool((self.tools and not self.session.health.stopped) or
                                 (not self.fresh and (self.deep or self.rows))))
         self.step = self.loop.resume(self.step,{"pending":len(targets)},state)
         action = self.step.action
@@ -275,9 +275,7 @@ class AutoRun(polish.QualityRun):
             raise ValueError("自动歌切已停止，原候选未修改。")
         retry = action == "retry_titles"
         if retry and self.fresh:
-            targets = [i for i in targets if self.session.remaining(
-                parts[i],recognition.performance_starts(parts[i]) if parts[i]['end']-parts[i]['start']>=180000
-                else recognition.sample_starts(parts[i], retry=True),True)]
+            targets = [i for i in targets if self.session.retry_starts(parts[i])]
             if not targets:
                 self.logs.append("没有新的独立采样区间，保留待核。")
                 return self.advance()
@@ -320,6 +318,8 @@ class AutoRun(polish.QualityRun):
                 self.logs.append(f"自动拆分 · {left.get('song') or '前一首'}结束 {c.clock(left['end'])}，"
                                  f"{right.get('song') or '后一首'}开始 {c.clock(right['start'])}。")
         summary = self.summary()
+        if notice:=recognition.interruption_report(parts):
+            summary+='\n'+notice
         summary+=''.join(f"\n异名复核 · {i:02} {p.get('song') or '待核'} · {votes} · {p.get('recognition','')}"
                          for i,p in enumerate(parts,1) if (votes:=recognition.vote_summary(p)))
         known=[p for p in parts if recognition.title_verified(p)]

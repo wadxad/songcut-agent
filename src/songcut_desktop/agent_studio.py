@@ -412,7 +412,7 @@ class AgentStudio(PlannerMixin, ToolHost):
             msg = self.status.toolTip() or '已取消，未继续执行。'
         self.chat.append('assistant',msg)
 
-    def retry_titles(self):
+    def retry_titles(self,*,interrupted_only=False):
         root = self.t
         if root['kind']!='recording':
             self.reply = '请在左侧选择原录播，再发送“重新识别未核实歌名片段”。'
@@ -425,6 +425,13 @@ class AgentStudio(PlannerMixin, ToolHost):
         if self.chat.picker:
             self.retry_picks = self.chat.picker.selected()
         indices = recognition.retry_indices(root,self.tasks,self.retry_picks)
+        if interrupted_only:
+            missed=set(recognition.missed_numbers(parts))
+            existing=self.existing()
+            indices=[i for i in indices if i+1 in missed and c.interval(parts[i]) not in existing]
+            if not indices:
+                self.reply='没有因指纹识曲中断而漏查的待核歌曲。已建项目和已确认的歌名保持不变，未联网。'
+                return
         if self.plan_loop and self.plan_step.args.get('skip_existing'):
             existing = self.existing()
             indices = [i for i in indices if c.interval(parts[i]) not in existing]
@@ -463,19 +470,20 @@ class AgentStudio(PlannerMixin, ToolHost):
         selection.ensure_source(root)
         targets = [parts[i] for i in indices]
         tools = recognition.fingerprint_tools(self.cfg)
+        if interrupted_only and not tools:
+            self.reply='指纹工具暂不可用。已保留漏查记录，修复安装后可再说「补查漏识」。'
+            return
         try:
             rows = c.subtitles(root['transcript']) if root['transcript'] else []
         except (OSError,ValueError):
             rows = []
         groups = selection.evidence(targets,rows,context_ms=0)
         deep = bool(groups and ((c.CONFIG/'deep.bin').is_file() or os.getenv(providers.ENV['deep'])))
-        lines = {b['id']:b['lines'] for group in groups for b in group}
-        fingerprint_count = sum(len(recognition.sample_starts(s,lines.get(i,()),retry=True))
-                                for i,s in enumerate(targets)) if tools else 0
+        can_probe = tools and any(s['end']-s['start']>=12000 for s in targets)
         number_list = '、'.join(str(i+1) for i in indices)
         notes = [f'本场 {len(parts)} 段，只复核 {len(indices)} 段（编号 {number_list}）。',
                  '保留切点和选曲建议。仅在多次指纹命中或多种线索一致时更新歌名，并同步未手改、未制作的单曲。']
-        if fingerprint_count:
+        if can_probe:
             notes.append('改换采样位置，向网易云发送本机提取的音频指纹，'+recognition.PROBE_NOTICE)
         if deep:
             notes.append(f'向 DeepSeek 发送目标区间、语音提示、段内字幕和指纹结果，最多 {len(groups)} 次，可能计费。')
@@ -488,7 +496,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         if fallback:notes.append(song_evidence.NOTICE)
         can_check_lyrics = any(targets[b['id']]['song'] and len(b['lines'])>=2
                                for group in groups for b in group)
-        if not (deep or fingerprint_count or can_check_lyrics or fallback):
+        if not (deep or can_probe or can_check_lyrics or fallback):
             if self.plan_loop:
                 self.plan_unavailable = '无可用识曲线索，保留原歌名'
             self.reply = f'找到 {len(indices)} 段待核歌名，暂时没有可用的识曲线索。请运行Songcut.cmd 准备 Node，或发送“录播选曲”在本机转写并配置 DeepSeek。未联网识曲。'
@@ -496,6 +504,9 @@ class AgentStudio(PlannerMixin, ToolHost):
         if not c.auto_services(self) and not ask(self,'重新识别未核实歌名','\n\n'.join(notes)+'\n\n确认联网复核？'):
             self.reply = '已取消，未联网识曲，原有歌名和切点已保留。'
             return
+
+        if interrupted_only:
+            self.chat.append('assistant',f'只补查指纹中断的第 {number_list} 首，切点保持不变。')
 
         def done(result):
             checked,issues = result
@@ -515,6 +526,8 @@ class AgentStudio(PlannerMixin, ToolHost):
             lines.extend(confident)
             if pending:
                 lines.append('仍待核的编号为 '+'、'.join(pending)+'。已保留原歌名，请试听确认。')
+            if notice:=recognition.interruption_report(merged):
+                lines.append(notice)
             self.reply = '\n'.join(lines+issues)
         self.run('正在复核待定歌名…',lambda p:song_evidence.recheck(
             root,indices,groups,self.cfg,p,deep,tools),done,cancellable=True)
@@ -1008,6 +1021,8 @@ class AgentStudio(PlannerMixin, ToolHost):
             return title_review.review(self,*arg)
         if action=='retry_titles':
             return self.retry_titles()
+        if action=='retry_interrupted':
+            return self.retry_titles(interrupted_only=True)
         if action in ('polish','undo_polish','join_parts','repair_speech'):
             from . import polish, speech_edit
             if action=='repair_speech':

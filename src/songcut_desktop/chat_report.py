@@ -144,6 +144,7 @@ def report(text):
         body.extend(warnings(lines))
         if synced != '0':
             body.append(f"已同步 {synced} 个单曲项目")
+        body.extend(dict.fromkeys(s for s in lines if s.startswith(('指纹未查完 · ','指纹识曲已恢复'))))
         return Report('\n'.join(body), (("复核明细", text),))
 
     count, pending = map(int, header.groups())
@@ -170,6 +171,7 @@ def report(text):
     body = ["## " + title + ("　·　已保存" if automatic else ""),
             f"候选 {count}　·　已核实 {count-pending}　·　待核 {pending}"]
     body.extend(line for line in lines if line.startswith('**原唱**　已填 '))
+    body.extend(dict.fromkeys(s for s in lines if s.startswith(('指纹未查完 · ','指纹识曲已恢复'))))
     disputes=[s for s in lines if s.startswith('异名复核 · ')]
     if disputes:
         body.append(f'> 已复核 {len(disputes)} 段异名，展开处理记录查看各歌名命中次数。')

@@ -4,7 +4,11 @@
 
 **Windows x64 · 内置 Python · Apache-2.0**　[下载安装包](https://github.com/wadxad/songcut-agent/releases/latest) · [安装与升级](docs/windows.md) · [桌面图文指南](docs/desktop.md) · [更新记录](CHANGELOG.md)
 
-## v2.0.1 · 识曲分歧自动补查
+## v2.0.2 · 自动补查中断的识曲
+
+整场自动歌切遇到指纹服务短暂异常时，会稍后自动补查。已有歌单可以直接说「补查漏识」，无需重新分段。
+
+### 识曲分歧自动补查
 
 发送「第 2 首重新识曲」可查看各歌名命中次数和异常时间。遇到单点异名或交错命中，助手会按需补查，结合前后实唱核对。单曲重查不改切点。[识曲和补查说明](docs/desktop.md#识曲证据和补查)
 

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import time
 from collections import Counter
 from functools import lru_cache
 from difflib import SequenceMatcher
@@ -350,18 +351,97 @@ def child_updates(root,results,tasks,*,recheck=False,focused=False):
     return updates
 
 
+PAUSED='连续请求失败，暂停指纹识曲'
+
+
+def interrupted(part):
+    """A successful no-match is different from a probe the service never processed."""
+    log=part.get('probe_log',())
+    return (part.get('probe_note')==PAUSED or
+            bool(log and log[-1]['status'].startswith(('请求超时','指纹服务异常','指纹提取失败'))))
+
+
+def missed_numbers(parts):
+    return [i for i,s in enumerate(parts,1) if interrupted(s) and not title_verified(s)
+            and not s.get('song_edited') and not s.get('original_edited') and s.get('verdict')!='不选']
+
+
+def interruption_report(parts):
+    numbers=missed_numbers(parts)
+    if not numbers:return ''
+    ids='、'.join(f'{i:02}' for i in numbers[:12])+(' 等' if len(numbers)>12 else '')
+    return f'指纹未查完 · {len(numbers)} 首（{ids}），可说「补查漏识」继续。'
+
+
+class ProbeHealth:
+    """One bounded retry budget per authorized job, including its second pass."""
+    def __init__(self):
+        self.failures=0
+        self.waits=0
+        self.delay=0
+        self.stopped=False
+        self.recovered=0
+
+    def failed(self,exc):
+        self.failures+=1
+        code=getattr(exc,'code',None)
+        if code in (401,403):
+            self.stopped=True
+        if code==429 or (code==503 and getattr(exc,'headers',None)):
+            after=(getattr(exc,'headers',None) or {}).get('Retry-After','')
+            if after and (not after.isdecimal() or len(after)>2 or int(after)>30):
+                self.stopped=True
+            else:
+                self.delay=max(8,int(after or 0))
+        if self.paused and self.waits>=2:
+            self.stopped=True
+
+    @property
+    def paused(self):
+        return self.failures>=2 or bool(self.delay)
+
+    def ready(self,progress):
+        if self.stopped:return False
+        if self.paused:
+            seconds=max(self.delay,(3,8)[self.waits])
+            self.waits+=1
+            for left in range(seconds,0,-1):
+                progress(f'指纹识曲暂时中断，{left} 秒后自动补查…')
+                time.sleep(1)
+            self.delay=0
+        return True
+
+    def success(self):
+        if self.failures:self.recovered+=1
+        self.failures=0
+
+
 class LookupSession:
     """Share evidence only within one approved pass and its targeted retry."""
     def __init__(self):
         self.samples = {}
         self.logs = {}
         self.lyrics = {}
-        self.failures = 0
+        self.health = ProbeHealth()
 
     def remaining(self, seg, starts, retry):
         used = self.samples.setdefault(c.interval(seg), {})
         limit = 5 if retry else 3
-        return [p for p in starts if all(abs(p-prev)>=12000 for prev in used)][:max(0,limit-len(used))]
+        selected=[]
+        for p in starts:
+            if len(used)+len(selected)>=limit:break
+            if all(abs(p-q)>=12000 for q in (*used,*selected)):
+                selected.append(p)
+        return selected
+
+    def retry_starts(self,seg,lines=()):
+        # Prefer the single-song coverage for missed rows. Fill gaps around
+        # first-pass probes without replaying any part of their audio.
+        spread=spread_starts(seg,lines)
+        regular=(performance_starts(seg,lines) if seg['end']-seg['start']>=180000
+                 else sample_starts(seg,lines,retry=True))
+        choices=spread+regular if interrupted(seg) else regular+spread
+        return self.remaining(seg,choices,True)
 
 
 def complete(root,items,groups,cfg,progress,deep,tools,children,*,session=None):
@@ -457,28 +537,36 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
              (s.get('verdict')!='不选' or s.get('picked') or c.interval(s) in children)
              and not items[i].get('song_edited') and not items[i].get('original_edited')
              and (not s['song'] or not s.get('original') or can_verify(i)))]
-    targets.sort(key=lambda i:results[i].get('verdict')!='优先试听')
+    targets.sort(key=lambda i:(not interrupted(items[i]),results[i].get('verdict')!='优先试听'))
     if not tools and any(not results[i]['song'] for i in targets):issues.append('未找到 Node，请运行Songcut.cmd')
-    failures=session.failures if session else 0
+    health=session.health if session else ProbeHealth()
+    recovered=health.recovered
     for n,i in enumerate(targets,1):
         seg=results[i]
         if not recheck and not can_verify(i):continue
         for field in ('title_detail','title_source','probe_note','probe_log','probe_count','matches'):
             seg.pop(field,None)
-        if not tools or failures>=2:
-            seg['probe_note']='指纹工具不可用' if not tools else '连续请求失败，暂停指纹识曲'
-            continue
         log=session.logs.setdefault(c.interval(seg),[]) if session else []
-        seg['probe_log']=log
         used=session.samples.setdefault(c.interval(seg),{}) if session else {}
         hits=[v for v in used.values() if v]
+        if not tools or health.stopped or (session and not recheck and health.paused):
+            seg['probe_note']='指纹工具不可用' if not tools else PAUSED
+            if log:seg.update(probe_log=log,probe_count=len(log))
+            if hits:seg['matches']=hits
+            continue
+        seg['probe_log']=log
         lines=blocks.get(i,{}).get('lines',[])
-        if not focused and (session or recheck) and seg['end']-seg['start']>=180000:
+        missed=interrupted(items[i])
+        if session and recheck:
+            starts=session.retry_starts(items[i],lines)
+        elif focused or (missed and recheck):
+            starts=spread_starts(items[i],lines)
+        elif (session or recheck) and seg['end']-seg['start']>=180000:
             starts=performance_starts(seg,lines)
         else:
-            starts=spread_starts(items[i],lines) if focused else sample_starts(seg,lines,retry=recheck)
-        if session:
-            starts=session.remaining(seg,starts,recheck)
+            starts=sample_starts(seg,lines,retry=recheck)
+        if session and not recheck:
+            starts=session.remaining(seg,starts,False)
         seg['probe_count']=len(used)
         def probes():
             for p in starts:
@@ -487,6 +575,9 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
                 for p in nearby_starts(seg,hits,log):
                     yield p,True
         for j,(start,extra) in enumerate(probes(),1):
+            if not health.ready(progress):
+                seg['probe_note']=PAUSED
+                break
             label='异名附近补查' if extra else ('换位置复核' if recheck or j>3 else '指纹识曲')
             progress(f'网易云{label} {n}/{len(targets)} · 第 {j} 个采样点')
             seg['probe_count']+=1
@@ -494,16 +585,19 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
                 used[start]=None
             try:
                 hit=fingerprint(root['source'],start,tools)
-                failures=0
+                health.success()
             except (ValueError,OSError,IndexError) as exc:
                 if '已停止' in str(exc):raise
-                failures+=1
+                health.failed(exc)
                 status=('指纹提取失败' if '提取' in str(exc) or '采样过短' in str(exc) else
                         '请求超时' if isinstance(exc,TimeoutError) else '指纹服务异常')
                 if getattr(exc,'code',None):
                     status+=f' HTTP {exc.code}'
                 log.append(dict(at=start,status=status,extra=extra))
                 issues.append(f'{c.clock(start)} · {status}')
+                retry_here=(recheck and (session or missed)) or (not session and len(targets)>1)
+                if retry_here and not health.stopped and status!='指纹提取失败':
+                    continue
                 break
             entry=dict(at=start,status='无匹配',extra=extra)
             log.append(entry)
@@ -513,14 +607,14 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
                 hits.append(hit)
                 if session:
                     used[start]=hit
-            if not focused and len(hits)>=2 and len({song_key(v['song']) for v in hits})==1:
+            if not focused and not (missed and recheck) and len(hits)>=2 and len({song_key(v['song']) for v in hits})==1:
                 if recheck or not seg['song'] or song_key(seg['song'])==song_key(hits[0]['song']):
                     break
         if not used and not starts:seg['probe_note']='没有独立的 12 秒采样区间'
         if hits:seg['matches']=hits
         elif starts:seg.pop('matches',None)
-    if session:
-        session.failures=failures
+    if health.recovered>recovered and not health.stopped and not health.paused:
+        issues.append('指纹识曲已恢复，已继续处理剩余采样。')
     # Use the same consented transcript windows. Never pass downloaded lyrics to a model.
     proposals={}
     wanted=set(targets)

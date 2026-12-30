@@ -74,6 +74,7 @@ ACTIONS = {
     '消除说话声':'repair_speech', '去除说话声':'repair_speech', '剪掉中间聊天':'repair_speech',
     'CED 分段':'refine', 'CED分段':'refine', 'ced分段':'refine', 'CED 复查':'refine',
     '重新识别未核实歌名片段': 'retry_titles', '复核待定歌名': 'retry_titles',
+    '补查漏识':'retry_interrupted', '补查漏识歌曲':'retry_interrupted', '补查中断的识曲':'retry_interrupted',
     'AI 复听': 'listen', 'AI复听': 'listen', '复听候选': 'listen', '复听疑点': 'listen_issues',
     '查看疑点': 'review_issues', '复听推荐': 'review_clean', '查看复听结果': 'reviewed',
     '挑歌': 'pick', '选歌': 'pick', '推荐歌曲': 'pick', '挑选歌曲': 'pick',

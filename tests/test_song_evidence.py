@@ -235,6 +235,34 @@ class EvidenceTests(unittest.TestCase):
         self.assertIn('HTTP 429',e.rec.diagnostics(part))
         self.assertFalse(part['song'])
 
+    def test_pause_is_cancellable_and_long_rate_limits_are_respected(self):
+        from urllib.error import HTTPError
+        r=self.e.rec
+        for code,headers in ((403,{}),(429,{'Retry-After':'90'})):
+            health=r.ProbeHealth()
+            health.failed(HTTPError('test',code,'failure',headers,None))
+            self.assertFalse(health.ready(self.fail))
+        health=r.ProbeHealth()
+        health.failed(HTTPError('test',429,'busy',{'Retry-After':'12'},None))
+        def cancel(message):
+            self.assertIn('12 秒',message)
+            raise ValueError('已停止')
+        with self.assertRaisesRegex(ValueError,'已停止'):
+            health.ready(cancel)
+
+    def test_interrupted_retry_resumes_without_expanding_probe_budget(self):
+        r=self.e.rec
+        self.s['probe_note']=r.PAUSED
+        with patch.object(r,'fingerprint',side_effect=[TimeoutError(),TimeoutError(),
+                dict(song='样例',artist=''),dict(song='样例',artist=''),dict(song='样例',artist='')]) as fp, \
+                patch.object(r.time,'sleep') as wait:
+            result,issues=r.retry_titles(self.root,[0],[],{},lambda _:None,False,True)
+        self.assertEqual(wait.call_count,3)
+        self.assertEqual(fp.call_count,5)
+        self.assertEqual(result[0]['song'],'样例')
+        self.assertFalse(r.interrupted(result[0]))
+        self.assertTrue(any('已恢复' in s for s in issues))
+
     def test_conflicting_fingerprints_and_known_titles_skip_all_services(self):
         e=self.e
         items=[dict(self.s,song='确认曲目',recognition='已有资料'),

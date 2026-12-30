@@ -1511,6 +1511,12 @@ class ToolHost(QMainWindow,Production):
              f'待识曲 {len(wanted)-named} · 已同步 {len(updates)} 首单曲。')
         msg+='  '.join(issues) if issues else '请试听核对。'
         data=dict(root,candidates=segments,message=msg)
+        if rechecked is not None:
+            from . import autocut
+            if root.get('music')==root.get('candidates'):
+                data['music']=segments
+            if autocut.awaiting_pick(root):
+                data['auto_pick']=autocut.pick_token(data)
         self.store.save_many([(t['id'],dict(t,**fields)) for t,fields in updates]+[(root['id'],data)])
         for t,fields in updates:
             t.update(fields)
