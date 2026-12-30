@@ -171,15 +171,15 @@ class AutoRecordingTests(unittest.TestCase):
         self.assertTrue(all(b-a>=12000 for a,b in zip(probes,probes[1:])))
         self.assertTrue(all(s.get('probe_count',0)<=5 for s in parts))
 
-    def test_outage_stops_after_three_retries_and_reports_unfinished(self):
+    def test_outage_retries_each_song_independently_and_reports_unfinished(self):
         from songcut_desktop import chat_report
         r=self.auto.recognition
         self.parts[2].update(song='',song_edited=False,recognition='待核')
         with patch.object(r,'fingerprint',side_effect=TimeoutError()) as fp,patch.object(r.time,'sleep') as wait:
             self.auto.AutoRun(self.host).start()
-        self.assertEqual(fp.call_count,4)
-        self.assertEqual(wait.call_count,26)
-        self.assertEqual(len({c.args[1] for c in fp.call_args_list}),1)
+        self.assertEqual(fp.call_count,12)
+        self.assertEqual(wait.call_count,78)
+        self.assertEqual(len({c.args[1] for c in fp.call_args_list}),3)
         first=self.root['candidates'][0]
         self.assertEqual(first['probe_count'],1)
         self.assertEqual(first['probe_log'][0]['retries'],3)
@@ -187,6 +187,48 @@ class AutoRecordingTests(unittest.TestCase):
         self.assertEqual(r.missed_numbers(self.root['candidates']),[1,2,3])
         self.assertIn('补查漏识',chat_report.report(self.host.reply).markdown)
         self.assertFalse(any(s['song'] for s in self.root['candidates']))
+
+    def test_middle_song_exhaustion_does_not_stop_later_songs_or_trigger_fallback(self):
+        r=self.auto.recognition
+        self.parts[2].update(song='',song_edited=False,recognition='待核')
+        seen=[]
+        def match(_,at,tools):
+            n=at//200000+1
+            seen.append(n)
+            if n==2 or (n==3 and seen.count(n)<=3):raise TimeoutError()
+            return dict(song=f'作品{n}',artist='')
+        with patch.object(r,'fingerprint',side_effect=match),patch.object(r.time,'sleep'), \
+             patch.object(self.auto.song_evidence,'available',return_value=True), \
+             patch.object(self.auto.song_evidence,'recover',side_effect=AssertionError('no fallback')):
+            self.auto.AutoRun(self.host).start()
+        parts=self.root['candidates']
+        self.assertEqual(seen,[1,1]+[2]*4+[3]*5)
+        self.assertEqual([s['song'] for s in parts],['作品1','','作品3'])
+        self.assertEqual(r.missed_numbers(parts),[2])
+        self.assertIn('跳过此曲',self.host.reply)
+        self.assertEqual(parts[1]['probe_note'],r.SKIPPED)
+        self.assertEqual(parts[2]['probe_log'][0]['retries'],3)
+        with patch.object(r,'fingerprint',return_value=dict(song='补回',artist='')) as fp:
+            self.auto.AutoRun(self.host).start()
+        self.assertTrue(all(200000<=v.args[1]<380000 for v in fp.call_args_list))
+        self.assertEqual(self.root['candidates'][1]['song'],'补回')
+        self.assertFalse(r.missed_numbers(self.root['candidates']))
+
+    def test_retry_pass_skips_only_exhausted_song(self):
+        r=self.auto.recognition
+        times=[[],[]]
+        def match(_,at,tools):
+            index=at//200000
+            times[index].append(at)
+            if len(times[index])<=3:return None
+            if not index:raise ValueError('服务异常')
+            return dict(song='后续曲目',artist='')
+        with patch.object(r,'fingerprint',side_effect=match),patch.object(r.time,'sleep'):
+            self.auto.AutoRun(self.host).start()
+        self.assertEqual([len(points) for points in times],[7,5])
+        self.assertEqual(len(set(times[0][3:])),1)
+        self.assertEqual(self.root['candidates'][1]['song'],'后续曲目')
+        self.assertEqual(r.missed_numbers(self.root['candidates']),[1])
 
     def test_third_retry_success_counts_once_and_next_probe_has_fresh_budget(self):
         r=self.auto.recognition

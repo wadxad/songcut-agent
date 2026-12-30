@@ -264,7 +264,7 @@ def recover(root,parts,cfg,report,rows=(),*,cache=None):
     omni=audio_review.available(cfg)
     cache={} if cache is None else cache
     for part in parts:
-        if (rec.title_verified(part) or part.get('song_edited') or part.get('original_edited')
+        if (part.get('probe_note')==rec.SKIPPED or rec.title_verified(part) or part.get('song_edited') or part.get('original_edited')
                 or part.get('original_url')):
             continue
         a,b=c.interval(part)

@@ -263,6 +263,24 @@ class EvidenceTests(unittest.TestCase):
         self.assertFalse(r.interrupted(result[0]))
         self.assertTrue(any('已恢复' in s for s in issues))
 
+    def test_batch_skip_preserves_prior_name_and_keeps_next_retry_budget(self):
+        from urllib.error import HTTPError
+        e=self.e
+        self.s.update(song='旧歌名',recognition='待核')
+        self.root['candidates'].append(dict(start=325000,end=600000,song=''))
+        self.root['duration']=605000
+        answers=[TimeoutError()]*3+[HTTPError('test',429,'busy',{'Retry-After':'12'},None)]
+        answers+=[TimeoutError()]*3+[dict(song='下一首',artist='')]*2
+        with patch.object(e.rec,'fingerprint',side_effect=answers) as fp, \
+             patch.object(e.rec.time,'sleep') as wait,patch.object(e,'local_model',return_value=True), \
+             patch.object(e,'transcribe',side_effect=AssertionError('no fallback')):
+            parts,issues=e.recheck(self.root,[0,1],[],{},lambda _:None,False,True)
+        self.assertEqual(wait.call_count,26*2+12)
+        self.assertEqual(fp.call_count,9)
+        self.assertEqual([p['song'] for p in parts],['旧歌名','下一首'])
+        self.assertEqual(e.rec.missed_numbers(parts),[1])
+        self.assertIn('跳过此曲',issues[0])
+
     def test_automatic_retry_countdown_cancel_and_limits(self):
         from urllib.error import HTTPError
         r=self.e.rec

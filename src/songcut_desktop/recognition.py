@@ -352,12 +352,13 @@ def child_updates(root,results,tasks,*,recheck=False,focused=False):
 
 
 PAUSED='连续请求失败，暂停指纹识曲'
+SKIPPED='重试 3 次仍失败，本轮跳过此曲'
 
 
 def interrupted(part):
     """A successful no-match is different from a probe the service never processed."""
     log=part.get('probe_log',())
-    return (part.get('probe_note')==PAUSED or
+    return (part.get('probe_note') in (PAUSED,SKIPPED) or
             bool(log and log[-1]['status'].startswith(('请求超时','指纹服务异常','指纹提取失败'))))
 
 
@@ -374,7 +375,7 @@ def interruption_report(parts):
 
 
 class ProbeHealth:
-    """Auto-cut retries the same probe. Other lookups keep their job-wide cooldown."""
+    """Keep service refusals separate from exhausting one song's retries."""
     def __init__(self,*,automatic=False):
         self.automatic=automatic
         self.delays=(3,8,15) if automatic else (3,8)
@@ -395,7 +396,7 @@ class ProbeHealth:
                 self.stopped=True
             else:
                 self.delay=max(8,int(after or 0))
-        if self.paused and self.waits>=len(self.delays):
+        if not self.automatic and self.paused and self.waits>=len(self.delays):
             self.stopped=True
 
     @property
@@ -403,7 +404,14 @@ class ProbeHealth:
         return self.failures>=(1 if self.automatic else 2) or bool(self.delay)
 
     def ready(self,progress):
-        if self.stopped:return False
+        if self.stopped or (self.paused and self.waits>=len(self.delays)):return False
+        if self.delay and not self.failures:
+            # A rate limit may outlive the failed song. Do not debit the next one.
+            for left in range(self.delay,0,-1):
+                progress(f'指纹服务限流，{left} 秒后继续下一首…')
+                time.sleep(1)
+            self.delay=0
+            return True
         if self.paused:
             seconds=max(self.delay,self.delays[self.waits])
             self.waits+=1
@@ -414,6 +422,13 @@ class ProbeHealth:
             self.delay=0
             # Check cancellation again after the final tick, before sending.
             if self.automatic:progress('正在'+action+'…')
+        return True
+
+    def skip_exhausted(self):
+        if not self.automatic or self.stopped or self.waits<len(self.delays):
+            return False
+        # Leave a server-requested delay in force for the next request.
+        self.failures=self.waits=0
         return True
 
     def lookup(self,source,start,tools,progress,entry):
@@ -558,7 +573,7 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
              and (not s['song'] or not s.get('original') or can_verify(i)))]
     targets.sort(key=lambda i:(not interrupted(items[i]),results[i].get('verdict')!='优先试听'))
     if not tools and any(not results[i]['song'] for i in targets):issues.append('未找到 Node，请运行Songcut.cmd')
-    health=session.health if session else ProbeHealth()
+    health=session.health if session else ProbeHealth(automatic=len(targets)>1)
     recovered=health.recovered
     for n,i in enumerate(targets,1):
         seg=results[i]
@@ -615,7 +630,12 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
                     status+=f" · 已重试 {entry['retries']} 次"
                 entry['status']=status
                 log.append(entry)
+                if health.skip_exhausted():
+                    seg['probe_note']=SKIPPED
+                    status+='，本轮跳过此曲'
+                    progress(f'{c.clock(start)} · {status}')
                 issues.append(f'{c.clock(start)} · {status}')
+                if seg.get('probe_note')==SKIPPED:break
                 retry_here=(recheck and (session or missed)) or (not session and len(targets)>1)
                 if retry_here and not health.stopped and status!='指纹提取失败':
                     continue
@@ -637,7 +657,15 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
         issues.append('指纹识曲已恢复，已继续处理剩余采样。')
     # Use the same consented transcript windows. Never pass downloaded lyrics to a model.
     proposals={}
-    wanted=set(targets)
+    skipped={i for i in targets if results[i].get('probe_note')==SKIPPED}
+    for i in skipped:
+        # Do not promote a preliminary model guess or partial fingerprint hits.
+        seg=results[i]
+        seg['song']=items[i]['song']
+        c.clear_credit(seg)
+        seg.update(c.inherit_credit(seg['song'],items[i]))
+        seg['recognition']='待核 · 指纹重试失败'
+    wanted=set(targets)-skipped
     if deep:
         for n,group in enumerate(groups,1):
             retry=[]
@@ -658,8 +686,10 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
                 break
     cache=session.lyrics if session else {}
     lyric_errors=0
-    checks=targets+[i for i,s in enumerate(results) if i not in wanted and s['song'] and not items[i]['song']
-                    and can_verify(i) and s['verdict']!='不选' and len(blocks.get(i,{}).get('lines',[]))>=3]
+    checks=[i for i in targets if i in wanted]
+    checks.extend(i for i,s in enumerate(results) if i not in wanted and i not in skipped
+                  and s['song'] and not items[i]['song'] and can_verify(i)
+                  and s['verdict']!='不选' and len(blocks.get(i,{}).get('lines',[]))>=3)
     for n,i in enumerate(checks,1):
         seg=results[i]
         if not recheck and not can_verify(i) and seg['song']:

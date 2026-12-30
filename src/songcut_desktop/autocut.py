@@ -211,7 +211,7 @@ class AutoRun(polish.QualityRun):
             self.deep = bool(self.deep and groups)
             notes = [f"共 {len(parts)} 段候选，其中 {len(targets)} 段可识曲。补查待核歌名和疑似混入多首歌的长段。"]
             if self.tools:
-                notes.append("向网易云发送本地音频指纹，"+recognition.PROBE_NOTICE+"服务异常时在原位置延迟重试，最多 3 次。首次使用会下载指纹工具。")
+                notes.append("向网易云发送本地音频指纹，"+recognition.PROBE_NOTICE+"服务异常时在原位置延迟重试，3 次仍失败就跳过此曲，继续识别下一首。首次使用会下载指纹工具。")
             if groups:
                 notes.append("按歌名向 LRCLIB 查询歌词，在本机与字幕比对。")
             if self.deep:
@@ -291,6 +291,9 @@ class AutoRun(polish.QualityRun):
                 results, issues = recognition.complete(self.data,selected,groups,self.cfg,
                     report,self.deep,self.tools,{},session=self.session)
             for index, item in zip(targets,results,strict=True):
+                if item.get('probe_note')==recognition.SKIPPED:
+                    # Only this run: no automatic second pass, splitting or paid fallback.
+                    self.fixed.add(q.span(item))
                 if (recognition.title_verified(parts[index]) and not recognition.title_verified(item)
                         and not any(h.get('at') is not None for h in item.get('matches',()))):
                     continue
