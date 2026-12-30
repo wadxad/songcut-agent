@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from PIL import Image, ImageOps
-from . import agent_direction, audio_review, core as c, kling, pictures, providers, recognition, speech_edit, stage
+from . import agent_direction, audio_review, core as c, kling, pictures, providers, recognition, songbook, speech_edit, stage
 from .design import ask
 
 
@@ -36,6 +36,7 @@ def recording(t):
 
 
 def timeline(t):
+    if songbook.uncaptioned(t):return '对词未通过，当前版本未叠加歌词'
     if not t.get('subtitle'):
         return '需要校时，尚无字幕' if stage.needs_lyrics(t) else '当前未使用字幕'
     try:

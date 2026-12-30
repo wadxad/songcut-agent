@@ -92,6 +92,24 @@ class AutoLyricsTests(unittest.TestCase):
         self.assertFalse(self.t['subtitle'])
         self.assertFalse(list(self.folder.rglob('*.srt')))
 
+    def test_cantonese_recheck_once_reuses_candidates_and_preserves_language(self):
+        self.heard.side_effect=[(self.wrong,[]),(self.rows,[])]
+        with patch.object(self.auto.c,'local_model',return_value=('python','model')):
+            match,_=self.choose()
+        self.assertIn('粤语复核',match.origin)
+        self.assertEqual(self.heard.call_count,2)
+        self.assertEqual(self.heard.call_args.args[0]['transcript_language'],'yue')
+        self.assertNotEqual(self.t.get('transcript_language'),'yue')
+        self.assertEqual(self.find.call_count,2)
+
+    def test_tentative_lines_not_misreported_as_zero_or_accepted(self):
+        self.heard.return_value=(self.rows[:2],[])
+        self.t['transcript_language']='yue'
+        match,why=self.choose()
+        self.assertIsNone(match)
+        self.assertIn('找到 2 句线索',why)
+        self.heard.assert_called_once()
+
     def test_local_same_take_without_online_query(self):
         self.host.sync_lyrics()
         self.find.reset_mock()

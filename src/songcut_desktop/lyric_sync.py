@@ -21,6 +21,7 @@ class Result:
     review: list
     matched: int = 0
     omitted: int = 0
+    tentative: int = 0
 
     @property
     def ready(self):
@@ -227,9 +228,10 @@ def clipped(rows,length):
     return [[max(0,a),min(length,b),s] for a,b,s in rows if a<length and b>0 and a<b]
 
 
-def unverified(rows,length,reason):
+def unverified(rows,length,reason,points):
     kept=clipped(rows,length)
-    return Result(kept,reason+'，已保留原时间，请试听。',list(range(len(kept))),omitted=len(rows)-len(kept))
+    return Result(kept,reason+'，已保留原时间，请试听。',list(range(len(kept))),
+                  omitted=len(rows)-len(kept),tentative=len(points))
 
 
 def adjust(rows,length,points,spans=(),audio=None):
@@ -240,11 +242,11 @@ def adjust(rows,length,points,spans=(),audio=None):
         return Result(out,f'伴奏匹配 {n} 段，整体{direction(offset)}',review,n,len(rows)-len(out))
     unique={rec.normalized(rows[i][2].splitlines()[0]) for i in points}
     if len(unique)<3 or len(points)<max(3,len(rows)*.22):
-        return unverified(rows,length,'实唱与歌词相符的句子太少')
+        return unverified(rows,length,'实唱与歌词相符的句子太少',points)
     known=fit(rows,points,spans)
     ids=sorted(known)
     if len(ids)<3 or known[ids[-1]]-known[ids[0]]<12000:
-        return unverified(rows,length,'没有足够的连续唱句')
+        return unverified(rows,length,'没有足够的连续唱句',points)
     starts=[]
     unsure=set()
     for i,(a,b,_) in enumerate(rows):
@@ -290,7 +292,7 @@ def adjust(rows,length,points,spans=(),audio=None):
                 unsure.add(k)
                 fixed=True
                 break
-        if not fixed:return unverified(rows,length,'存在删节或唱句顺序冲突')
+        if not fixed:return unverified(rows,length,'存在删节或唱句顺序冲突',points)
     out=[]
     review=[]
     for i,((a,b,s),start) in enumerate(zip(rows,starts)):
@@ -405,7 +407,7 @@ def synchronize(t,rows,cues,report,reference=None,*,analysis=None):
         words,spans=analysis() if analysis else analyze(t,length,report,True)
         if words:
             precise=anchors(rows,words)
-            if len(precise)>=max(3,.6*len(points)):
+            if not points or len(precise)>=max(3,.6*len(points)):
                 merged=dict(precise)
                 for i,x in points.items():
                     if i in merged:continue

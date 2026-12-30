@@ -539,7 +539,8 @@ class ProjectBatch:
             if detail:
                 host.chat.append('assistant',detail)
             if not error and all(Path(t.get(k,'')).is_file() for k in ('sample','cover')):
-                self.completed.append(t['song'])
+                from . import songbook
+                self.completed.append(t['song']+('（无歌词小样）' if songbook.uncaptioned(t) else ''))
             else:
                 reason = '已停止' if host.plan_cancelled else (detail.strip() or '请打开单曲检查素材').splitlines()[-1]
                 self.pending.append(f'{t["song"]} · {reason[:90]}')

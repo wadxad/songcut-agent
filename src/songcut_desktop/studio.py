@@ -1135,6 +1135,7 @@ class ToolHost(QMainWindow,Production):
             extra=f" · 微调 {t['lyric_offset']/1000:+.2f} 秒" if t.get('lyric_offset') else ''
             if t.get('lyric_review'):extra+=f" · {len(t['lyric_review'])} 句建议试听"
             self.srt_label.setText(origin+extra if t['subtitle']
+                                   else '歌词待校准 · 当前不叠加歌词' if songbook.uncaptioned(t)
                                    else '点「自动对词」，自动找词并跟着人声对齐' if stage.needs_lyrics(t) else '原画不烧字幕')
             self.srt_label.setToolTip(t['subtitle'] or '先找本地同曲字幕，再查 LRCLIB，实唱不匹配时尝试网易云音乐。')
             self.lyric_edit.setVisible(bool(t['subtitle']))
@@ -1935,7 +1936,8 @@ class ToolHost(QMainWindow,Production):
             render_history.remember(t)
             stage.remember_framing(t)
             t.update(sample=path,intro_preview=highlight.sample_details(path),
-                     message='已生成带声小样。检查取景、字幕和声音，再导出正片。')
+                     message='已生成无歌词小样。可说「自动对词」重新校准。' if songbook.uncaptioned(t)
+                     else '已生成带声小样。检查取景、字幕和声音，再导出正片。')
             render_history.mark(t,'sample')
             self.persist()
             self.summary()
@@ -1963,6 +1965,7 @@ class ToolHost(QMainWindow,Production):
         elif t.get('auto_speech',True) and not t.get('repair_parent'):
             description+='\n自动检查停唱插话，只在可靠区间替换为同场伴奏，保留原时长。'
         if stage.needs_lyrics(t):description+='\n烧录 · '+(t.get('lyric_origin') or '单曲字幕')
+        elif songbook.uncaptioned(t):description+='\n本次导出的正片不带歌词。需要歌词请取消并重新对词。'
         if not t.get('sample'):description+='\n还没有生成小样，建议先核对。'
         if not ask(self,'确认导出',f"{c.byline(t)}  ·  {c.clip_name(t)}  ·  {mode}\n{c.clock(t['start'])} — {c.clock(t['end'])}\n{description}\n确认导出？"):return
         def done(path):

@@ -9,7 +9,7 @@ from . import agent_intro
 from . import audio_review
 from . import core as c
 from . import providers
-from . import recognition, memory
+from . import recognition, memory, songbook
 
 
 LIMIT = 6
@@ -244,6 +244,8 @@ class PlannerMixin:
                 if count:
                     self.chat.append('assistant',f'《{self.t["song"]}》有 {count} 张图片。点缩略图查看，选中后说「这张调亮一点」。')
             self.reply = {'ask':'需要你确认 · ', 'finish':'规划助手 · ', 'limit':''}[name] + step.message
+            if name=='finish' and self.clip_creation and songbook.uncaptioned(self.t):
+                self.reply='**无歌词小样已就绪**。保留原画面方案。可播放小样，或说「自动对词」重新校准。'
             if self.automatic_plan and name=='finish' and self.auto_queue:
                 from . import autocut
                 self.chat.append('assistant',self.reply)
@@ -349,6 +351,16 @@ class PlannerMixin:
             'check': bool(t.get('check')),
         }[name]
         if not success:
+            if (name=='review_lyrics' and self.automatic_plan and getattr(self,'clip_creation',False)
+                    and getattr(self,'lyrics_pending',False) and not t.get('subtitle')
+                    and not t.get('burn') and not t.get('sample') and t['video_mode']!=c.LIVE):
+                # Only a completed, inconclusive alignment permits this path. Cancellation,
+                # tool errors, stale inputs and existing subtitle files are never bypassed.
+                t['lyric_fallback']=songbook.preview_key(t)
+                self.persist()
+                self.chat.append('assistant',detail+'\n\n**继续制作无歌词小样**，保留当前画面和封面。')
+                self.next_plan({'未执行':'review_lyrics','原因':'时间轴不可靠，改做无歌词小样'})
+                return True
             self.plan_loop = None
             if name=='review_lyrics' and getattr(self,'lyrics_pending',False):
                 self.reply=detail

@@ -106,6 +106,7 @@ def dial(t,w,h):
 class Layout:
     def __init__(self,t,work,w,h,rows,env,attack,bg):
         self.t=t
+        self.has_captions=bool(rows)
         self.mode=t['video_mode']
         self.w,self.h=w,h
         self.env,self.attack,self.bg=env,attack,bg
@@ -240,6 +241,7 @@ class Layout:
             layer=self.front[fy:fy+h,fx:fx+w]
             alpha=layer[:,:,3].astype('float32')/255
             cv.blendLinear(layer[:,:,:3].copy(),art,alpha,1-alpha,dst=art)
+        if not self.has_captions:return art
         for line,table in zip(art[self.shade_y:],self.shade):
             cv.LUT(line,table,dst=line)
         return art

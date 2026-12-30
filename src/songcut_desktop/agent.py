@@ -86,7 +86,7 @@ ACTIONS = {
     '播放成品':'play', '打开成品目录':'folder', '打开成片目录':'folder', '导出视频': 'export', '导出': 'export', '制作歌切': 'make',
     '做歌切': 'make', '原画导出': 'raw', '播放成片': 'play', '预览成片': 'play',
     '生成背景': 'background', '一键对歌词': 'lyrics', '对歌词': 'lyrics',
-    '自动对词':'review_lyrics','自动找歌词':'review_lyrics','自动对歌词':'review_lyrics','重新找歌词':'find_lyrics',
+    '自动对词':'review_lyrics','重新对词':'review_lyrics','自动找歌词':'review_lyrics','自动对歌词':'review_lyrics','重新找歌词':'find_lyrics',
     '核对歌词时间轴':'review_lyrics', '校对歌词时间轴':'review_lyrics', '核对歌词':'review_lyrics',
     '换个封面':'replace_cover', '换封面':'replace_cover', '更换封面':'replace_cover', '重画封面':'redraw_cover','重新生成封面':'redraw_cover',
     '规划歌切形式':'plan_video', '自主选形式':'plan_video', '查看歌切方案':'direction',

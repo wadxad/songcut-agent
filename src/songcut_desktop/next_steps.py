@@ -90,6 +90,9 @@ def production(t, pics, cfg):
     if t['kind']=='product':
         return Guide('待关联成片', ('选择成片','打开目录','投稿资料'), '先选择要投稿的视频…')
     if t.get('sample') and Path(t['sample']).is_file():
+        if songbook.uncaptioned(t):
+            return Guide('无歌词小样', ('播放小样','自动对词','导出正片'),
+                         '可说「自动对词」重新校准，直接导出将不带歌词…')
         return Guide('小样已就绪', ('播放小样','导出正片','查看图片' if pics else '成片设置'),
                      '试听满意后，可发送「导出正片」…')
     if not t['artist']:

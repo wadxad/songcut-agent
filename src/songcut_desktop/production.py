@@ -341,7 +341,7 @@ class Production:
         tasks=[copy.deepcopy(v) for v in self.tasks if v is not t and v.get('subtitle')]
         root=cover_design.project_dir(t)
         def state(item):
-            return (songbook.signature(item),item.get('album'),item.get('subtitle'),
+            return (songbook.preview_key(item),item.get('burn'),item.get('subtitle'),
                     item.get('lyric_offset'),item.get('transcript'),item.get('source'),
                     item.get('sample'),item.get('video'),item.get('check'))
         original=songbook.previous(request)
@@ -366,12 +366,14 @@ class Production:
                     else:
                         self.lyrics_pending=True
                         self.reply=f"《{t['song']}》歌词待核。"+reason+' 已保留项目和已有素材。'
+                        if songbook.uncaptioned(t):
+                            self.reply+=' 当前仍为无歌词版本。'
                     self.say(self.reply)
                     return
                 result=match.result
                 path=songbook.store(t,result.rows,self.cfg)
                 values=songbook.reviewed(t,path,match.origin+' · 自动校准')
-                values['lyric_review']=result.review
+                values.update(lyric_review=result.review,lyric_fallback=None)
                 self.stage_change(**values)
                 msg=f"《{t['song']}》已保存 {len(result.rows)} 句歌词。{match.origin}，{result.detail}。"
                 if result.review:

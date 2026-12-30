@@ -25,7 +25,10 @@ def signature(t):
     paths=[t.get('source'),t.get('instrumental')]
     if mode==c.PLAYER:paths.append(t.get('cover'))
     if mode in (c.ACTOR,c.BACKDROP,*c.SCENERY):paths.append(t.get('video_material'))
-    if mode!=c.LIVE or t.get('burn'):
+    from . import songbook
+    if songbook.uncaptioned(t):
+        params.update(lyrics=False)
+    elif mode!=c.LIVE or t.get('burn'):
         params.update(lyrics=True,offset=t.get('lyric_offset',0),style=t.get('lyric_style','清晰白'))
         paths.append(t.get('subtitle'))
     if mode in (c.STAGE,c.RADIO):

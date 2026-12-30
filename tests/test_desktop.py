@@ -3251,6 +3251,59 @@ class DesktopTests(unittest.TestCase):
             layout=scenes.Layout(t,self.folder,360,640,[],[.8],[.4],None)
             self.assertEqual(layout.compose(None,60,None,None).shape,(640,360,3))
 
+    def test_caption_failure_keeps_stage_sample_then_realigns(self):
+        from songcut_desktop import auto_lyrics,agenda,stage,songbook,render_history,next_steps,sound
+        w,t=self.review_song()
+        bg=self.folder/'bg.png'
+        self.core.Image.new('RGB',(640,360),'navy').save(bg)
+        t.update(stage_scene=str(bg),auto_speech=False,sound=sound.RAW)
+        self.submit_wait(w,'自动歌切')
+        cover=t['cover']
+        msg=self.submit_wait(w,'改成常规歌切')
+        self.assertIn('歌词待校准',msg)
+        with patch.object(auto_lyrics,'choose',return_value=(None,'时间轴不可靠。')) as align, \
+                patch.object(w,'open_file'),patch.object(w,'export') as export:
+            msg=self.submit_wait(w,'确认制作')
+            self.assertIn('无歌词小样',msg,w.chat.history.recent(t['id'])[-3:])
+            self.assertFalse(agenda.read(w,t['id'])['todo'])
+            self.assertEqual(t['video_mode'],self.core.STAGE)
+            self.assertEqual(t['cover'],cover)
+            self.assertFalse(t['subtitle'])
+            self.assertFalse(stage.needs_lyrics(t))
+            self.assertTrue(stage.needs_lyrics(dict(t,end=t['end']-1)))
+            self.assertTrue(stage.needs_lyrics(dict(t,burn=True)))
+            self.assertTrue(stage.needs_lyrics(dict(t,video_mode=self.core.CONCERT)))
+            sample=Path(t['sample'])
+            self.assertTrue(sample.is_file())
+            self.assertIn('无歌词',next_steps.production(t,[],w.cfg).stage)
+            key=render_history.signature(t)
+            self.submit_wait(w,'继续任务')
+            align.assert_called_once()
+            export.assert_not_called()
+            result=auto_lyrics.sync.Result([[0,1800,'测试字幕']],'测试',[],1)
+            align.return_value=(auto_lyrics.Match('本地同曲',result),'')
+            self.submit_wait(w,'自动对词')
+            self.assertTrue(songbook.available(t))
+            self.assertTrue(stage.needs_lyrics(t))
+            self.assertNotEqual(key,render_history.signature(t))
+            self.assertFalse(t.get('sample'))
+            self.assertTrue(sample.is_file())
+
+    def test_caption_failure_batch_finishes_and_marks_previews(self):
+        from songcut_desktop import auto_lyrics,stage,agenda,songbook
+        w,root,clips,src=self.built_songs()
+        p=self.strategy_assets(w,root)
+        p.update(autodirect=False,mode=self.core.CONCERT,policy=self.core.GRADIENT)
+        with patch.object(auto_lyrics,'choose',return_value=(None,'时间轴不可靠。')) as align, \
+                patch.object(stage,'render',return_value=str(src)) as render:
+            msg=self.submit_wait(w,'做已建项目歌切')
+            self.assertIn('完成 3 首',msg)
+            self.assertIn('无歌词小样',msg)
+            self.assertEqual(align.call_count,3)
+            self.assertEqual(render.call_count,3)
+            self.assertTrue(all(songbook.uncaptioned(item) for item in clips[1:]))
+            self.assertFalse(agenda.read(w,root['id'])['todo'])
+
     def test_all_preview_modes_on_cpu(self):
         from songcut_desktop import stage,sound,video_encoder
         c=self.core

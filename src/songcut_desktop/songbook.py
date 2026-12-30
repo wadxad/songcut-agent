@@ -48,6 +48,17 @@ def signature(t):
             rec.normalized(t.get('original',''))]
 
 
+def preview_key(t):
+    """A failed alignment may only relax the caption requirement on this take."""
+    return [signature(t),t['video_mode'],t.get('source'),t.get('transcript'),
+            t.get('transcript_language'),t.get('album')]
+
+
+def uncaptioned(t):
+    return bool(t.get('lyric_fallback') and not t.get('subtitle') and not t.get('burn')
+                and t['video_mode']!=c.LIVE and t['lyric_fallback']==preview_key(t))
+
+
 def available(t):
     """A whole-show transcript or an externally modified file is not a saved take."""
     path=t.get('subtitle')

@@ -93,7 +93,9 @@ def plan_text(t):
     if t['video_mode']==c.STAGE and not Path(stage.scene(t)).is_file():
         lines.append('需选择正片背景，或说“生成背景”制作无人场景。')
     if stage.needs_lyrics(t) and not has_lyrics(t):
-        lines.append('制作小样前将自动查找歌词并按实唱校准。')
+        lines.append('先对词，时间轴不可靠时自动歌切将保留画面做无歌词小样。')
+    elif songbook.uncaptioned(t):
+        lines.append('歌词未可靠对齐，当前不叠加歌词。说「自动对词」可重试。')
     lines.extend(a+' · '+b for a,b in zip(('开端','转折','结局'), plan['story']))
     rows = scenes.boards(t)
     for n, r in enumerate(rows, 1):
@@ -220,7 +222,7 @@ def plan_video(host, goal, *, local_only=False, preview=None, target=None):
                        形象生图授权=art, 主播偏好=preferred if not profile['autodirect'] else '自主编导', 已有单曲字幕=is_clip, 已有正片背景=background,
                        有授权参考图=art, 手动前置=intro.manual(request), 音频分析=facts,
                        时长毫秒=request['end']-request['start'], 备注=notes, 片段语境=lines, allowed=allowed)
-        guide = DIRECTION+'\n需要歌词的形式会自动找词校时，不要因为当前无字幕就排除。'
+        guide = DIRECTION+'\n无单曲字幕时对词结果尚未确定，不要承诺能加歌词。选择画面时要考虑无歌词时是否仍适合，优先保证画面独立成立。'
         guide+='\n'+strategy.GUIDE
         if any(k in COUNTS for k in allowed):
             guide += '\n仅插画形式需遵守以下分镜规则。'+sd.plan_rule(dict(request,video_mode=c.LIVE))

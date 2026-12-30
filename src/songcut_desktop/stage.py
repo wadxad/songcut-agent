@@ -12,6 +12,7 @@ import shutil
 from . import core as c
 from . import scenes
 from . import sound
+from . import songbook
 
 CLOSEUP='白边 · 特写右侧直播间'
 CENTER='白边 · 居中人物'
@@ -54,6 +55,8 @@ def remember_framing(t):
 
 
 def guide(t):
+    if songbook.uncaptioned(t):
+        return '歌词未可靠对齐，保留当前画面，不叠加歌词。'
     if t['video_mode']==c.STAGE and method(t)!=BOX:
         return '按「'+method(t)+'」分离人物并换背景，底部加歌词。若无法分离，请改选「框选人物」。'
     return c.video_guide(t['artist'],t['video_mode'])
@@ -262,7 +265,7 @@ def composite(frame,bg,key,level,shade,portrait=False):
 
 
 def needs_lyrics(t):
-    return t['video_mode']!=c.LIVE or t['burn']
+    return (t['video_mode']!=c.LIVE or t['burn']) and not songbook.uncaptioned(t)
 
 
 def validate(t,*,check_lyrics=True):

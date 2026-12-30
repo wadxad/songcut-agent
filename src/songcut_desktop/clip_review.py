@@ -122,7 +122,13 @@ def text(t):
         lines.append('**精彩前置**　'+(highlight.describe(view) if view.get('intro_enabled') else '关闭'))
     steps=[]
     if not intro.decided(view):steps.append('判断精彩前置')
-    if stage.needs_lyrics(view) and not direction.has_lyrics(view):steps.append('自动对词')
+    if stage.needs_lyrics(view) and not direction.has_lyrics(view):
+        steps.append('自动对词')
+        if not view.get('subtitle') and not view.get('burn'):
+            lines.append('**歌词待校准**　对词失败时保留画面，先做无歌词小样。')
+    elif not stage.needs_lyrics(view) and mode!=c.LIVE:
+        lines[2]=stage.guide(view)
+        lines.append('**无歌词小样**　上次未能可靠对齐。可在制作后说「自动对词」重试。')
     if missing:steps.append(f'补画 {missing} 张分镜')
     if mode==c.STAGE and not Path(stage.scene(view)).is_file():steps.append('生成正片背景')
     steps.append('制作小样')
