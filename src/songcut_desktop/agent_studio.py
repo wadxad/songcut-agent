@@ -853,6 +853,9 @@ class AgentStudio(PlannerMixin, ToolHost):
             self.chat.goals.clear()
             self.reply='已撤回本次云端规划授权并清除临时上下文，下一次需要使用时会重新询问。'
             return
+        if action=='walkthrough':
+            self.reply=self.chat.walkthrough()
+            return
         if action=='help':
             self.reply = '## 可以直接告诉我目标\n- 挑出完整、没插话的歌，建好项目\n- 剩下几首都做了，每首风格尽量不同\n- 封面不动，换成电台，不要精彩前置\n- 记住主播：眼镜严格参考人设图\n- 查看任务、继续任务、质量检查\n\n'+agent.HELP
             return

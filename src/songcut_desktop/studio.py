@@ -1936,7 +1936,7 @@ class ToolHost(QMainWindow,Production):
             render_history.remember(t)
             stage.remember_framing(t,path)
             t.update(sample=path,intro_preview=highlight.sample_details(path),
-                     message='已生成无歌词小样。可说「自动对词」重新校准。' if songbook.uncaptioned(t)
+                     message='已生成无歌词小样。试听满意后点「导出正片」保存完整版。' if songbook.uncaptioned(t)
                      else '已生成带声小样。检查取景、字幕和声音，再导出正片。')
             render_history.mark(t,'sample')
             self.persist()

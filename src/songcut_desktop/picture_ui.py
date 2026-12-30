@@ -179,7 +179,7 @@ class Gallery(QFrame):
         self.fit_cards()
 
     def hint(self):
-        self.chat.picture_context.setText('当前图片   ·   '+self.thumbs[self.key].text()+'    ×')
+        self.chat.picture_context.setText('← 返回制作流程   ·   '+self.thumbs[self.key].text())
 
     def activate(self):
         self.chat.picture_focus=True

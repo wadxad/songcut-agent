@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 import json
+from pathlib import Path
 from . import agent, workbench, chat_report, pictures, picture_ui, next_steps, agenda, memory
 from .projects import ProjectsMixin
 from . import updates, __version__
@@ -18,6 +19,12 @@ from . import planning
 from . import core as c
 from . import performers
 from .design import ProjectHeading, button, symbol, logo, row, divider, ask
+
+
+DIRECT={'新手指引','帮助','导入录播','导入成品','播放小样','播放成片','打开目录','导出正片',
+        '投稿资料','投稿预检','上传并填稿','确认制作','换一个形式','查看歌切方案','查看任务','更新方案',
+        '试听这首','查看疑点','调整这首','查看勾选的歌曲','查看图片','查看候选标题','成片设置',
+        '选择主播','选择成片','选择封面','创作声明','查看分镜','项目进度','全部候选','查看历史成片'}
 
 
 STYLE = """
@@ -57,9 +64,17 @@ QPushButton#new {background:#292b30;color:#eed4a8;border:1px solid #665841;paddi
 QPushButton#new:hover {background:#3a352d;}
 QPushButton#edge,QPushButton#prompt,QPushButton#planner,QPushButton#commands {border:1px solid #41444b;background:#292c32;color:#dddfe3;}
 QLabel#nextStage {font-size:12px;color:#b9bcc4;}
-QPushButton#prompt {font-size:12px;padding:5px 6px;border-radius:7px;}
-QPushButton#prompt[primary="true"] {background:#39332b;color:#f1d29e;border-color:#65543c;}
-QPushButton#prompt[primary="true"]:hover {background:#514430;border-color:#aa8b5c;}
+QFrame#nextGuide {background:#22252a;border:1px solid #383c43;border-radius:11px;}
+QLabel#phase {border-top:3px solid #42464f;color:#989da8;font-size:11px;padding-top:4px;}
+QLabel#phase[state="done"] {border-color:#71ad9e;color:#a1ccc1;}
+QLabel#phase[state="now"] {border-color:#dfc08e;color:#f3d29e;font-weight:700;}
+QLabel#stepTitle {font-size:14px;font-weight:600;color:#f4eee6;}
+QLabel#stepTip {font-size:12px;color:#c6cbd4;}
+QPushButton#guideLink {font-size:11px;color:#e1c398;padding:3px 2px;}
+QPushButton#guideLink:hover {background:#39352f;color:#ffe1af;}
+QPushButton#prompt {font-size:12px;padding:7px 5px;border-radius:7px;}
+QPushButton#prompt[primary="true"] {background:#dfc08e;color:#201d19;border-color:#dfc08e;font-weight:600;}
+QPushButton#prompt[primary="true"]:hover {background:#f1d5a8;color:#201d19;border-color:#f1d5a8;}
 QPushButton#planner {padding-right:20px;font-size:12px;}
 QPushButton#planner::menu-indicator {subcontrol-position:right center;right:5px;}
 QPushButton#edge:hover,QPushButton#prompt:hover,QPushButton#planner:hover,QPushButton#commands:hover,QPushButton#plain:hover,QPushButton#railAction:hover,QPushButton#more:hover,QPushButton#skip:hover {background:#383b42;color:#f6e3bf;}
@@ -69,7 +84,7 @@ QPushButton#tabFilter:hover {color:#f7e2bd;}
 QPushButton#tabFilter:checked {color:#eacb96;border-bottom:2px solid #dfbd85;font-weight:600;}
 QPushButton#gold,QPushButton#send,QPushButton#deckPlay {background:#dfc08e;color:#211f1b;border:none;padding:7px 12px;font-weight:600;}
 QPushButton#send,QPushButton#deckPlay {border-radius:16px;padding:0;font-size:19px;}
-QPushButton#send {border-radius:18px;}
+QPushButton#send {border-radius:9px;font-size:13px;}
 QPushButton#skip {font-size:25px;padding:0;color:#dedee3;}
 QPushButton#gold:hover,QPushButton#send:hover,QPushButton#deckPlay:hover {background:#f4d7a7;}
 QPushButton#send:disabled,QPushButton#gold:disabled,QPushButton#edge:disabled {background:#2b2e34;color:#82858d;border-color:#363940;}
@@ -639,14 +654,30 @@ class Chat(ProjectsMixin, QFrame):
         work.addWidget(bar)
         self.working.hide()
         body.addWidget(self.working)
-        self.next_bar=QWidget()
-        self.next_bar.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
+        self.next_bar=QFrame()
+        self.next_bar.setObjectName('nextGuide')
+        self.next_bar.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Minimum)
         steps=QVBoxLayout(self.next_bar)
-        steps.setSpacing(6)
-        steps.setContentsMargins(0,0,0,0)
-        self.stage_label=caption('', 'nextStage')
+        steps.setSpacing(7)
+        steps.setContentsMargins(11,11,11,11)
+        track=QHBoxLayout()
+        track.setSpacing(4)
+        self.phases=[]
+        for name in next_steps.PHASES:
+            label=caption(name,'phase',True)
+            self.phases.append(label)
+            track.addWidget(label,1)
+        steps.addLayout(track)
+        self.stage_label=caption('', 'stepTitle')
         self.stage_label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
-        steps.addWidget(self.stage_label)
+        self.guide_help=button('新手指引',lambda:self.submit('新手指引'),'guideLink')
+        self.history_link=button('历史版本',lambda:self.submit('查看历史成片'),'guideLink')
+        self.history_link.setToolTip('查看以前的小样和正片')
+        steps.addLayout(row((self.stage_label,1),self.history_link,self.guide_help))
+        self.step_tip=caption('', 'stepTip')
+        self.step_tip.setWordWrap(True)
+        self.step_tip.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        steps.addWidget(self.step_tip)
         actions=QHBoxLayout()
         actions.setSpacing(5)
         self.prompts=[]
@@ -658,7 +689,6 @@ class Chat(ProjectsMixin, QFrame):
             prompt.clicked.connect(lambda checked=False, btn=prompt: self.fill_prompt(btn.property('command')))
             self.prompts.append(prompt)
             actions.addWidget(prompt)
-        actions.addStretch()
         steps.addLayout(actions)
         body.addWidget(self.next_bar)
         self.hints=QListWidget()
@@ -681,6 +711,11 @@ class Chat(ProjectsMixin, QFrame):
         self.picture_context.setToolTip('返回当前制作阶段的推荐，保留选中的图片')
         self.picture_context.hide()
         box.addWidget(self.picture_context,0,Qt.AlignLeft)
+        self.pending_prompt=''
+        self.send_hint=caption('已填入指令，可修改。点「发送」或按回车执行。','sub')
+        self.send_hint.setWordWrap(True)
+        self.send_hint.hide()
+        box.addWidget(self.send_hint)
         self.input = Input(self)
         self.hints.itemClicked.connect(self.click_hint)
         self.input.setObjectName('message')
@@ -699,10 +734,10 @@ class Chat(ProjectsMixin, QFrame):
         self.planning_badge.setMenu(menu)
         menu.aboutToShow.connect(self.model_menu)
         self.commands = button('/  常用指令',lambda:self.fill_prompt('/'),'commands')
-        self.send_btn = button('↑', self.send, 'send')
+        self.send_btn = button('发送', self.send, 'send')
         self.send_btn.setAccessibleName('发送')
         self.send_btn.setToolTip('发送 (Enter)')
-        self.send_btn.setFixedSize(36,36)
+        self.send_btn.setFixedSize(48,32)
         self.input.textChanged.connect(self.compose_state)
         self.compose_state()
         self.fee_status=caption('付费免确认','sub')
@@ -717,6 +752,9 @@ class Chat(ProjectsMixin, QFrame):
     def compose_state(self):
         filled = bool(self.input.toPlainText().strip())
         self.send_btn.setEnabled(filled)
+        if self.input.toPlainText()!=self.pending_prompt:
+            self.pending_prompt=''
+        self.send_hint.setVisible(bool(self.pending_prompt))
         self.commands.setVisible(not filled)
         self.next_bar.setVisible(not filled and self.working.isHidden())
 
@@ -738,32 +776,57 @@ class Chat(ProjectsMixin, QFrame):
         self.command_list=list(self.command_list)+['查看记忆','查看任务','质量检查']
         if root and root['kind']=='clip':
             self.command_list.append('检查人设一致性')
-        if (root and not root.get('clip_proposal') and not root.get('video')
+        if (root and not root.get('clip_proposal') and not root.get('video') and not root.get('locked')
+                and root['state'] not in c.ACTIVE
+                and not (root.get('sample') and Path(root['sample']).is_file())
+                and not (self.picker and self.picker.selected())
                 and agenda.read(self.host,root['id']).get('todo')):
             self.command_list.insert(0,'继续任务')
             step=next_steps.Guide('有未完成任务',('继续任务','查看任务',step.commands[0]),
                                   '说「继续任务」，从已保存的进度接着做…')
-        self.stage_label.setText('下一步   ·   '+step.stage)
+        phase,tip,primary=next_steps.guidance(root,step)
+        self.current_guide=(step,phase,tip,primary)
+        for i,label in enumerate(self.phases):
+            state='done' if i<phase else 'now' if i==phase else 'later'
+            if label.property('state')!=state:
+                label.setProperty('state',state)
+                label.style().unpolish(label)
+                label.style().polish(label)
+            label.setToolTip(next_steps.ROUTE[i])
+        self.history_link.setVisible(bool(root and root.get('render_history') and not root.get('locked')))
+        self.stage_label.setText(step.stage)
+        self.stage_label.setAccessibleName(f'第 {phase+1} 步，{next_steps.PHASES[phase]}，'+step.stage)
+        self.step_tip.setText(tip)
         self.stage_label.setToolTip(step.stage)
         self.stage_label.setWordWrap(True)
         self.input.setPlaceholderText(step.placeholder)
         short={'勾选的歌名重新识别':'重新识曲','查看勾选的歌曲':'查看勾选','做已建项目歌切':'批量歌切',
-               '换一个形式':'换个形式','查看歌切方案':'查看方案'}
+               '换一个形式':'换个形式','查看歌切方案':'查看方案','封面换一种形式':'换封面',
+               '换个视频形式':'换形式','查看候选标题':'选标题','查看历史成片':'历史版本'}
         for i,btn in enumerate(self.prompts):
             command=step.commands[i] if i<len(step.commands) else ''
             btn.setVisible(bool(command))
             btn.setText(short.get(command,command))
             btn.setProperty('command',command)
-            btn.setAccessibleName(command)
+            if btn.property('primary')!=(i==primary):
+                btn.setProperty('primary',i==primary)
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+            btn.setAccessibleName(('下一步，' if i==primary else '')+command)
             btn.setToolTip('在对话中查看投稿资料' if command=='投稿资料' else
                            '按当前方案制作小样，不会导出或上传' if command=='确认制作' else
                            '保留当前封面，换一种歌切形式供你确认' if command=='换一个形式' else
                            '查看本曲封面和方案' if command=='查看歌切方案' else
                            '仅处理本场已建单曲，跳过已有成片，点击填入后按 Enter 发送' if command=='做已建项目歌切' else
                            '点击立即上传一次并填稿，最后由你在 B 站发布' if command=='上传并填稿' else
-                           command+'  ·  点击填入，按 Enter 发送')
+                           '生成完整视频文件，仅保存到本机' if command=='导出正片' else
+                           command+('  ·  点击执行' if command in DIRECT else '  ·  点击填入，再点发送'))
         self.input.hints()
         self.compose_state()
+
+    def walkthrough(self):
+        self.update_guide()
+        return next_steps.walkthrough(*self.current_guide)
 
     def click_hint(self,item):
         if item and item.text()=='上传并填稿':
@@ -772,12 +835,17 @@ class Chat(ProjectsMixin, QFrame):
         self.input.fill(item)
 
     def fill_prompt(self, text):
-        if text in ('投稿资料','上传并填稿','确认制作','换一个形式','查看歌切方案','查看任务','更新方案'):
+        if self.host.busy:return
+        # Independent posting and review controls keep any unsent message intact.
+        if self.input.toPlainText().strip() and text not in (
+                '投稿资料','上传并填稿','确认制作','换一个形式','查看歌切方案','查看任务','更新方案'):
+            return
+        if text in DIRECT:
             return self.submit(text)
-        if not self.host.busy and not self.input.toPlainText().strip():
-            self.input.setPlainText(text)
-            self.input.moveCursor(self.input.textCursor().MoveOperation.End)
-            self.input.setFocus()
+        self.pending_prompt=text if text!='/' else ''
+        self.input.setPlainText(text)
+        self.input.moveCursor(self.input.textCursor().MoveOperation.End)
+        self.input.setFocus()
 
     def model_menu(self):
         menu = self.planning_badge.menu()
@@ -878,7 +946,7 @@ class Chat(ProjectsMixin, QFrame):
             self.artist.setEnabled(not t['locked'])
             self.tag.setText('录播' if t['kind']=='recording' else t['state'])
         if not t:
-            title, intro = '今天想剪哪首歌？', '导入录播后可以挑歌和调整切点，也可以直接导入成品准备投稿。'
+            title, intro = '从一场录播开始', '我会找出每首歌。你只需试听、勾选，再确认封面和视频形式。'
         elif t['kind']=='recording':
             title, intro = '从这场录播里选一首歌', agent.summary(t).splitlines()[0]
         elif t['kind']=='clip' and not t['video']:
@@ -1063,7 +1131,7 @@ class Chat(ProjectsMixin, QFrame):
         if not user:
             layout.addSpacing(3 if self.compact or self.show_gallery else 36)
             layout.setStretch(1,1)
-        if not user and text.startswith('## 投稿资料'):
+        if not user and text.startswith(('## 投稿资料','## 下一步 · ')):
             line.setProperty('materials',True)
         self.stream.addWidget(line)
 

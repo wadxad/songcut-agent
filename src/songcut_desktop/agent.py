@@ -63,7 +63,7 @@ ACTIONS = {
     '打开封面':'art','打开标题与封面':'art','打开剪辑窗口':'editor','打开切点与正片':'editor',
     '调整封面':'art','编辑封面':'art','编辑标题':'art','打开投稿资料':'materials','打开投稿核验':'draft',
     '设置': 'settings', '主播管理': 'people', '项目进度': 'status', '进度': 'status',
-    '下一步': 'status', '打开目录': 'folder', '重命名项目': 'rename',
+    '下一步': 'walkthrough', '新手指引':'walkthrough', '打开目录': 'folder', '重命名项目': 'rename',
     '自动选曲': 'scan', '综合选曲': 'scan', '识别歌曲': 'scan',
     '自动歌切':'autocut', '自动切歌':'autocut', '一键歌切':'autocut',
     '精修分段':'refine', '本地精修分段':'refine', '精修切点':'refine',
@@ -237,6 +237,11 @@ def parse(text):
     s = re.sub(r'^(?:请帮我|麻烦帮我|请|帮我)\s*', '', text.strip(), count=1)
     if s.rstrip('。！!') in ACTIONS:
         return ACTIONS[s.rstrip('。！!')], None
+    if re.fullmatch(r'(?:那|新手|现在|接下来|然后)?我?(?:不知道|不清楚|不懂)?(?:该|要|应该)?'
+                    r'(?:下一步(?:该|要|应该)?(?:怎么做|做什么|干什么|怎么办|点什么|点哪里|点哪个|怎么操作|怎么走|是什么)?'
+                    r'|怎么下一步|怎么用|怎么开始|怎么继续|怎么操作|怎么做|做什么|使用流程|新手教程|新手指引)'
+                    r'(?:呢|啊)?[。？?!！]*',re.sub(r'\s+','',s)):
+        return 'walkthrough',None
     if re.fullmatch(r'(?:用)?(?:AI|智能|自动)?(?:重新|调整|校正|修正)?(?:人物)?取景(?:一下)?|(?:人物|主播|人脸)(?:取景)?(?:歪了|偏了|居中|没居中)',re.sub(r'\s+','',s).rstrip('。！!'),re.I):
         return 'reframe',None
     if s.rstrip('。！!') in ('添加主播','新建主播'):

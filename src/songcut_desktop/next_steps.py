@@ -12,6 +12,86 @@ class Guide:
     placeholder: str
 
 
+PHASES=('导入','选歌','制作','导出','投稿')
+ROUTE=(
+    '导入一场录播，或导入已有成品直接准备投稿。',
+    '在录播中点「自动歌切」并发送，试听、勾选，再点「建立项目」并发送。',
+    '打开左侧单曲，点「自动歌切」。看过封面和形式后，确认制作小样。',
+    '小样只是一段预览。满意后点「导出正片」，将整首视频存到电脑。',
+    '补齐投稿资料，预检通过后点「上传并填稿」。最后在 B 站网页核对并发布。',
+)
+
+
+def guidance(t,step):
+    """Phase, plain-language consequence and the highlighted button index."""
+    first=step.commands[0]
+    if not t:
+        return 0,'点「导入录播」选择视频文件。已有剪好的视频，可以直接导入成品。',0
+    if first=='继续任务':
+        return 2,'上次任务没有做完。点「继续任务」从已保存的进度接着做。',0
+    if t['kind']=='recording':
+        if first=='做已建项目歌切':
+            return 2,'批量为已建单曲制作小样和封面，可能计费。只做一首可打开左侧单曲。',0
+        if first=='自动歌切':
+            return 1,'点「自动歌切」再发送，我会找出录播里的歌曲。完成后试听并勾选。',0
+        if first=='建立项目':
+            return 1,'每首勾选的歌会在左侧生成一个单曲项目，打开后即可制作。',0
+        if first=='查看勾选的歌曲':
+            return 1,'还有已勾选的歌曲被筛选条件隐藏。先核对清单，避免漏选或多选。',0
+        if first=='全部候选':
+            return 1,'当前筛选没有结果。先显示全部歌曲，再试听和勾选。',0
+        return 1,'选中一行，点「试听这首」。勾选歌名前的方框后，这里会出现「建立项目」。',0
+    if t['state'] in c.ACTIVE:
+        return 4,'请保持投稿页打开。完成后在这里核对填写结果。',0
+    if step.stage in ('调整图片','查看图片'):
+        return (4 if t.get('video') else 3 if t.get('sample') else 2), '正在查看图片。点「返回制作流程」继续，也可以直接说想怎么改。',0
+    if first.startswith('用第'):
+        return 4,'选一个标题填入投稿资料，再检查其他信息。选择标题不会上传。',0
+    if first=='核验原页':
+        return 4,'先检查上次填写的页面。只补资料用「原页续填」，再次上传会新开一页。',0
+    if t.get('video') or t['kind']=='product':
+        if first=='打开目录' or first=='选择成片':
+            return 4,'请先找到完整视频并重新关联，再准备投稿资料。',0
+        if t['state']=='已登记发布':
+            return 4,'本曲已经登记发布。可查看投稿资料，无需重复上传。',1
+        if '投稿预检' in step.commands:
+            return 4,'先检查视频、封面和资料。预检不会上传，确认后再点「上传并填稿」。',1
+        if '上传并填稿' in step.commands:
+            return 4,'先核对投稿资料。「上传并填稿」会立即上传一次，最后由你在 B 站发布。',1
+        action=step.commands[-1]
+        tip={'生成标题':'先生成候选标题，选好后再补齐投稿资料。',
+             '查看候选标题':'挑一个合适的标题，再核对封面和投稿资料。',
+             '生成封面':'制作投稿用的封面，准备好后再做投稿预检。',
+             '选择封面':'请选择本机的封面图片，再检查投稿资料。',
+             '创作声明':'按实际使用的素材填写创作声明，再做预检。',
+             '选择主播':'选择这首歌的演唱者，再补齐投稿资料。'}.get(action)
+        return 4,tip or ('在下方输入「原唱：歌手名」补齐原唱，再检查投稿资料。'
+                         if not t.get('original') else '打开投稿资料，按提示补齐缺少的信息。'),len(step.commands)-1
+    if first=='播放小样':
+        tip=('无需再对词。试听满意后点「导出正片」，把无歌词完整版保存到电脑。'
+             if songbook.uncaptioned(t) else '小样只是一段预览。试听满意后点「导出正片」，把整首视频保存到电脑。')
+        return 3,tip,1
+    tips={'确认制作':'核对封面和视频形式。确认后只做一段小样，绘图可能计费。',
+          '更新方案':'歌曲或切点已变化。先更新方案，再确认制作。',
+          '自动歌切':'点「自动歌切」再发送，先看封面和视频形式。可以说想怎么改，确认后才做小样。',
+          '选择主播':'先选演唱者。没有合适的主播，可以在列表中添加。',
+          '投稿资料':'在输入框中发送「歌名：歌曲名称」，再开始制作。',
+          '自动对词':'先对齐歌词。也可以选「自动歌切」，对不准时自动用无歌词原画。',
+          '补画分镜':'补齐当前方案缺少的画面，已有图片会保留。绘图可能计费。',
+          '生成背景':'这首歌还缺视频背景。生成后就能制作小样，绘图可能计费。',
+          '查看分镜':'检查缺少或已移动的画面，然后继续制作小样。'}
+    return 2,tips.get(first,'先做一段小样，检查取景和声音，再导出整首视频。'),0
+
+
+def walkthrough(step,phase,tip,primary):
+    lines=[f'## 下一步 · {step.stage}',tip,f'**建议操作**　{step.commands[primary]}','### 从录播到投稿']
+    for i,(name,detail) in enumerate(zip(PHASES,ROUTE)):
+        label=f'{i+1}. {name}'
+        lines.append((f'**{label} · 当前**' if i==phase else label)+'　'+detail)
+    lines.append('> 金色按钮是推荐操作。若指令出现在输入框，点「发送」执行。输入 / 查看更多指令。')
+    return '\n\n'.join(lines)
+
+
 def recording(t, picker):
     if not t['candidates']:
         return Guide('录播已导入', ('自动歌切','本地分段','自动选曲'), '说「自动歌切」，或直接指定切点…')
@@ -91,8 +171,8 @@ def production(t, pics, cfg):
         return Guide('待关联成片', ('选择成片','打开目录','投稿资料'), '先选择要投稿的视频…')
     if t.get('sample') and Path(t['sample']).is_file():
         if songbook.uncaptioned(t):
-            return Guide('无歌词小样', ('播放小样','自动对词','导出正片'),
-                         '可说「自动对词」重新校准，直接导出将不带歌词…')
+            return Guide('无歌词小样已就绪', ('播放小样','导出正片','自动对词'),
+                         '可说「导出正片」或直接告诉我哪里要改…')
         return Guide('小样已就绪', ('播放小样','导出正片','查看图片' if pics else '成片设置'),
                      '试听满意后，可发送「导出正片」…')
     if not t['artist']:
@@ -149,8 +229,6 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
     else:
         pics = pictures.items(t)
         step = production(t,pics,cfg)
-        if t.get('render_history') and not t.get('video') and not t['locked']:
-            step=Guide(step.stage+' · 有历史版本', (*step.commands[:2],'查看历史成片'),step.placeholder)
         workflow = step.commands
         current = next((p for p in pics if p.key==picture), pics[0] if pics else None)
         actions = ['查看历史成片'] if t.get('render_history') else []
@@ -199,7 +277,8 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
             if len(pics)>1:
                 options += ['下一张图','上一张图']
             if focus and options:
-                step = Guide('调整图片' if editable else '查看图片', (*options[:2],step.commands[0]),
+                advance='导出正片' if step.commands[0]=='播放小样' else step.commands[0]
+                step = Guide('调整图片' if editable else '查看图片', (*options[:2],advance),
                              '直接说怎么改这张图…' if editable else '可以查看其他图片…')
             actions = [*workflow, *options, *actions] if focus else [*actions, *options]
             actions.append('查看图片')
@@ -225,4 +304,4 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
         elif t['kind']=='clip':
             actions.append('用粤语转写')
         actions += ['打开目录','项目进度']
-    return step, list(dict.fromkeys([*step.commands,*actions,*general]))
+    return step, list(dict.fromkeys([*step.commands,*actions,'新手指引',*general]))

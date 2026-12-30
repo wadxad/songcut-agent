@@ -245,7 +245,7 @@ class PlannerMixin:
                     self.chat.append('assistant',f'《{self.t["song"]}》有 {count} 张图片。点缩略图查看，选中后说「这张调亮一点」。')
             self.reply = {'ask':'需要你确认 · ', 'finish':'规划助手 · ', 'limit':''}[name] + step.message
             if name=='finish' and self.clip_creation and songbook.uncaptioned(self.t):
-                self.reply='**无歌词小样已就绪** · '+self.t['video_mode']+'。可播放小样，或说「自动对词」重新校准。'
+                self.reply='**无歌词小样已就绪** · '+self.t['video_mode']+'。先播放小样，满意后点「导出正片」保存完整版。'
             if self.automatic_plan and name=='finish' and self.auto_queue:
                 from . import autocut
                 self.chat.append('assistant',self.reply)

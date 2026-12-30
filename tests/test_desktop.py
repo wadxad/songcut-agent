@@ -533,8 +533,9 @@ class DesktopTests(unittest.TestCase):
         w.conversation()
         self.assertFalse(t['video'] or t['sample'] or t['folder'])
         self.assertNotIn('check',t)
-        self.assertIn('查看历史成片',w.chat.command_list[:3])
-        w.request('查看历史成片')
+        self.assertIn('查看历史成片',w.chat.command_list)
+        self.assertTrue(w.chat.history_link.isVisible())
+        w.chat.history_link.click()
         self.assertIn(c.PV,w.reply)
         with patch.object(w,'open_media') as play:
             w.request('播放历史成片1')
@@ -918,7 +919,7 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(reopened.save_settings())
         self.assertEqual(reopened.chat.planning_badge.text(),first)
 
-    def test_composer_suggestions_fill_only_and_resize(self):
+    def test_composer_import_runs_once_and_respects_existing_input(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
         w=self.window()
@@ -929,10 +930,12 @@ class DesktopTests(unittest.TestCase):
             self.assertTrue(chat.hints.isVisible())
             QTest.keyClick(chat.input,Qt.Key_Escape)
             chat.prompts[0].click()
+            request.assert_called_once_with('导入录播')
+            chat.input.setPlainText('保留草稿')
             chat.prompts[1].click()
-            self.assertEqual(chat.input.toPlainText(),'导入录播')
+            self.assertEqual(chat.input.toPlainText(),'保留草稿')
             self.assertTrue(chat.send_btn.isEnabled())
-            request.assert_not_called()
+            request.assert_called_once_with('导入录播')
         before=chat.input.height()
         chat.input.setPlainText('一行\n'*12)
         self.app.processEvents()
@@ -941,6 +944,57 @@ class DesktopTests(unittest.TestCase):
         chat.input.clear()
         self.app.processEvents()
         self.assertEqual(chat.input.height(),before)
+
+    def test_walkthrough_keeps_export_visible_with_history_and_no_lyrics(self):
+        from songcut_desktop import providers,songbook,agenda
+        w,t=self.review_song()
+        chat=w.chat
+        cover=self.folder/'cover.png'
+        self.core.Image.new('RGB',(64,48),'teal').save(cover)
+        t.update(sample=t['source'],cover=str(cover),render_history=[dict(sample=t['source'])])
+        t['lyric_fallback']=songbook.preview_key(t)
+        agenda.save(w,t['id'],dict(kind='sample',todo='old'))
+        w.resize(1100,760)
+        chat.refresh()
+        self.app.processEvents()
+        self.assertEqual(chat.current_guide[1],3)
+        self.assertIn('无需再对词',chat.step_tip.text())
+        self.assertTrue(chat.history_link.isVisible())
+        self.assertEqual([b.property('command') for b in chat.prompts],['播放小样','导出正片','自动对词'])
+        self.assertEqual([b.property('command') for b in chat.prompts if b.property('primary')],['导出正片'])
+        self.assertIn('查看历史成片',chat.command_list)
+        with patch.object(w,'export') as export,patch.object(w,'sync_lyrics') as sync, \
+                patch.object(w,'send') as upload,patch.object(providers,'chat') as remote:
+            for query in ('下一步','怎么用？','那下一步呢','新手指引','怎么下一步','我该怎么做'):
+                msg=self.submit_wait(w,query)
+                self.assertIn('导出正片',msg)
+                self.assertIn('从录播到投稿',msg)
+            chat.guide_help.click()
+            self.assertIn('导出正片',w.reply)
+            chat.gallery.thumbs['cover'].click()
+            self.assertIn('导出正片',[b.property('command') for b in chat.prompts])
+            chat.picture_context.click()
+            export.assert_not_called()
+            chat.prompts[1].click()
+            export.assert_called_once()
+            sync.assert_not_called()
+            upload.assert_not_called()
+            remote.assert_not_called()
+
+    def test_walkthrough_new_recording_and_selection(self):
+        w=self.window()
+        chat=w.chat
+        self.assertEqual(chat.current_guide[1],0)
+        self.assertIn('导入录播',self.submit_wait(w,'怎么开始'))
+        w.new(self.core.task(kind='recording',source='demo.mkv',duration=80000,end=80000))
+        w.conversation()
+        self.assertEqual(chat.current_guide[1],1)
+        self.assertIn('自动歌切',chat.step_tip.text())
+        chat.prompts[0].click()
+        self.assertEqual(chat.input.toPlainText(),'自动歌切')
+        self.assertTrue(chat.send_hint.isVisible())
+        chat.input.clear()
+        self.assertTrue(chat.send_hint.isHidden())
 
     def test_next_steps_follow_real_selection_and_preserve_draft(self):
         from PySide6.QtCore import Qt
@@ -951,6 +1005,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(chat.command_list[:2],['试听这首','重查这首'])
         p.items[2].setCheckState(0,Qt.Checked)
         self.assertEqual(chat.command_list[0],'建立项目')
+        self.assertIn('单曲项目',chat.step_tip.text())
         self.assertNotIn('合并勾选片段',chat.command_list)
         chat.input.setPlainText('留给这场录播的草稿')
         p.items[1].setCheckState(0,Qt.Checked)
@@ -1795,7 +1850,7 @@ class DesktopTests(unittest.TestCase):
             chat.assert_not_called()
             self.submit_wait(w,"我想了解一下制作步骤")
             self.assertEqual(chat.call_args.args[2]["previous_goals"],[])
-            self.submit_wait(w,"那下一步呢")
+            self.submit_wait(w,"再帮我梳理下流程")
             self.assertEqual(chat.call_args.args[2]["previous_goals"],["我想了解一下制作步骤"])
             self.assertEqual(approve.call_count,2)
 

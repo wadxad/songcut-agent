@@ -358,6 +358,8 @@ class Production:
                 self.reply=f"《{t['song']}》歌词待核。"+reason+' 已保留项目和已有素材。'
                 if songbook.uncaptioned(t):
                     self.reply+=' 当前仍为无歌词版本。'
+                    if t.get('sample') and Path(t['sample']).is_file():
+                        self.reply+='\n\n**可以直接导出**　试听满意后点「导出正片」，无需重复对词。'
                 self.say(self.reply)
                 return
             result=match.result
