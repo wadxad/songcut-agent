@@ -214,5 +214,10 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
                 actions=['自动歌切','查看封面','取消方案']
             if t.get('parent_id'):actions.append('返回录播')
     if t:
+        if t['kind']=='recording':
+            if t['candidates']:actions+=['用粤语转写这首','用粤语重查这首']
+            actions.append('整场用粤语转写')
+        elif t['kind']=='clip':
+            actions.append('用粤语转写')
         actions += ['打开目录','项目进度']
     return step, list(dict.fromkeys([*step.commands,*actions,*general]))

@@ -27,8 +27,8 @@ WHISPER_HOSTS = {
     "Hugging Face": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/",
     "HF-Mirror": "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/",
 }
-WHISPER_ENTRY = ("19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
-                 539212467, "ggml-medium-q5_0.bin")
+WHISPER_ENTRY = ("394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+                 574041195, "ggml-large-v3-turbo-q5_0.bin")
 
 
 class Sources:
@@ -112,7 +112,7 @@ def whisper_model(models, bundled=None):
     folder.mkdir(parents=True, exist_ok=True)
     digest, size, filename = WHISPER_ENTRY
     target = folder/filename
-    report(90, "正在校验 Whisper Medium…")
+    report(90, "正在校验 Whisper Large-v3 Turbo…")
     if verify(target, digest, size):
         return target
     if bundled is not None:
@@ -121,7 +121,7 @@ def whisper_model(models, bundled=None):
         return target
 
     def progress(name, current, total):
-        report(90+int(4*current/total), f"{name} · Whisper Medium {current/1e6:.0f} / {total/1e6:.0f} MB")
+        report(90+int(4*current/total), f"{name} · Whisper Large-v3 Turbo {current/1e6:.0f} / {total/1e6:.0f} MB")
 
     return fetch(WHISPER_ENTRY, folder, sources=Sources(WHISPER_HOSTS), progress=progress)
 
@@ -229,9 +229,9 @@ if __name__ == "__main__":
     elif action == "models":
         models(Path(sys.argv[2]))
         weights = whisper_model(HOME/"models", ROOT/"offline" if "--offline" in sys.argv else None)
-        report(95, "正在加载 Whisper Medium，检查本地转写…")
+        report(95, "正在加载 Whisper Large-v3 Turbo，检查本地转写…")
         from songcut_desktop.lyric_worker import load_builtin
-        load_builtin(weights)
+        load_builtin(weights,language='yue')
     elif action == "migrate":
         if not (ROOT/"ready").exists():
             if (ROOT/"offline").is_dir():

@@ -247,6 +247,18 @@ def parse(text):
                     re.sub(r'\s+', '', s).rstrip('。！!')):
         return 'repair_speech', None
     compact=re.sub(r'\s+','',s).rstrip('。！!').upper()
+    scope=rf'(?:第?{INDEX}(?:首|号|段)?|这首歌?|当前歌曲|整场录播|整场|整个录播)'
+    yue=r'(?:用|按|使用)?(?:粤语|廣東話|广东话|粵語)'
+    verb=r'(?:重新转写|转写|重查|重新识曲|重新识别歌名)(?:一下)?'
+    m=re.fullmatch(rf'(?:把|给)?({scope})?{yue}({verb})({scope})?',compact)
+    if m and not (m[1] and m[3]):
+        target=m[1] or m[3] or '这首'
+        if target.startswith('整'):
+            return ('yue_recording',None) if '转写' in m[2] else ('yue_help',None)
+        n=re.fullmatch(rf'第?({INDEX})(?:首|号|段)?',target)
+        return ('yue_transcribe' if '转写' in m[2] else 'yue_retry',ordinal(n[1]) if n else None)
+    if re.search('粤语|广东话|粵語|廣東話',compact) and re.search('转写|重查|重新识曲',compact):
+        return 'yue_help',None
     built = r'(?:已(?:经)?建(?:好|立|立好)?|已有|现有)的?(?:单曲|歌曲)?项目'
     if re.fullmatch(rf'(?:(?:批量|全部|一键)?(?:做|制作|继续做|开始)?{built}的?'
                     rf'|(?:把|给|对)?{built}(?:都|全部|批量)(?:做成|做|制作|进行)?'
@@ -438,6 +450,7 @@ HELP = """导入录播后可以说
 智能精修　·　合并第1、2段　·　撤销智能精修
 帮我挑歌，让我选　·　选第 1、3 首建项目
 06重新识曲　·　第二首重新识别歌名　·　第2首改成《正确歌名》
+第2首用粤语转写　·　用粤语重查这首　·　整场用粤语转写
 重新识别未核实歌名片段
 试听第2首　·　双击候选或说“调整第2首”　·　第2首开头提前2秒　·　撤销调整
 勾选推荐　·　勾选第2、4首　·　清空勾选　·　勾选后发送“建立项目”

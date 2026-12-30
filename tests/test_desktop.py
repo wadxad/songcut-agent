@@ -1338,6 +1338,49 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(w.chat.picker.selected(),[2,4])
             self.assertEqual([n+1 for n,p in enumerate(t['candidates']) if p['song']=='新歌名'],[2,4])
 
+    def test_local_cantonese_scopes_and_recheck(self):
+        from songcut_desktop import song_evidence,autocut
+        w,t,parts=self.dispute()
+        w.cfg['auto_services']=True
+        t['auto_pick']=autocut.pick_token(t)
+        self.submit_wait(w,'候选歌曲')
+        w.chat.picker.restore_selection([4])
+        f=self.folder/'draft.srt'
+        f.write_text('1\n00:15:51,100 --> 00:15:58,600\n測試內容\n',encoding='utf8')
+        with patch.object(self.core,'transcribe',return_value=str(f)) as run:
+            self.assertIn('測試內容',self.submit_wait(w,'02用粤语转写'))
+            self.assertEqual(run.call_args.kwargs,dict(language='yue',span=(950000,1482000)))
+            self.assertFalse(t['transcript'])
+            self.assertEqual(w.chat.picker.selected(),[4])
+            self.submit_wait(w,'99用粤语转写')
+            run.assert_called_once()
+            self.submit_wait(w,'整场用粤语转写')
+            self.assertEqual(run.call_args.kwargs,dict(language='yue',span=None))
+            self.assertEqual(t['transcript'],str(f))
+            self.assertTrue(autocut.awaiting_pick(t))
+            self.assertEqual(t['candidates'],parts)
+        t['transcript_language']='auto'
+        with patch.object(song_evidence,'recheck',return_value=([dict(parts[1],recognition='待核',matches=[])],[])) as lookup:
+            self.submit_wait(w,'第2首用粤语重查')
+            request,indices,groups=lookup.call_args.args[:3]
+            self.assertEqual((indices,groups),([1],[]))
+            self.assertEqual(request['transcript_language'],'yue')
+            self.assertFalse(request['transcript'])
+            self.assertEqual(t['transcript_language'],'auto')
+            self.assertEqual(t['transcript'],str(f))
+
+    def test_local_cantonese_clip_keeps_render(self):
+        w,t=self.rendered_clip()
+        before=t['video'],t['sample'],t['cover']
+        f=self.folder/'clip.srt'
+        f.write_text('1\n00:00:01,000 --> 00:00:03,000\n測試內容\n',encoding='utf8')
+        with patch.object(self.core,'transcribe',return_value=str(f)) as run:
+            self.submit_wait(w,'用粤语转写')
+            self.assertEqual(run.call_args.kwargs,dict(language='yue',span=(10,8000)))
+            self.assertEqual(t['transcript'],str(f))
+            self.assertEqual(t['transcript_language'],'yue')
+            self.assertEqual((t['video'],t['sample'],t['cover']),before)
+
     def test_zero_padded_recheck_only_hits_requested_song(self):
         from songcut_desktop import agent,recognition,title_review,chat_report
         for phrase in ('06重新识曲','06重查','06 重新识别歌名','重新识曲 06','06号重新识曲',

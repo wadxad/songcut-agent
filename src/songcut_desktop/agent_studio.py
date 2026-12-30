@@ -412,6 +412,28 @@ class AgentStudio(PlannerMixin, ToolHost):
             msg = self.status.toolTip() or '已取消，未继续执行。'
         self.chat.append('assistant',msg)
 
+    def cantonese_transcript(self,number=None):
+        t=self.t
+        clip=t['kind']=='clip'
+        span=c.interval(t) if clip else c.interval(t['candidates'][number-1]) if number else None
+        label='当前单曲' if clip else f'第 {number} 首' if number else '整场录播'
+        def done(filename):
+            if self.t is not t or t['locked'] or (clip and span!=c.interval(t)) or (
+                    number and (number>len(t['candidates']) or span!=c.interval(t['candidates'][number-1]))):
+                raise ValueError('项目或切点已变化，未应用转写结果。')
+            rows=c.subtitles(filename)
+            if not number:
+                values=dict(transcript=filename,transcript_language='yue',message='已保存粤语转写。')
+                if not clip and autocut.awaiting_pick(t):
+                    values['auto_pick']=autocut.pick_token(dict(t,**values))
+                self.update_task(**values)
+            detail='单独保存，未替换整场字幕' if number else '已作为本项目转写草稿，原文件保留'
+            preview='\n'.join(f'{c.clock(a)}  {s}' for a,b,s in rows[:6])
+            self.reply=(f'## {label} · 本地粤语转写\n共 {len(rows)} 条，{detail}。歌名和切点未改。\n\n'
+                        f'**前几句 · 待校对**\n{preview}\n\n字幕文件\n{filename}')
+        self.run(label+' · 正在本机用粤语转写…',
+                 lambda report:c.transcribe(t,report,language='yue',span=span),done,cancellable=True)
+
     def retry_titles(self,*,interrupted_only=False):
         root = self.t
         if root['kind']!='recording':
@@ -967,7 +989,16 @@ class AgentStudio(PlannerMixin, ToolHost):
                 return autocut.start_clip(self,preview=True)
             self.reply = '请选择录播或单曲项目。已有成品可发送“投稿预检”。'
             return
+        if action.startswith('yue_'):
+            if action=='yue_recording' and t['kind']=='recording':
+                return self.cantonese_transcript()
+            if action=='yue_transcribe' and t['kind']=='clip' and arg is None:
+                return self.cantonese_transcript()
+            if action not in ('yue_transcribe','yue_retry') or t['kind']!='recording':
+                self.reply='单曲可说「用粤语转写」。录播里可说「第2首用粤语转写」「第2首用粤语重查」或「整场用粤语转写」。'
+                return
         if action in ('adjust_candidate','shift_candidate','edit_current','audition','stop_audition','recheck_current',
+                      'yue_transcribe','yue_retry',
                       'mark_recommended','clear_picks','listen_selected'):
             if action=='edit_current' and t['kind']=='clip':
                 return self.editor(0)
@@ -1005,6 +1036,10 @@ class AgentStudio(PlannerMixin, ToolHost):
             self.focus_number=number
             if picker and number not in picker.visible_numbers:
                 self.picker_flags={}
+            if action=='yue_transcribe':
+                return self.cantonese_transcript(number)
+            if action=='yue_retry':
+                return title_review.review(self,number,'retry','',language='yue')
             if action=='recheck_current':
                 return title_review.review(self,number,'retry','')
             if action=='audition':

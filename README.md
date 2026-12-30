@@ -4,7 +4,11 @@
 
 **Windows x64 · 内置 Python · Apache-2.0**　[下载安装包](https://github.com/wadxad/songcut-agent/releases/latest) · [安装与升级](docs/windows.md) · [桌面图文指南](docs/desktop.md) · [更新记录](CHANGELOG.md)
 
-## v2.0.4 · 识曲失败只跳过当前歌曲
+## v2.0.5 · 本地粤语转写
+
+内置 Whisper Large-v3 Turbo。自动歌切时，中文短段线索不足会尝试用粤语补转。说「38用粤语转写」查看本机转写预览，或说「38用粤语重查」重新核对歌名。整场录播和单曲也能指定粤语。[转写与核验](docs/desktop.md#粤语转写)
+
+### 识曲失败只跳过当前歌曲
 
 整场自动歌切遇到指纹服务临时异常时，会在原采样位置依次等待 3、8、15 秒。重试 3 次仍失败就跳过当前歌曲，继续识别下一首。稍后可以说「补查漏识」，无需重新分段。
 
@@ -90,7 +94,7 @@
 
 ### Windows 安装版自带 Whisper
 
-两版都装好 Whisper Medium，可在本机转写短段、生成 SRT 字幕、校准歌词时间。无需单独配置 Python 或显卡。已有外部 Whisper 的电脑可以沿用原配置。
+两版都装好 Whisper Large-v3 Turbo，可在本机转写短段、生成 SRT 字幕、校准歌词时间。无需单独配置 Python 或显卡。已有外部 Whisper 的电脑可以沿用原配置。
 
 ### 识曲结果交叉核对
 
@@ -128,7 +132,7 @@
 
 ## Windows 快速开始
 
-1. 在 [GitHub Releases](https://github.com/wadxad/songcut-agent/releases/latest) 任选一个 Windows 10 / 11 x64 安装包。**Offline.exe** 约 981 MB，内置运行组件、分段模型和 Whisper，适合新手和网络受限的电脑。**Online.exe** 约 34 MB，首次安装另下载约 947 MB 组件和模型。官方源不可用时自动切换国内镜像。两版都内置 Python、INA 和 CED-Small。
+1. 在 [GitHub Releases](https://github.com/wadxad/songcut-agent/releases/latest) 任选一个 Windows 10 / 11 x64 安装包。**Offline.exe** 约 1,016 MB，内置运行组件、分段模型和 Whisper，适合新手和网络受限的电脑。**Online.exe** 约 34 MB，首次安装另下载约 982 MB 组件和模型。官方源不可用时自动切换国内镜像。两版都内置 Python、INA 和 CED-Small。
 2. 双击 EXE，点「浏览」选择个人专用目录（例如 `D:\SongcutAgent`），目标盘预留至少 4 GB。点击「安装并启动」。以后用桌面快捷方式或目录内的 `SongcutAgent.exe` 打开。设置中的「存储与缓存」可以查看占用和清理缓存。详见[安装、校验和修复](docs/windows.md)。
 3. 点「新建项目」导入录播，发送「主播：你的主播名」并确认。发送 **「自动歌切」**。确认联网识曲后，Agent 分段、查漏、补查待定歌名，列出候选让你试听。勾选后发送「建立项目」，或回复「第 1 首」。确认后依次制作小样和封面。查看[自动歌切流程与确认点](docs/desktop.md#自动歌切)。
 

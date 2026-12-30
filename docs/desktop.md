@@ -189,7 +189,18 @@
 - 自动歌切先用网易云指纹，优先选择歌声清楚的区间。歌名识别栏显示无匹配、超时或服务异常，鼠标指向结果可查看本次采样位置。单独重查时仍会重新采样，不把原来的结果当作新证据。
 - 仍待核时优先用已有字幕。需要本机转写时，Whisper 每首最多处理两个互不重叠的 24 秒窗口。可把短段转写发给 DeepSeek 推断歌名，按候选歌名查询 LRCLIB，在本机比对。证据仍不足时，可以向千问发送最多 24 秒录播原声（可能含说话）识别歌名。补查每首最多追加一次 DeepSeek 和一次千问请求，可能计费。
 - 单一模型的建议只作提示。补查结果需至少两种线索相符，无其他歌名冲突才标为高把握。不同位置识别出多首时，请结合时间检查连唱。
-- Windows 安装版自带 Whisper Medium。使用外部显卡环境时，可在安装目录的 `config/whisper-local.json` 指向本机已安装的 Whisper。填写绝对路径，例如 `{"python":"D:/Whisper/venv/Scripts/python.exe","model":"D:/Whisper/models/medium.pt"}`。只使用可信的本地环境和模型，不会自动下载。此设置用于短段识曲、整场字幕和歌词校时。外部环境缺失或启动失败时，自动尝试内置 CPU 版。
+- Windows 安装版自带 Whisper Large-v3 Turbo。使用外部显卡环境时，可在安装目录的 `config/whisper-local.json` 指向本机已安装的 Whisper。填写绝对路径，例如 `{"python":"D:/Whisper/venv/Scripts/python.exe","model":"D:/Whisper/models/large-v3-turbo.pt"}`。只使用可信的本地环境和模型，不会自动下载。此设置用于短段识曲、整场字幕和歌词校时。外部环境缺失、启动失败或指定粤语时模型缺少粤语标记，会尝试内置 CPU 版。
+
+### 粤语转写
+
+| 对助手说 | 范围和结果 |
+| --- | --- |
+| 38用粤语转写、用粤语转写这首 | 按录播原编号或当前行单独生成 SRT，预览前几句，保留整场字幕及切点 |
+| 38用粤语重查 | 只重查该曲，忽略旧字幕。指纹证据不足时按需用粤语转写，仍按原设置使用联网识曲服务 |
+| 整场用粤语转写 | 将新字幕作为本场转写草稿。沿用原候选，旧字幕文件保留 |
+| 用粤语转写（单曲中） | 只转写本曲，按录播时间保存草稿，供后续对词使用。已校对字幕和成片保持原样 |
+
+转写在本机进行。自动模式生成整场字幕时每分钟重新判断语言，适合国语和粤语混唱。识曲时每个短段单独判断语言。支持粤语的模型在至少 16 秒的中文片段不足两条有效线索时，会将原片段对半分开，用粤语补转一次。只采用有效线索更多的一版。现场伴奏和口音仍可能引起错字或漏字，转写不直接决定歌名或切点。
 
 ## 付费服务免逐次确认
 
@@ -339,7 +350,7 @@
 
 - 入口默认安装 CPU 推理、FFmpeg 和 FFprobe。内置 INA 音乐分段使用 inaSpeechSegmenter 的语音／音乐 CNN 权重，由 ONNX Runtime 在 CPU 上推理。精修时 CED 分析歌声和说话。没有 NVIDIA 显卡时使用 CED-Small。视频编码自动探测 NVENC，不可用时回退 CPU。命令行版的设备参数见[模型说明](usage.md#ced)。
 - 有 CUDA 版 PyTorch 时，在同一个虚拟环境安装 `.[cuda]` 并运行 `songcut-scan --setup --device gpu`，准备 CED-Base。也可用 `SONGCUT_CED_PYTHON` 指向具备 GPU 推理依赖的 Python。设置里「外部项目」和「分段 Python」仅用于兼容外部 INA 分段项目的 TensorFlow GPU 环境和旧草稿，可以留空。
-- Windows 安装版使用多语种 Whisper Medium Q5_0，支持 CPU 离线转写。可在「模型与路径设置」查看转写方式。单曲对词只分析本曲区间，不必等整场转写。
+- Windows 安装版使用多语种 Whisper Large-v3 Turbo Q5_0，支持 CPU 离线转写。可在「模型与路径设置」查看转写方式。单曲对词只分析本曲区间，不必等整场转写。
 - 使用源码版时，双击 `Whisper.cmd` 安装可选的本机 Whisper 和 base 模型。默认先尝试 CUDA，失败后用 CPU。已有模型可配置 `SONGCUT_WHISPER_MODEL` 指向自己信任的本机 Whisper 权重，`SONGCUT_WHISPER_PYTHON` 指向对应 Python。
 - 自动去插话支持本机 CPU 分离，模型首次使用时独立下载，详见[本地模型](quality.md#本地模型)。如另有 Demucs 环境和模型，可用 `SONGCUT_DEMUCS_PYTHON` 指向对应 Python。安装版从 `models\demucs` 读取 `955717e8-8726e21a.th`。
 - 只需要轻量命令行剪片时，双击 `Scan.cmd`。它保留原来的按编号导出流程。

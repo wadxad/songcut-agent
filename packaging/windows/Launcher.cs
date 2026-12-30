@@ -16,12 +16,12 @@ using System.Windows.Forms;
 class Launcher : Form {
 #if OFFLINE
     const string Edition = "离线版";
-    const string HelpText = "内置运行组件、分段模型和 Whisper Medium，安装无需联网。\n请预留 4 GB 空间。安装完成后自动打开 Agent。";
+    const string HelpText = "内置运行组件、分段模型和 Whisper Large-v3 Turbo，安装无需联网。\n请预留 4 GB 空间。安装完成后自动打开 Agent。";
     const string Failure = "离线安装或自检失败。请检查剩余空间并核对安装包的 SHA-256。";
     const bool Offline = true;
 #else
     const string Edition = "在线版";
-    const string HelpText = "首次安装下载约 947 MB，含 Whisper Medium 和运行组件。\n官方源不可用时自动切换国内镜像。请预留 4 GB 空间。";
+    const string HelpText = "首次安装下载约 982 MB，含 Whisper Large-v3 Turbo 和运行组件。\n官方源不可用时自动切换国内镜像。请预留 4 GB 空间。";
     const string Failure = "组件准备或自检失败。请检查网络连接和剩余空间，重新运行可复用已校验的下载。";
     const bool Offline = false;
 #endif

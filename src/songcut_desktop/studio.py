@@ -1371,7 +1371,7 @@ class ToolHost(QMainWindow,Production):
 
     def transcribe(self):
         self.run('正在本机运行 Whisper，长录播可能需要较长时间…',lambda p:c.transcribe(self.t,p),
-                 lambda f:self.update_task(transcript=f,candidates=self.t.get('music',[]),
+                 lambda f:self.update_task(transcript=f,transcript_language='auto',
                                            message='本地转写完成。请检查字幕或使用综合选曲。'),cancellable=True)
 
     def read_draft(self):
@@ -1415,7 +1415,7 @@ class ToolHost(QMainWindow,Production):
                 self.analyze_music(local_only=local_only)
                 return
             def ready(filename):
-                self.update_task(transcript=filename,message='转写完成，已保存本地音乐区间和字幕。')
+                self.update_task(transcript=filename,transcript_language='auto',message='转写完成，已保存本地音乐区间和字幕。')
                 self.analyze_music(local_only=local_only)
             def fallback(error):
                 if '已停止本次操作' in error or self.worker.isInterruptionRequested():return False
@@ -1679,7 +1679,7 @@ class ToolHost(QMainWindow,Production):
         clip=c.task(kind='clip',parent_id=src['id'],number=number,suggested=copy.deepcopy(seg),
                       start=seg['start'],end=seg['end'],song=seg['song'],notes='待核 · '+selection.describe(seg),
                       **c.inherit_credit(seg['song'],seg),
-                      **{k:src[k] for k in ['artist','duration','identity','source','info','transcript'] if k in src})
+                      **{k:src[k] for k in ['artist','duration','identity','source','info','transcript','transcript_language'] if k in src})
 
         performers.apply_profile(clip,self.cfg,defaults=True)
         return clip

@@ -9,4 +9,4 @@ Songcut Agent 源码采用 Apache-2.0，见 Songcut-LICENSE.txt。第三方组�
 - 音乐分段使用 [inaSpeechSegmenter](https://github.com/ina-foss/inaSpeechSegmenter) 的 keras_speech_music_cnn.hdf5，许可见 INA-LICENSE.txt。
 - 歌声分析使用 [mispeech/ced-small](https://huggingface.co/mispeech/ced-small) 的原始 ONNX 权重，Apache-2.0，条款见 Songcut-LICENSE.txt。这两个模型的来源和摘要分别见 app/songcut_agent 下的 ina.py、ced_inference.py 与 scan.py。
 
-- 本机转写使用 [OpenAI Whisper](https://github.com/openai/whisper) 的[多语种 Medium Q5_0 权重](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-medium-q5_0.bin) 和 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) / [ggml](https://github.com/ggml-org/ggml)，许可见 WHISPER-LICENSE.txt。[pywhispercpp](https://github.com/absadiki/pywhispercpp) 的许可随对应 wheel 分发。
+- 本机转写使用 [OpenAI Whisper](https://github.com/openai/whisper) 的[多语种 Large-v3 Turbo Q5_0 权重](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-large-v3-turbo-q5_0.bin) 和 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) / [ggml](https://github.com/ggml-org/ggml)，许可见 WHISPER-LICENSE.txt。[pywhispercpp](https://github.com/absadiki/pywhispercpp) 的许可随对应 wheel 分发。

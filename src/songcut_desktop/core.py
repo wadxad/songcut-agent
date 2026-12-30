@@ -415,9 +415,10 @@ def local_model():
 
 
 def builtin_model():
-    weights=MODELS/'whisper'/'ggml-medium-q5_0.bin'
-    if weights.is_file():
-        return PYTHON,weights
+    for name in ('ggml-large-v3-turbo-q5_0.bin','ggml-medium-q5_0.bin'):
+        weights=MODELS/'whisper'/name
+        if weights.is_file():
+            return PYTHON,weights
 
 
 def whisper_status():
@@ -426,14 +427,21 @@ def whisper_status():
         return '未找到 Whisper，请修复安装'
     builtin=builtin_model()
     if model==builtin:
-        return '内置 Whisper Medium · CPU · 可离线转写'
-    return '本机 Whisper · '+model[1].stem+(' · 内置 Medium 备用' if builtin else '')
+        return '内置 Whisper · '+model[1].stem+' · CPU 离线转写'
+    return '本机 Whisper · '+model[1].stem+(' · 内置 CPU 备用' if builtin else '')
 
 
-def run_whisper(model,audio,output,*,manifest=None,progress=None,timeout=300):
+def run_whisper(model,audio,output,*,manifest=None,progress=None,timeout=300,language='auto',span=None):
+    if language not in ('auto','yue'):
+        raise ValueError('不支持此转写语言。')
     def invoke(pair):
         exe,weights=pair
-        args=[exe,'-I','-B','-X','utf8',Path(__file__).with_name('lyric_worker.py'),audio,weights]
+        args=[exe,'-I','-B','-X','utf8',Path(__file__).with_name('lyric_worker.py')]
+        if language=='yue':
+            args.append('--yue')
+        if span is not None:
+            args.extend(['--span',*span])
+        args.extend([audio,weights])
         if manifest is not None:
             args.append(manifest)
         run([*args,output],progress=progress,timeout=timeout)
@@ -446,11 +454,11 @@ def run_whisper(model,audio,output,*,manifest=None,progress=None,timeout=300):
         if not fallback or model==fallback or output.exists() or '已停止' in str(exc):
             raise
         if progress:
-            progress('本机外部 Whisper 不可用，改用内置 Medium 转写…')
+            progress('本机外部 Whisper 不可用，改用内置 CPU 转写…')
         invoke(fallback)
 
 
-def transcribe(t, progress):
+def transcribe(t, progress, *, language='auto', span=None):
     model=local_model()
     if not model:
         raise ValueError('未找到 Whisper，请修复安装或运行源码版 Whisper.cmd。')
@@ -459,7 +467,7 @@ def transcribe(t, progress):
     folder=HOME/'transcripts'
     folder.mkdir(exist_ok=True,parents=True)
     output=folder/(uuid.uuid4().hex+'.srt')
-    run_whisper(model,t['source'],output,progress=progress)
+    run_whisper(model,t['source'],output,progress=progress,language=language,span=span)
     if not output.is_file() or stamp(t['source'])!=t['identity']:
         raise ValueError('未能取得匹配本录播的字幕。')
     return str(output)

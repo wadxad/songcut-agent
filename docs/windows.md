@@ -8,8 +8,8 @@
 
 | 安装包后缀 | 下载大小 | 安装时的网络要求 |
 | --- | --- | --- |
-| `win-x64-Offline.exe` | 约 981 MB | 无需联网。内置运行组件、INA、CED-Small 与 Whisper Medium，可用 U 盘带到另一台电脑。 |
-| `win-x64-Online.exe` | 约 34 MB | 已内置两个分段模型，首次安装联网下载约 947 MB（运行组件约 408 MB、Whisper 模型约 539 MB），支持国内镜像自动切换。 |
+| `win-x64-Offline.exe` | 约 1,016 MB | 无需联网。内置运行组件、INA、CED-Small 与 Whisper Large-v3 Turbo，可用 U 盘带到另一台电脑。 |
+| `win-x64-Online.exe` | 约 34 MB | 已内置两个分段模型，首次安装联网下载约 982 MB（运行组件约 408 MB、Whisper 模型约 574 MB），支持国内镜像自动切换。 |
 
 1. 双击 EXE，在「安装目录」里输入路径，或点击「浏览」。建议选一个只有你能访问的空文件夹，如 `D:\SongcutAgent`。如果选择了已有文件的文件夹，浏览器会建议使用其下的 `SongcutAgent` 子目录。检查显示的完整路径再继续。
 2. 目标盘至少预留 4 GB，另给项目和成片留足空间。支持 Windows 10 / 11 x64，使用系统的 .NET Framework 4.8。安装器内置独立 Python，不改系统 PATH。请使用本地可写目录，避开系统目录、网络盘、目录链接和过长路径。
@@ -37,7 +37,7 @@ Get-FileHash -Algorithm SHA256 .\Songcut-Agent-*-win-x64-*.exe
 
 当前首选源失败后会排到队尾，后续组件会优先用新的源。进度条上方会显示切换提示，详情保存在安装目录内的 `logs\setup.log`。切换仅影响本次安装，不会修改系统代理或 pip 设置。所有来源都按同一份[依赖清单](../packaging/windows/wheels.lock)核对文件大小和 SHA-256。
 
-两个安装包都内置 INA 和 CED-Small。离线版还内置 Whisper Medium 多语种量化模型。在线版安装时从 [Hugging Face](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-medium-q5_0.bin) 下载，失败后切换 HF-Mirror。安装器按 [setup_runtime.py](../packaging/windows/setup_runtime.py) 中固定的大小与 SHA-256 校验。验证通过后会加载模型自检。
+两个安装包都内置 INA 和 CED-Small。离线版还内置 Whisper Large-v3 Turbo 多语种量化模型。在线版安装时从 [Hugging Face](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-large-v3-turbo-q5_0.bin) 下载，失败后切换 HF-Mirror。安装器按 [setup_runtime.py](../packaging/windows/setup_runtime.py) 中固定的大小与 SHA-256 校验。验证通过后会加载模型自检。
 
 两版安装后均可离线转写。Whisper 提供文字和时间线索，识别歌名还需要历史记录、指纹或其他证据。Agent「检查更新」仍连接 GitHub Releases，首次按需联网识曲会从 npm 下载指纹编码器。
 
@@ -49,8 +49,8 @@ Get-FileHash -Algorithm SHA256 .\Songcut-Agent-*-win-x64-*.exe
 - **排查安装日志**　在选定目录里打开 `logs\setup.log`。对外反馈前请遮盖用户名、目录等个人信息。
 
 ```powershell
-.\Songcut-Agent-2.0.4-win-x64-Online.exe --repair
-.\Songcut-Agent-2.0.4-win-x64-Offline.exe --repair
+.\Songcut-Agent-2.0.5-win-x64-Online.exe --repair
+.\Songcut-Agent-2.0.5-win-x64-Offline.exe --repair
 ```
 
 ## 下载到哪里了
@@ -60,7 +60,7 @@ Get-FileHash -Algorithm SHA256 .\Songcut-Agent-*-win-x64-*.exe
 | 子目录 | 保存内容 |
 | --- | --- |
 | `runtime` | 独立 Python、界面、FFmpeg、推理组件及程序代码 |
-| `models` | INA、CED-Small 和 `whisper/ggml-medium-q5_0.bin` 等本地模型 |
+| `models` | INA、CED-Small 和 `whisper/ggml-large-v3-turbo-q5_0.bin` 等本地模型 |
 | `projects` | 项目、对话、工作流状态、MCP 请求和本机转写字幕 |
 | `config` | 设置、Windows 当前用户加密的密钥、投稿浏览器资料 |
 | `cache` | `downloads` 中的依赖包、`temp` 中的临时文件、分段和歌词分析结果 |

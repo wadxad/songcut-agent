@@ -326,6 +326,7 @@ def direction(ms):
 def analyze(t,length,report,need_words):
     # Store only word positions and vocal activity. Discard decoded tracks after analysis.
     model=c.local_model() if need_words else None
+    language=t.get('transcript_language','auto')
     separate=sound.SEPARATOR.is_file() and sound.WEIGHT.is_file()
     transcribe=model is not None
     if not (separate or transcribe):return [],[]
@@ -367,12 +368,12 @@ def analyze(t,length,report,need_words):
             wave=base/'mono.wav'
             result=base/'times.json'
             extract(wave,16000,1)
-            c.run_whisper(model,wave,result,progress=report)
+            c.run_whisper(model,wave,result,progress=report,language=language)
             return json.loads(result.read_text(encoding='utf8'))
         timed,spans=[],[]
         if transcribe:
             report('在本机识别本曲的逐词时间…')
-            timed=cached('words-'+hashlib.sha256(str(model[1]).encode()).hexdigest()[:12],words)
+            timed=cached('words-'+hashlib.sha256(f'{model[1]}:{language}'.encode()).hexdigest()[:12],words)
         if separate:
             report('正在定位本场人声的起唱和停顿…')
             spans=cached('phrases',vocals)

@@ -146,7 +146,7 @@ def follow_up(host, text):
     return 'title_target',(focus[1],*request[1:])
 
 
-def review(host, number, intent, title):
+def review(host, number, intent, title, *, language='auto'):
     root=host.t
     if intent=='missing':
         host.reply='要核对哪一首？请告诉我候选编号，比如“第二首重新识别歌名”或“第2首改成《正确歌名》”。'
@@ -243,7 +243,7 @@ def review(host, number, intent, title):
     selection.ensure_source(root)
     tools=recognition.fingerprint_tools(host.cfg)
     try:
-        rows=c.subtitles(root['transcript']) if root['transcript'] else []
+        rows=c.subtitles(root['transcript']) if root['transcript'] and language=='auto' else []
     except (ValueError,OSError):
         rows=[]
     groups=selection.evidence([seg],rows,context_ms=0)
@@ -255,6 +255,10 @@ def review(host, number, intent, title):
         host.reply=label+'\n可用的识曲线索不足，未检查其他歌曲。'+instructions
         return
     notes=[label,'只复核这一段，忽略上次命中次数。']
+    lookup=root
+    if language=='yue':
+        lookup=dict(root,transcript='',transcript_language='yue')
+        notes.append('指纹不足时用粤语转写实唱，不复用旧字幕。')
     if song_evidence.deep_ready():notes.append(song_evidence.CREDIT_NOTICE)
     if fallback:
         notes.append(song_evidence.NOTICE)
@@ -333,4 +337,4 @@ def review(host, number, intent, title):
         host.reply='\n'.join(report+[f'保留原歌名。听出歌名后，直接说“第{number}首改成《正确歌名》”。'])
 
     host.run(f'只重查第 {number} 首…',lambda progress:song_evidence.recheck(
-        root,[number-1],groups,host.cfg,progress,deep,tools,focused=True),done,cancellable=True)
+        lookup,[number-1],groups,host.cfg,progress,deep,tools,focused=True),done,cancellable=True)
