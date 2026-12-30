@@ -179,6 +179,8 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
                     actions += ['查看分镜','补画分镜']
                 if t['video_mode']==c.STAGE:
                     actions.append('生成背景')
+                    if stage.method(t)==stage.BOX and not t.get('video') and not t.get('clip_proposal'):
+                        actions.append('AI 重新取景')
                 if t.get('sample') and Path(t['sample']).is_file():
                     actions.append('播放小样')
                 if t['parent_id']:

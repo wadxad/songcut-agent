@@ -3251,7 +3251,7 @@ class DesktopTests(unittest.TestCase):
             layout=scenes.Layout(t,self.folder,360,640,[],[.8],[.4],None)
             self.assertEqual(layout.compose(None,60,None,None).shape,(640,360,3))
 
-    def test_caption_failure_keeps_stage_sample_then_realigns(self):
+    def test_caption_failure_uses_live_and_restores_stage_after_realign(self):
         from songcut_desktop import auto_lyrics,agenda,stage,songbook,render_history,next_steps,sound
         w,t=self.review_song()
         bg=self.folder/'bg.png'
@@ -3266,11 +3266,11 @@ class DesktopTests(unittest.TestCase):
             msg=self.submit_wait(w,'确认制作')
             self.assertIn('无歌词小样',msg,w.chat.history.recent(t['id'])[-3:])
             self.assertFalse(agenda.read(w,t['id'])['todo'])
-            self.assertEqual(t['video_mode'],self.core.STAGE)
+            self.assertEqual(t['video_mode'],self.core.LIVE)
             self.assertEqual(t['cover'],cover)
             self.assertFalse(t['subtitle'])
             self.assertFalse(stage.needs_lyrics(t))
-            self.assertTrue(stage.needs_lyrics(dict(t,end=t['end']-1)))
+            self.assertFalse(songbook.restore_mode(dict(t,end=t['end']-1)))
             self.assertTrue(stage.needs_lyrics(dict(t,burn=True)))
             self.assertTrue(stage.needs_lyrics(dict(t,video_mode=self.core.CONCERT)))
             sample=Path(t['sample'])
@@ -3284,6 +3284,7 @@ class DesktopTests(unittest.TestCase):
             align.return_value=(auto_lyrics.Match('本地同曲',result),'')
             self.submit_wait(w,'自动对词')
             self.assertTrue(songbook.available(t))
+            self.assertEqual(t['video_mode'],self.core.STAGE)
             self.assertTrue(stage.needs_lyrics(t))
             self.assertNotEqual(key,render_history.signature(t))
             self.assertFalse(t.get('sample'))
@@ -3301,8 +3302,47 @@ class DesktopTests(unittest.TestCase):
             self.assertIn('无歌词小样',msg)
             self.assertEqual(align.call_count,3)
             self.assertEqual(render.call_count,3)
-            self.assertTrue(all(songbook.uncaptioned(item) for item in clips[1:]))
+            self.assertTrue(all(songbook.uncaptioned(item) and item['video_mode']==self.core.LIVE for item in clips[1:]))
             self.assertFalse(agenda.read(w,root['id'])['todo'])
+
+    def test_auto_frame_consensus_and_manual_override(self):
+        from songcut_desktop import auto_frame,stage
+        self.assertGreaterEqual(len(auto_frame.detectors()),1)
+        a=(.63,.4,.39,10)
+        b=(.19,.43,.38,9)
+        votes=[[a],[a],[b],[a],[],[a],[a]]
+        left,top,right,bottom=auto_frame.stable_box(votes)
+        self.assertAlmostEqual((left+right)/2,.63)
+        self.assertTrue(0<=top<.4<bottom<=1)
+        self.assertIsNone(auto_frame.stable_box([[a,b]]*7))
+        self.assertIsNone(auto_frame.stable_box([[a]]+[[]]*6))
+        w,t=self.review_song()
+        t.update(video_mode=self.core.STAGE,frame_box=[.12,0,.68,.82])
+        with patch.object(stage,'framing_preview') as read:
+            self.assertIsNone(auto_frame.choose(t,lambda _:None))
+            read.assert_not_called()
+
+    def test_auto_frame_agent_reframe_preserves_old_preview(self):
+        from songcut_desktop import auto_frame,stage,sound,songbook
+        w,t=self.review_song()
+        bg=self.folder/'bg.png'
+        self.core.Image.new('RGB',(640,360),'navy').save(bg)
+        t.update(video_mode=self.core.STAGE,stage_scene=str(bg),sound=sound.RAW,
+                 sample=t['source'],frame_box=[.5,0,.94,.88],auto_speech=False)
+        t['lyric_fallback']=songbook.preview_key(t)
+        w.load()
+        box=[.32,0,.96,.75]
+        with patch.object(auto_frame,'choose',return_value=box) as choose,patch.object(w,'open_file'):
+            self.submit_wait(w,'AI 重新取景')
+            self.assertTrue(choose.call_args.kwargs['force'])
+        self.assertEqual(stage.frame_box(t),box)
+        self.assertEqual(t['frame_auto'],auto_frame.scope(t))
+        self.assertEqual(t['render_history'][0]['sample'],t['source'])
+        self.assertNotEqual(t['sample'],t['source'])
+        self.assertTrue(Path(t['sample']).is_file())
+        with patch.object(stage,'framing_preview') as read:
+            self.assertIsNone(auto_frame.choose(t,lambda _:None))
+            read.assert_not_called()
 
     def test_all_preview_modes_on_cpu(self):
         from songcut_desktop import stage,sound,video_encoder

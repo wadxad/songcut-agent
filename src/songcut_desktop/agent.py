@@ -237,6 +237,8 @@ def parse(text):
     s = re.sub(r'^(?:请帮我|麻烦帮我|请|帮我)\s*', '', text.strip(), count=1)
     if s.rstrip('。！!') in ACTIONS:
         return ACTIONS[s.rstrip('。！!')], None
+    if re.fullmatch(r'(?:用)?(?:AI|智能|自动)?(?:重新|调整|校正|修正)?(?:人物)?取景(?:一下)?|(?:人物|主播|人脸)(?:取景)?(?:歪了|偏了|居中|没居中)',re.sub(r'\s+','',s).rstrip('。！!'),re.I):
+        return 'reframe',None
     if s.rstrip('。！!') in ('添加主播','新建主播'):
         return 'people','new'
     if re.fullmatch(r'(?:原唱|主播|演唱者|歌名|标题)(?:是|叫)?(?:谁|什么)[？?]?', s):

@@ -94,11 +94,12 @@ def build():
         with archive("pip.whl",PIP) as source:
             for name in source.namelist():
                 out.writestr("tools/"+name,source.read(name))
-        # Only package tracked application modules and the one public SVG.
+        # Explicit asset allowlist. Never include project art or screenshots.
         files=subprocess.check_output(["git","ls-files","-z","src/songcut_agent","src/songcut_desktop"],
                                       cwd=ROOT).decode().split("\0")
         for path in files:
-            if path.endswith(".py") or path=="src/songcut_desktop/assets/down.svg":
+            if path.endswith(".py") or path in ("src/songcut_desktop/assets/down.svg",
+                                                "src/songcut_desktop/assets/lbpcascade_animeface.xml"):
                 out.write(ROOT/path,"app/"+path.removeprefix("src/"))
         for name in ("setup_runtime.py","maintenance.py","wheels.lock","THIRD_PARTY.md","INA-LICENSE.txt","WHISPER-LICENSE.txt"):
             out.write(HERE/name,name)

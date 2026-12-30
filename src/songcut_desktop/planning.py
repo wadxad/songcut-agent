@@ -245,7 +245,7 @@ class PlannerMixin:
                     self.chat.append('assistant',f'《{self.t["song"]}》有 {count} 张图片。点缩略图查看，选中后说「这张调亮一点」。')
             self.reply = {'ask':'需要你确认 · ', 'finish':'规划助手 · ', 'limit':''}[name] + step.message
             if name=='finish' and self.clip_creation and songbook.uncaptioned(self.t):
-                self.reply='**无歌词小样已就绪**。保留原画面方案。可播放小样，或说「自动对词」重新校准。'
+                self.reply='**无歌词小样已就绪** · '+self.t['video_mode']+'。可播放小样，或说「自动对词」重新校准。'
             if self.automatic_plan and name=='finish' and self.auto_queue:
                 from . import autocut
                 self.chat.append('assistant',self.reply)
@@ -356,9 +356,13 @@ class PlannerMixin:
                     and not t.get('burn') and not t.get('sample') and t['video_mode']!=c.LIVE):
                 # Only a completed, inconclusive alignment permits this path. Cancellation,
                 # tool errors, stale inputs and existing subtitle files are never bypassed.
-                t['lyric_fallback']=songbook.preview_key(t)
+                from . import agenda
+                songbook.fallback_to_live(t)
                 self.persist()
-                self.chat.append('assistant',detail+'\n\n**继续制作无歌词小样**，保留当前画面和封面。')
+                self.load()
+                if not self.project_batch:
+                    agenda.save(self,t['id'],dict(kind='sample',todo=agenda.sample_key(t)))
+                self.chat.append('assistant',detail+'\n\n**自动改用直播原画 · 无歌词**，保留封面，不再补画正片背景或分镜。')
                 self.next_plan({'未执行':'review_lyrics','原因':'时间轴不可靠，改做无歌词小样'})
                 return True
             self.plan_loop = None

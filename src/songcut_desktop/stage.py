@@ -50,8 +50,17 @@ def frame_box(t):
     raise ValueError('人物框无效，请点「调整取景」重新框选。')
 
 
-def remember_framing(t):
-    if method(t)==BOX:t.update(frame_box=frame_box(t),stage_method=BOX)
+def remember_framing(t,path):
+    if method(t)!=BOX:return
+    import json
+    from . import auto_frame
+    try:
+        meta=json.loads((Path(path).parent/'工程'/'合成参数.json').read_text(encoding='utf8'))
+        if meta.get('auto_frame')==auto_frame.scope(t) and meta.get('frame_box'):
+            t.update(frame_box=frame_box(meta),frame_auto=meta['auto_frame'],stage_method=BOX)
+            return
+    except (ValueError,OSError):pass
+    t.update(frame_box=frame_box(t),stage_method=BOX)
 
 
 def guide(t):
@@ -62,7 +71,7 @@ def guide(t):
     return c.video_guide(t['artist'],t['video_mode'])
 
 
-def compose_box(frame,bg,key=None,level=0,shade=None,portrait=False,*,box):
+def compose_box(frame,bg,key=None,level=0,shade=None,portrait=False,*,box,captions=True):
     """Clip inward at each edge. The source window never follows the background zoom."""
     import cv2 as cv
     fh,fw=frame.shape[:2]
@@ -70,8 +79,8 @@ def compose_box(frame,bg,key=None,level=0,shade=None,portrait=False,*,box):
     crop=frame[ceil(t*fh):floor(b*fh),ceil(l*fw):floor(r*fw)]
     ch,cw=crop.shape[:2]
     h,w=bg.shape[:2]
-    top,bottom=(.055,.77) if h>w else (.036,.84)
-    scale=min(.92*w/cw,(bottom-top)*h/ch)
+    top,bottom=((.055,.77) if h>w else (.036,.84)) if captions else (.075,.925)
+    scale=min((.92 if captions or h>w else .68)*w/cw,(bottom-top)*h/ch)
     sw,sh=round(cw*scale),round(ch*scale)
     x,y=(w-sw)//2,round(((top+bottom)*h-sh)/2)
     edge=max(1,round(min(w,h)*.003))
@@ -91,7 +100,7 @@ def read_background(path,w,h):
         return np.array(c.ImageOps.fit(c.ImageOps.exif_transpose(im).convert('RGB'),(w,h)))[:,:,::-1].copy()
 
 
-def framing_preview(t,position):
+def framing_preview(t,position,*,background=True):
     import numpy as np
     if c.stamp(t['source'])!=t['identity']:raise ValueError('录播已改变，请重新导入。')
     pos=max(t['start'],min(position,t['end']-150))
@@ -101,7 +110,7 @@ def framing_preview(t,position):
     if data.returncode or len(data.stdout)!=1280*720*3:
         raise ValueError('读取录播画面失败。请检查源文件，或在进度条上换个位置再试。')
     w,h=(360,640) if t.get('portrait') else (640,360)
-    bg=read_background(scene(t),w,h) if Path(scene(t)).is_file() else None
+    bg=read_background(scene(t),w,h) if background and Path(scene(t)).is_file() else None
     return np.frombuffer(data.stdout,dtype='uint8').reshape(720,1280,3),bg,pos
 
 
@@ -285,7 +294,7 @@ def validate(t,*,check_lyrics=True):
             raise ValueError('这是整场录播转写，请先找歌词或校对后另存单曲字幕。')
 
 
-def render(t,cfg,progress,preview=None):
+def render(t,cfg,progress,preview=None,*,reframe=False):
     from . import speech_edit
     try:
         import cv2 as cv
@@ -296,6 +305,16 @@ def render(t,cfg,progress,preview=None):
     a,b=t['start'],t['end']
     if not 0<=a<b<=t['duration'] or b-a<500:raise ValueError('请核对切点，片段须长于半秒。')
     if c.stamp(t['source'])!=t['identity']:raise ValueError('录播已改变，请重新导入。')
+    if method(t)==BOX:
+        from . import auto_frame
+        found=auto_frame.choose(t,progress,force=reframe)
+        if found:
+            t=dict(t,frame_box=found,frame_auto=auto_frame.scope(t))
+        elif reframe:
+            raise ValueError('多帧未能稳定定位同一人物，已保留原取景和小样。')
+        elif not t.get('frame_box') or t.get('frame_auto') and t['frame_auto']!=auto_frame.scope(t):
+            progress('人物位置不确定，使用宽取景保留上下文。')
+            t=dict(t,frame_box=[0,0,1,1],frame_auto=auto_frame.scope(t))
     burn=needs_lyrics(t)
     rows=lyrics(t) if burn else []
     if burn and not rows:raise ValueError('没有可用歌词，请检查字幕。')
@@ -340,7 +359,7 @@ def render(t,cfg,progress,preview=None):
     layout=scenes.Layout(t,work,w,h,rows,env,attack,bg)
     key=method(t)
     box=frame_box(t) if key==BOX else None
-    blend=partial(compose_box,box=box) if box else composite
+    blend=partial(compose_box,box=box,captions=burn) if box else composite
     target=folder/(name+(' - 带声小样.mp4' if sample else '.mkv'))
     temp=work/('render'+target.suffix)
     fps=30
@@ -436,7 +455,7 @@ def render(t,cfg,progress,preview=None):
         (work/'合成参数.json').write_text(c.encode(dict(source=t['source'],start=a+offset,end=a+offset+body,
             intro=intro.info() if intro else None,output_duration=duration,
             matte=key,frame_box=box,background=scene(t),subtitle=t.get('subtitle') if burn else '',lyric_origin=t.get('lyric_origin','') if burn else '',offset=t.get('lyric_offset',0),
-            framing=layout.marks,encoder=encoder,recording_video=use_recording,mode=t['video_mode'],portrait=bool(t.get('portrait')),audio=sound.choice(t))),encoding='utf-8')
+            framing=layout.marks,auto_frame=t.get('frame_auto'),encoder=encoder,recording_video=use_recording,mode=t['video_mode'],portrait=bool(t.get('portrait')),audio=sound.choice(t))),encoding='utf-8')
         temp.rename(target)
     except BrokenPipeError as e:
         raise ValueError('编码失败，请检查 '+str(work/'ffmpeg.log')) from e

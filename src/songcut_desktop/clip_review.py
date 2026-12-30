@@ -125,7 +125,7 @@ def text(t):
     if stage.needs_lyrics(view) and not direction.has_lyrics(view):
         steps.append('自动对词')
         if not view.get('subtitle') and not view.get('burn'):
-            lines.append('**歌词待校准**　对词失败时保留画面，先做无歌词小样。')
+            lines.append('**歌词待校准**　先查同步歌词并对轨。失败时改用无歌词直播原画，保留封面，不补画分镜或正片背景。')
     elif not stage.needs_lyrics(view) and mode!=c.LIVE:
         lines[2]=stage.guide(view)
         lines.append('**无歌词小样**　上次未能可靠对齐。可在制作后说「自动对词」重试。')

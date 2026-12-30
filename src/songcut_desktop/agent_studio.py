@@ -369,6 +369,8 @@ class AgentStudio(PlannerMixin, ToolHost):
             msg = agent.summary(t)
         if not msg and action == 'check' and t.get('check'):
             msg = agent.materials(t,self.cfg)+'\n> 核对无误后，可以说「上传并填稿」。最后由你在 B 站发布。'
+        if not msg and action=='reframe' and t.get('sample') and t['sample']!=self.previous_sample:
+            msg='**已重新取景** · 本机多帧定位人物，正片会沿用这个取景框。原小样保留在历史版本。'
         if not msg and action == 'sample' and t.get('sample') and t['sample']!=self.previous_sample:
             msg = '已生成带声小样。\n'+t['sample']
             if t.get('intro_enabled'):
@@ -1130,6 +1132,15 @@ class AgentStudio(PlannerMixin, ToolHost):
             self.reply = '请先从录播里选一首歌。\n'+agent.candidates(t)
             return
         if t['kind']=='clip':
+            if action=='reframe':
+                from . import stage as framing_stage
+                if t.get('video') or t.get('check') or t.get('clip_proposal') or framing_stage.method(t)!=framing_stage.BOX:
+                    self.reply='请在已确认、尚未导出的常规歌切中使用「AI 重新取景」。原项目保留。'
+                    return
+                if framing_stage.needs_lyrics(t) and not direction.has_lyrics(t):
+                    self.reply='请先「自动对词」或完成自动歌切，再重新取景。'
+                    return
+                return self.render_sample(reframe=True)
             if action=='restore_mode':
                 if t['video_mode']==arg and (t.get('video') or t.get('sample')):
                     self.reply='已在使用'+arg+'。'

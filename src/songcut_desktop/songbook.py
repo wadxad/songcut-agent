@@ -56,7 +56,26 @@ def preview_key(t):
 
 def uncaptioned(t):
     return bool(t.get('lyric_fallback') and not t.get('subtitle') and not t.get('burn')
-                and t['video_mode']!=c.LIVE and t['lyric_fallback']==preview_key(t))
+                and t['lyric_fallback']==preview_key(t))
+
+
+def fallback_to_live(t):
+    """Save the requested layout so a later successful alignment can restore it."""
+    from . import agent_direction as direction
+    previous=direction.current(t)
+    t['lyric_return']=dict(mode=t['video_mode'],plan=previous)
+    t['video_mode']=c.LIVE
+    t['lyric_fallback']=preview_key(t)
+    t['agent_direction']=dict(scope=direction.scope(t),reason='歌词时间轴未通过校验，自动改用无歌词直播原画。',
+                              story=[],cover=previous.get('cover',''),cover_style=previous.get('cover_style'))
+
+
+def restore_mode(t):
+    saved=t.get('lyric_return') or {}
+    if (uncaptioned(t) and t['video_mode']==c.LIVE and saved.get('mode') in c.VIDEO_GUIDES
+            and saved['mode']!=c.LIVE):
+        return dict(video_mode=saved['mode'],agent_direction=saved.get('plan',{}))
+    return {}
 
 
 def available(t):

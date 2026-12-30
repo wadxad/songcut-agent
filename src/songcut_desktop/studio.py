@@ -1137,7 +1137,7 @@ class ToolHost(QMainWindow,Production):
             self.srt_label.setText(origin+extra if t['subtitle']
                                    else '歌词待校准 · 当前不叠加歌词' if songbook.uncaptioned(t)
                                    else '点「自动对词」，自动找词并跟着人声对齐' if stage.needs_lyrics(t) else '原画不烧字幕')
-            self.srt_label.setToolTip(t['subtitle'] or '先找本地同曲字幕，再查 LRCLIB，实唱不匹配时尝试网易云音乐。')
+            self.srt_label.setToolTip(t['subtitle'] or '先查询 LRCLIB 和网易云音乐的同步歌词，再按实唱校准时间轴。')
             self.lyric_edit.setVisible(bool(t['subtitle']))
             self.restore_lyrics.setVisible(bool(t.get('previous_lyrics')))
             self.srt_nudge.setVisible(bool(t['subtitle']))
@@ -1761,8 +1761,8 @@ class ToolHost(QMainWindow,Production):
                     self.say('已取消，取景保持不变。')
                     return
                 box=dlg.source.box
-                if box!=t.get('frame_box'):
-                    self.stage_change(frame_box=box)
+                if box!=t.get('frame_box') or t.get('frame_auto'):
+                    self.stage_change(frame_box=box,frame_auto=None)
                 self.say('已保存本曲取景。'+('可生成带声小样查看完整效果。' if data[1] is not None else '请再选择一张背景。'))
             finally:dlg.deleteLater()
         self.run('正在读取取景画面…',lambda p:stage.framing_preview(t,pos),show)
@@ -1923,7 +1923,7 @@ class ToolHost(QMainWindow,Production):
         self.stage_change(**changes)
         self.say('已恢复上一版歌词，点「试听调整」检查。')
 
-    def render_sample(self):
+    def render_sample(self,*,reframe=False):
         if not self.times():return
         t=self.t
         if not t['artist']:return self.warn('请选择或添加主播。')
@@ -1934,7 +1934,7 @@ class ToolHost(QMainWindow,Production):
         except Exception as e:return self.warn(str(e))
         def done(path):
             render_history.remember(t)
-            stage.remember_framing(t)
+            stage.remember_framing(t,path)
             t.update(sample=path,intro_preview=highlight.sample_details(path),
                      message='已生成无歌词小样。可说「自动对词」重新校准。' if songbook.uncaptioned(t)
                      else '已生成带声小样。检查取景、字幕和声音，再导出正片。')
@@ -1944,7 +1944,7 @@ class ToolHost(QMainWindow,Production):
             self.say(t['message'])
             if not getattr(self,'auto_batch',False):
                 self.open_file('sample')
-        self.run('正在制作带声小样…',lambda p:stage.render(t,self.cfg,p,pos),done,cancellable=True)
+        self.run('正在制作带声小样…',lambda p:stage.render(t,self.cfg,p,pos,**({'reframe':True} if reframe else {})),done,cancellable=True)
 
     def export(self):
         if not self.times():return
@@ -1969,7 +1969,7 @@ class ToolHost(QMainWindow,Production):
         if not t.get('sample'):description+='\n还没有生成小样，建议先核对。'
         if not ask(self,'确认导出',f"{c.byline(t)}  ·  {c.clip_name(t)}  ·  {mode}\n{c.clock(t['start'])} — {c.clock(t['end'])}\n{description}\n确认导出？"):return
         def done(path):
-            stage.remember_framing(t)
+            stage.remember_framing(t,path)
             self.invalidate()
             self.update_task(video=path,rendered_mode=mode,folder=str(Path(path).parent),state='待预检',message='已导出并解码检查。请播放成片复核音画。')
             self.tab(1)

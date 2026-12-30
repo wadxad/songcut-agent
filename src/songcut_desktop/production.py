@@ -193,7 +193,7 @@ class Production:
             for t,path,error in results:
                 if path:
                     render_history.remember(t)
-                    stage.remember_framing(t)
+                    stage.remember_framing(t,path)
                     if sample:t.update(sample=path,intro_preview=highlight.sample_details(path),message='小样已就绪，请在单曲页播放核对。')
                     else:
                         t.pop('check',None)
@@ -330,59 +330,53 @@ class Production:
             self.reply='已有成片或预检资料，已保留现有歌词和成片。'
             self.say(self.reply)
             return
-        if not current and not fresh:
-            saved=songbook.confirmed(t,self.tasks)
-            if saved:
-                self.stage_change(**saved,lyric_review=[],previous_lyrics=songbook.previous(t))
-                self.say('已复用同一录播、切点和歌曲的校准歌词。')
-                if resume:resume()
-                return
+        current=current and not fresh
+        if not current and not c.auto_services(self) and not ask(self,'查询同步歌词',
+                '允许向 LRCLIB 和网易云音乐查询歌名、原唱、专辑与时长？音频和转写留在本机。'):
+            self.reply='已取消在线找词，未改动原歌词。'
+            self.say(self.reply)
+            return
         request=copy.deepcopy(t)
-        tasks=[copy.deepcopy(v) for v in self.tasks if v is not t and v.get('subtitle')]
-        root=cover_design.project_dir(t)
         def state(item):
             return (songbook.preview_key(item),item.get('burn'),item.get('subtitle'),
                     item.get('lyric_offset'),item.get('transcript'),item.get('source'),
                     item.get('sample'),item.get('video'),item.get('check'))
         original=songbook.previous(request)
-        def start(online,remote_only=False):
-            def work(report):
-                result=auto_lyrics.choose(request,root,tasks,report,online=online,
-                                          current=current,remote_only=remote_only)
-                report('已核对歌词版本和时间范围。')
-                return result
-            def done(value):
-                if (self.t is not t or t['locked'] or self.loading or state(t)!=state(request)
-                        or original!=songbook.previous(t) or c.stamp(t['source'])!=request['identity']):
-                    raise ValueError('歌曲、切点或文件已变更，未应用本次歌词。')
-                if self.worker.isInterruptionRequested() or (getattr(self,'plan_loop',None) and self.plan_cancelled):
-                    raise ValueError('已停止自动对词，原歌词已保留。')
-                match,reason=value
-                if not match:
-                    if not current and not online:
-                        if ask(self,'查询同步歌词','本地未匹配。允许向 LRCLIB 和网易云音乐查询歌名、原唱、专辑与时长？音频和转写留在本机。'):
-                            return start(True,True)
-                        self.reply='已取消在线找词，未改动原歌词。'
-                    else:
-                        self.lyrics_pending=True
-                        self.reply=f"《{t['song']}》歌词待核。"+reason+' 已保留项目和已有素材。'
-                        if songbook.uncaptioned(t):
-                            self.reply+=' 当前仍为无歌词版本。'
-                    self.say(self.reply)
-                    return
-                result=match.result
-                path=songbook.store(t,result.rows,self.cfg)
-                values=songbook.reviewed(t,path,match.origin+' · 自动校准')
-                values.update(lyric_review=result.review,lyric_fallback=None)
-                self.stage_change(**values)
-                msg=f"《{t['song']}》已保存 {len(result.rows)} 句歌词。{match.origin}，{result.detail}。"
-                if result.review:
-                    msg+=f'\n{len(result.review)} 句建议试听，已在「试听调整」中标黄。'
-                self.say(msg)
-                if resume:resume()
-                else:self.reply=msg
-            self.run('正在自动匹配歌词和演唱时间…',work,done,cancellable=True)
-        start(c.auto_services(self))
+        def work(report):
+            result=auto_lyrics.choose(request,report,online=not current,current=current)
+            report('已核对歌词版本和时间范围。')
+            return result
+        def done(value):
+            if (self.t is not t or t['locked'] or self.loading or state(t)!=state(request)
+                    or original!=songbook.previous(t) or c.stamp(t['source'])!=request['identity']):
+                raise ValueError('歌曲、切点或文件已变更，未应用本次歌词。')
+            if self.worker.isInterruptionRequested() or (getattr(self,'plan_loop',None) and self.plan_cancelled):
+                raise ValueError('已停止自动对词，原歌词已保留。')
+            match,reason=value
+            if not match:
+                self.lyrics_pending=True
+                self.reply=f"《{t['song']}》歌词待核。"+reason+' 已保留项目和已有素材。'
+                if songbook.uncaptioned(t):
+                    self.reply+=' 当前仍为无歌词版本。'
+                self.say(self.reply)
+                return
+            result=match.result
+            path=songbook.store(t,result.rows,self.cfg)
+            values=songbook.reviewed(t,path,match.origin+' · 自动校准')
+            restore=songbook.restore_mode(t)
+            values.update(lyric_review=result.review,lyric_fallback=None,lyric_return=None,**restore)
+            self.stage_change(**values)
+            msg=f"《{t['song']}》已保存 {len(result.rows)} 句歌词。{match.origin}，{result.detail}。"
+            if restore:
+                self.load()
+                msg+=' 已恢复「'+t['video_mode']+'」，可重新制作小样。'
+            if result.review:
+                msg+=f'\n{len(result.review)} 句建议试听，已在「试听调整」中标黄。'
+            self.say(msg)
+            if resume:resume()
+            else:self.reply=msg
+        self.run('正在自动匹配歌词和演唱时间…',work,done,cancellable=True)
+
 
     def edit_lyrics(self,rows=None,*,origin='',resume=None,detail='',review=None,calibrated=False,audition=False):
         t=self.t
