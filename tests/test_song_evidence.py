@@ -263,6 +263,30 @@ class EvidenceTests(unittest.TestCase):
         self.assertFalse(r.interrupted(result[0]))
         self.assertTrue(any('已恢复' in s for s in issues))
 
+    def test_automatic_retry_countdown_cancel_and_limits(self):
+        from urllib.error import HTTPError
+        r=self.e.rec
+        for error in [HTTPError('test',403,'denied',{},None),
+                      HTTPError('test',429,'busy',{'Retry-After':'90'},None),
+                      ValueError('指纹提取失败'),ValueError('已停止')]:
+            with patch.object(r,'fingerprint',side_effect=error) as fp, \
+                 patch.object(r.time,'sleep',side_effect=AssertionError('unexpected sleep')):
+                with self.assertRaises(type(error)):
+                    r.LookupSession().health.lookup('source',0,True,self.fail,{})
+                self.assertEqual(fp.call_count,1)
+        messages=[]
+        def cancel(s):
+            messages.append(s)
+            if '正在重试' in s:raise ValueError('已停止')
+        with patch.object(r,'fingerprint',side_effect=HTTPError('test',429,'busy',{'Retry-After':'12'},None)) as fp, \
+             patch.object(r.time,'sleep') as wait:
+            with self.assertRaisesRegex(ValueError,'已停止'):
+                r.LookupSession().health.lookup('source',0,True,cancel,{})
+            self.assertEqual(fp.call_count,1)
+            self.assertEqual(wait.call_count,12)
+            self.assertIn('12 秒',messages[0])
+            self.assertIn('1/3',messages[0])
+
     def test_conflicting_fingerprints_and_known_titles_skip_all_services(self):
         e=self.e
         items=[dict(self.s,song='确认曲目',recognition='已有资料'),

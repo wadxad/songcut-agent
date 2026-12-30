@@ -4,9 +4,9 @@
 
 **Windows x64 · 内置 Python · Apache-2.0**　[下载安装包](https://github.com/wadxad/songcut-agent/releases/latest) · [安装与升级](docs/windows.md) · [桌面图文指南](docs/desktop.md) · [更新记录](CHANGELOG.md)
 
-## v2.0.2 · 自动补查中断的识曲
+## v2.0.3 · 自动歌切延迟重试
 
-整场自动歌切遇到指纹服务短暂异常时，会稍后自动补查。已有歌单可以直接说「补查漏识」，无需重新分段。
+整场自动歌切遇到指纹服务异常时，会在原采样位置依次等待 3、8、15 秒，最多重试 3 次。已有歌单可以直接说「补查漏识」，无需重新分段。
 
 ### 识曲分歧自动补查
 

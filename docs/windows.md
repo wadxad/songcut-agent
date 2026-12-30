@@ -49,8 +49,8 @@ Get-FileHash -Algorithm SHA256 .\Songcut-Agent-*-win-x64-*.exe
 - **排查安装日志**　在选定目录里打开 `logs\setup.log`。对外反馈前请遮盖用户名、目录等个人信息。
 
 ```powershell
-.\Songcut-Agent-2.0.2-win-x64-Online.exe --repair
-.\Songcut-Agent-2.0.2-win-x64-Offline.exe --repair
+.\Songcut-Agent-2.0.3-win-x64-Online.exe --repair
+.\Songcut-Agent-2.0.3-win-x64-Offline.exe --repair
 ```
 
 ## 下载到哪里了

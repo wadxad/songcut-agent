@@ -374,8 +374,10 @@ def interruption_report(parts):
 
 
 class ProbeHealth:
-    """One bounded retry budget per authorized job, including its second pass."""
-    def __init__(self):
+    """Auto-cut retries the same probe. Other lookups keep their job-wide cooldown."""
+    def __init__(self,*,automatic=False):
+        self.automatic=automatic
+        self.delays=(3,8,15) if automatic else (3,8)
         self.failures=0
         self.waits=0
         self.delay=0
@@ -393,27 +395,44 @@ class ProbeHealth:
                 self.stopped=True
             else:
                 self.delay=max(8,int(after or 0))
-        if self.paused and self.waits>=2:
+        if self.paused and self.waits>=len(self.delays):
             self.stopped=True
 
     @property
     def paused(self):
-        return self.failures>=2 or bool(self.delay)
+        return self.failures>=(1 if self.automatic else 2) or bool(self.delay)
 
     def ready(self,progress):
         if self.stopped:return False
         if self.paused:
-            seconds=max(self.delay,(3,8)[self.waits])
+            seconds=max(self.delay,self.delays[self.waits])
             self.waits+=1
+            action=f'重试原采样点（{self.waits}/{len(self.delays)}）' if self.automatic else '自动补查'
             for left in range(seconds,0,-1):
-                progress(f'指纹识曲暂时中断，{left} 秒后自动补查…')
+                progress(f'指纹识曲暂时中断，{left} 秒后{action}…')
                 time.sleep(1)
             self.delay=0
+            # Check cancellation again after the final tick, before sending.
+            if self.automatic:progress('正在'+action+'…')
         return True
 
-    def success(self):
-        if self.failures:self.recovered+=1
-        self.failures=0
+    def lookup(self,source,start,tools,progress,entry):
+        while True:
+            try:
+                hit=fingerprint(source,start,tools)
+            except (ValueError,OSError,IndexError) as exc:
+                if '已停止' in str(exc):raise
+                if self.automatic and ('提取' in str(exc) or '采样过短' in str(exc)):
+                    self.failures=self.waits=0
+                    raise
+                self.failed(exc)
+                if not self.automatic or not self.ready(progress):raise
+                entry['retries']=self.waits
+                continue
+            if self.failures:self.recovered+=1
+            self.failures=0
+            if self.automatic:self.waits=0
+            return hit
 
 
 class LookupSession:
@@ -422,7 +441,7 @@ class LookupSession:
         self.samples = {}
         self.logs = {}
         self.lyrics = {}
-        self.health = ProbeHealth()
+        self.health = ProbeHealth(automatic=True)
 
     def remaining(self, seg, starts, retry):
         used = self.samples.setdefault(c.interval(seg), {})
@@ -549,7 +568,7 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
         log=session.logs.setdefault(c.interval(seg),[]) if session else []
         used=session.samples.setdefault(c.interval(seg),{}) if session else {}
         hits=[v for v in used.values() if v]
-        if not tools or health.stopped or (session and not recheck and health.paused):
+        if not tools or health.stopped:
             seg['probe_note']='指纹工具不可用' if not tools else PAUSED
             if log:seg.update(probe_log=log,probe_count=len(log))
             if hits:seg['matches']=hits
@@ -583,23 +602,24 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
             seg['probe_count']+=1
             if session:
                 used[start]=None
+            entry=dict(at=start,status='无匹配',extra=extra)
             try:
-                hit=fingerprint(root['source'],start,tools)
-                health.success()
+                hit=health.lookup(root['source'],start,tools,progress,entry)
             except (ValueError,OSError,IndexError) as exc:
                 if '已停止' in str(exc):raise
-                health.failed(exc)
                 status=('指纹提取失败' if '提取' in str(exc) or '采样过短' in str(exc) else
                         '请求超时' if isinstance(exc,TimeoutError) else '指纹服务异常')
                 if getattr(exc,'code',None):
                     status+=f' HTTP {exc.code}'
-                log.append(dict(at=start,status=status,extra=extra))
+                if entry.get('retries'):
+                    status+=f" · 已重试 {entry['retries']} 次"
+                entry['status']=status
+                log.append(entry)
                 issues.append(f'{c.clock(start)} · {status}')
                 retry_here=(recheck and (session or missed)) or (not session and len(targets)>1)
                 if retry_here and not health.stopped and status!='指纹提取失败':
                     continue
                 break
-            entry=dict(at=start,status='无匹配',extra=extra)
             log.append(entry)
             if hit and selection.clean_title(hit['song']):
                 hit=dict(hit,at=start)
