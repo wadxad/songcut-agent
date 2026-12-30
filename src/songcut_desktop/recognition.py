@@ -116,23 +116,109 @@ def song_key(title):
     return normalized(base_title(title))
 
 
-def different_songs(part):
-    """Return two ordered runs of non-overlapping matches. Never infer legacy offsets."""
+PROBE_NOTICE='每段常规最多 5 处，单点异名或交错命中时最多补查 2 处。'
+
+
+def independent_hits(part):
     hits=sorted((h for h in part.get('matches',()) if type(h.get('at')) is int
                  and part['start']<=h['at']<=part['end']-12000 and selection.clean_title(h.get('song'))),
                 key=lambda h:h['at'])
-    runs=[]
     last=part['start']-12000
     for hit in hits:
-        key=song_key(hit['song'])
-        if not key or hit['at']<last+12000:
+        if not song_key(hit['song']) or hit['at']<last+12000:
             continue
+        last=hit['at']
+        yield hit
+
+
+def different_songs(part):
+    """Only repeated, ordered evidence on BOTH sides can justify a split."""
+    runs=[]
+    for hit in independent_hits(part):
+        key=song_key(hit['song'])
         if not runs or song_key(runs[-1][0]['song'])!=key:
             runs.append([])
         runs[-1].append(hit)
-        last=hit['at']
-    if len(runs)==2 and sum(map(len,runs))>=3:
+    if len(runs)==2 and min(map(len,runs))>=2:
         return runs
+
+
+def singleton(hits):
+    counts=Counter(song_key(h['song']) for h in hits)
+    if len(counts)==2 and min(counts.values())==1 and max(counts.values())>=2:
+        return next(h for h in hits if counts[song_key(h['song'])]==1)
+
+
+def interleaved(hits):
+    keys=[song_key(h['song']) for h in sorted(hits,key=lambda h:h['at'])]
+    return len(set(keys))==2 and sum(x!=y for x,y in zip(keys,keys[1:]))>=2
+
+
+def nearby_starts(part,hits,log):
+    """Check the minority hit locally, without reusing any audio, including misses."""
+    odd=singleton(hits)
+    if any(v.get('extra') for v in log) or not (odd or interleaved(hits)):
+        return []
+    a,b=c.interval(part)
+    used=[v['at'] for v in log]
+    events=part.get('ced',{})
+    speech=[*part.get('speech',()),*events.get('speech',()),*events.get('overlap',())]
+    if odd:
+        at=odd['at']
+        points=[at+sign*d for sign in (-1,1) for d in range(12000,36001,500)]
+    else:
+        points=range(a,b-11999,1000)
+    picks=[]
+    for _ in range(2):
+        options=[]
+        for p in points:
+            gap=min(abs(p-q) for q in used+picks)
+            if not a<=p<=b-12000 or gap<12000:continue
+            talk=sum(max(0,min(p+12000,y)-max(p,x)) for x,y in speech)
+            if talk<6000:
+                options.append(((abs(p-at) if odd else -gap)+talk*2,p))
+        if not options:break
+        picks.append(min(options)[1])
+    return picks
+
+
+def resolve_singleton(part,verified):
+    """Retain the dissenting result in the audit log, never as artist evidence."""
+    hits=list(independent_hits(part))
+    odd=singleton(hits)
+    if not odd or len(hits)!=len(part['matches']) or odd in (hits[0],hits[-1]):
+        return
+    initial=[v for v in part['probe_log'] if v.get('song') and not v.get('extra')]
+    if not initial or not min(v['at'] for v in initial)<odd['at']<max(v['at'] for v in initial):
+        return
+    main=song_key(hits[0]['song'])
+    if set(verified)-{main}:
+        return
+    a,b=c.interval(part)
+    if hits[0]['at']>a+(b-a)//3 or hits[-1]['at']+12000<b-(b-a)//3:
+        return
+    log=part['probe_log']
+    supported=any(v.get('extra') and song_key(v.get('song',''))==main
+                  and abs(v['at']-odd['at'])<=36000 for v in log)
+    if not ((supported and len(hits)>=5) or (main in verified and len(hits)>=4)):
+        return
+    entry=next(v for v in log if v['at']==odd['at'])
+    entry['status']='疑似误识'
+    part['matches']=[h for h in hits if h is not odd]
+    part['title_detail']=(f"{c.clock(odd['at']).split('.')[0]}《{odd['song']}》仅 1 处，疑似误识。"
+                          +('附近补查支持主歌名' if supported else '歌词支持主歌名'))
+    return main
+
+
+def vote_summary(part):
+    log=part.get('probe_log',[])
+    hits=[v for v in log if v.get('song')] or part.get('matches',[])
+    counts=Counter(song_key(h['song']) for h in hits)
+    if len(counts)<2:return ''
+    labels={song_key(h['song']):h['song'] for h in hits}
+    text='、'.join(f'《{labels[k]}》{n} 处' for k,n in counts.most_common())
+    extra=sum(bool(v.get('extra')) for v in log)
+    return '命中分布 · '+text+(f'（含补查 {extra} 处）' if extra else '')
 
 
 def lyric_matches(lines,lyrics):
@@ -387,15 +473,21 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
         used=session.samples.setdefault(c.interval(seg),{}) if session else {}
         hits=[v for v in used.values() if v]
         lines=blocks.get(i,{}).get('lines',[])
-        if session and seg['end']-seg['start']>=180000:
+        if not focused and (session or recheck) and seg['end']-seg['start']>=180000:
             starts=performance_starts(seg,lines)
         else:
             starts=spread_starts(items[i],lines) if focused else sample_starts(seg,lines,retry=recheck)
         if session:
             starts=session.remaining(seg,starts,recheck)
         seg['probe_count']=len(used)
-        for j,start in enumerate(starts,1):
-            label='换位置复核' if recheck or j>3 else '指纹识曲'
+        def probes():
+            for p in starts:
+                yield p,False
+            if not session or recheck:
+                for p in nearby_starts(seg,hits,log):
+                    yield p,True
+        for j,(start,extra) in enumerate(probes(),1):
+            label='异名附近补查' if extra else ('换位置复核' if recheck or j>3 else '指纹识曲')
             progress(f'网易云{label} {n}/{len(targets)} · 第 {j} 个采样点')
             seg['probe_count']+=1
             if session:
@@ -410,17 +502,19 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
                         '请求超时' if isinstance(exc,TimeoutError) else '指纹服务异常')
                 if getattr(exc,'code',None):
                     status+=f' HTTP {exc.code}'
-                log.append(dict(at=start,status=status))
+                log.append(dict(at=start,status=status,extra=extra))
                 issues.append(f'{c.clock(start)} · {status}')
                 break
-            log.append(dict(at=start,status='命中' if hit else '无匹配'))
+            entry=dict(at=start,status='无匹配',extra=extra)
+            log.append(entry)
             if hit and selection.clean_title(hit['song']):
-                if focused or session:hit=dict(hit,at=start)
+                hit=dict(hit,at=start)
+                entry.update(status='命中',song=hit['song'])
                 hits.append(hit)
                 if session:
                     used[start]=hit
-            if not focused and len(hits)>=2 and len({normalized(v['song']) for v in hits})==1:
-                if recheck or not seg['song'] or normalized(seg['song'])==normalized(hits[0]['song']):
+            if not focused and len(hits)>=2 and len({song_key(v['song']) for v in hits})==1:
+                if recheck or not seg['song'] or song_key(seg['song'])==song_key(hits[0]['song']):
                     break
         if not used and not starts:seg['probe_note']='没有独立的 12 秒采样区间'
         if hits:seg['matches']=hits
@@ -461,25 +555,36 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
             continue
         hits=seg.get('matches',[])
         guess=proposals.get(i,{})
-        counts=Counter(normalized(m['song']) for m in hits)
-        names=[s for s in (seg['song'],guess.get('song'),*(m['song'] for m in hits)) if s]
-        choices={normalized(s):s for s in reversed(names)}
+        counts=Counter(song_key(m['song']) for m in hits)
+        ranked=Counter(m['song'] for m in hits).most_common()
+        names=[s for s in (seg['song'],*(title for title,_ in ranked),guess.get('song')) if s]
+        choices={song_key(s):s for s in reversed(names)}
         lines=[v[2] for v in blocks.get(i,{}).get('lines',[]) if seg['start']<=v[0]<seg['end']]
         scores={}
         for k,title in choices.items():
             if len(lines)<2 or lyric_errors>=2:continue
             progress(f'歌词库交叉核对 {n}/{len(checks)} · {title}')
-            if k not in cache:
-                try:cache[k]=lyrics_for(title)
+            cache_key=normalized(title)
+            if cache_key not in cache:
+                try:cache[cache_key]=lyrics_for(title)
                 except (ValueError,requests.RequestException):
                     lyric_errors+=1
-                    cache[k]=[]
+                    cache[cache_key]=[]
                     if '歌词库部分查询失败' not in issues:issues.append('歌词库部分查询失败')
-            scores[k]=max((lyric_matches(lines,row['plainLyrics']) for row in cache[k]
+            scores[k]=max((lyric_matches(lines,row['plainLyrics']) for row in cache[cache_key]
                            if isinstance(row.get('plainLyrics'),str)),default=0)
         verified=[k for k,v in scores.items() if v>=2]
+        if len(counts)>1:
+            winner=resolve_singleton(seg,verified)
+            if not winner:
+                seg['recognition']='待核 · '+('疑似连唱' if different_songs(seg) else '歌名有分歧')
+                seg['title_detail']=vote_summary(seg)
+                if verified:
+                    seg['title_detail']+=' · 已有歌词线索仍有分歧'
+                continue
+            counts=Counter({winner:counts[winner]})
         agreed=[k for k,v in counts.items() if v>=2]
-        pick=normalized(seg['song'])
+        pick=song_key(seg['song'])
         if recheck or pick:
             # Never let a previous guess count as new evidence. Conflicts stay pending.
             strong_names=set(verified+agreed)
@@ -487,7 +592,7 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
                 seg['recognition']='待核 · '+(' / '.join(choices.values()) or '暂无线索')
                 continue
             pick=next(iter(strong_names))
-            if normalized(seg['song'])!=pick:
+            if song_key(seg['song'])!=pick:
                 if not recheck and pick not in verified:
                     seg['recognition']='待核 · 歌名与指纹冲突 · '+' / '.join(choices.values())
                     continue
@@ -497,7 +602,7 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
             elif not verified and len(choices)==1 and (agreed or guess):pick=next(iter(choices))
         if pick:
             seg['song']=choices[pick]
-            if not seg.get('original') and normalized(guess.get('song',''))==pick:
+            if not seg.get('original') and song_key(guess.get('song',''))==pick:
                 seg.update(c.inherit_credit(guess['song'],guess))
             sources=[]
             if scores.get(pick,0)>=2:sources.append('歌词吻合')
@@ -515,8 +620,8 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
 
 def diagnostics(part):
     log=part.get('probe_log',[])
-    counts=Counter(entry['status'] for entry in log if entry['status']!='命中')
+    counts=Counter(entry['status'] for entry in log if entry['status'] not in ('命中','疑似误识'))
     detail='、'.join(f'{status} {n} 次' for status,n in counts.items())
     names={song_key(h['song']) for h in part.get('matches',[])}
-    reason='不同位置歌名冲突' if len(names)>1 else ''
+    reason='不同位置歌名冲突' if len(names)>1 and not part.get('title_detail','').startswith('命中分布 · ') else ''
     return ' · '.join(filter(None,[part.get('probe_note'),detail,reason,part.get('title_detail')]))

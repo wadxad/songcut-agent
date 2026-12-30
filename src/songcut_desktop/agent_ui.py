@@ -358,7 +358,9 @@ class SongReview(QFrame):
         checked = f'已换位置复核，共 {probes} 处' if probes>3 else ''
         self.set_row('recognition','歌名识别','  ·  '.join(filter(None,(part.get('recognition'),checked,recognition.diagnostics(part)))))
         log=part.get('probe_log',[])
-        self.rows['recognition'][1].setToolTip('\n'.join(f"{c.clock(v['at'])}  {v['status']}" for v in log))
+        self.rows['recognition'][1].setToolTip('\n'.join(
+            f"{c.clock(v['at'])}  {'补查 · ' if v.get('extra') else ''}{v['status']}  {v.get('song','')}"
+            for v in sorted(log,key=lambda entry:entry['at'])))
         self.set_row('cut','切点调整',cut_review.detail(part))
 
 

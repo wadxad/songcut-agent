@@ -101,18 +101,15 @@ def split_performance(part, source, pauses, frames):
     gaps=[(x,y) for x,y in pauses if lo<=x<y<=hi]
     talks=[(x,y) for x,y in [*part.get('speech',()),*events.get('speech',())]
            if lo<=x<y<=hi and y-x>=2000]
-    strong=min(map(len,runs))>=2
     if gaps:
         x,y=max(gaps,key=lambda span:span[1]-span[0])
-        if not strong and y-x<1500 and not talks:
-            return
         point=(x+y)//2
         why='停顿'
-    elif talks and strong:
+    elif talks:
         x,y=max(talks,key=lambda span:span[1]-span[0])
         point=(x+y)//2
         why='说话区间'
-    elif strong:
+    else:
         point=cut_review.sound_change(source,lo,hi)
         why='音色变化'
         if point is None:
@@ -123,27 +120,23 @@ def split_performance(part, source, pauses, frames):
             x,y=max(rests,key=lambda span:span[1]-span[0])
             point=(x+y)//2
             why='歌声间隔'
-    else:
-        return
     result=[]
     for (start,end),hits in zip(((a,point),(point,b)),runs):
         hits=[h for h in hits if start<=h['at'] and h['at']+12000<=end]
-        if not hits:
+        if len(hits)<2:
             return
         name=hits[0]['song']
-        status='高把握' if len(hits)>=2 else '待核'
         item=dict(start=start,end=end,origin=part.get('origin','INA 音乐分段'),song=name,
                   matches=hits,probe_count=len(hits),raw_span=[a,b],verdict='待核',
                   integrity='待核',talk='待核',
-                  recognition=f'{status} · 指纹命中 {len(hits)} 次',
+                  recognition=f'高把握 · 指纹命中 {len(hits)} 次',
                   refinement='连唱拆分 · 不同歌名指纹与'+why,
                   reason='同一音乐段识别出两首歌，已拆分，请试听交界处。',
                   speech=[[max(start,x),min(end,y)] for x,y in part.get('speech',()) if x<end and y>start])
         if frames:
             item['ced']=ced.describe(frames,start,end)
         result.append(item)
-    if sum(s['probe_count'] for s in result)>=3:
-        return result
+    return result
 
 
 class AutoRun(polish.QualityRun):
@@ -218,7 +211,7 @@ class AutoRun(polish.QualityRun):
             self.deep = bool(self.deep and groups)
             notes = [f"共 {len(parts)} 段候选，其中 {len(targets)} 段可识曲。补查待核歌名和疑似混入多首歌的长段。"]
             if self.tools:
-                notes.append("向网易云发送本地音频指纹，每段初查和补查合计最多 5 个采样点。首次使用会下载指纹工具。")
+                notes.append("向网易云发送本地音频指纹，"+recognition.PROBE_NOTICE+"首次使用会下载指纹工具。")
             if groups:
                 notes.append("按歌名向 LRCLIB 查询歌词，在本机与字幕比对。")
             if self.deep:
@@ -327,6 +320,8 @@ class AutoRun(polish.QualityRun):
                 self.logs.append(f"自动拆分 · {left.get('song') or '前一首'}结束 {c.clock(left['end'])}，"
                                  f"{right.get('song') or '后一首'}开始 {c.clock(right['start'])}。")
         summary = self.summary()
+        summary+=''.join(f"\n异名复核 · {i:02} {p.get('song') or '待核'} · {votes} · {p.get('recognition','')}"
+                         for i,p in enumerate(parts,1) if (votes:=recognition.vote_summary(p)))
         known=[p for p in parts if recognition.title_verified(p)]
         if known:
             summary+=f"\n**原唱**　已填 {sum(bool(p.get('original')) for p in known)} / {len(known)} 首已确认歌名"

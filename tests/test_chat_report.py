@@ -3,6 +3,15 @@ from songcut_desktop.chat_report import report, render
 
 
 class ReportTests(unittest.TestCase):
+    def test_old_disagreement_keeps_the_original_record_and_reports_votes(self):
+        raw=('第 38 首 · 区间 · 待识曲\n仅复核第 38 首，本次采样 5 处。\n'
+             +''.join(f'02:2{i}:00  ·  《{name}》\n' for i,name in enumerate('甲乙甲甲甲'))
+             +'不同位置命中了不同歌曲，切点未变。')
+        summary=report(raw)
+        self.assertIn('《甲》4 处、《乙》1 处',summary.markdown)
+        self.assertIn('38重新识曲',summary.markdown)
+        self.assertEqual(summary.sections[0][1],raw)
+
     def test_legacy_final_splits_and_alerts(self):
         original = ("候选 26 段，歌名待核 4 段。仍需试听 26 段。有 21 段存在插话线索。\n"
                     "精修首尾 3 段 · 拆分连唱 7 处\n"

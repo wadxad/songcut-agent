@@ -142,6 +142,85 @@ class EvidenceTests(unittest.TestCase):
             if name=='别的歌':self.assertIn('冲突',part['title_detail'])
             if not name:self.assertIn('仅千问',part['title_detail'])
 
+    def dispute(self,answers,*,lyrics=None):
+        r=self.e.rec
+        starts=[144000,164000,224000,268000,297000]
+        groups=[[dict(id=0,lines=[[144000,145000,'模拟文本第一项'],[160000,162000,'模拟文本第二项']])]] if lyrics else []
+        def reference(title):
+            return [dict(plainLyrics='模拟文本第一项\n模拟文本第二项')] if title==lyrics else []
+        hits=[dict(song=s,artist=s+'版本') if isinstance(s,str) else s for s in answers]
+        with patch.object(r,'spread_starts',return_value=starts), \
+             patch.object(r,'lyrics_for',side_effect=reference), \
+             patch.object(r,'fingerprint',side_effect=hits) as fp:
+            parts,issues=r.retry_titles(self.root,[0],groups,{},lambda _:None,False,True,focused=True)
+        times=sorted(call.args[1] for call in fp.call_args_list)
+        self.assertLessEqual(len(times),7)
+        self.assertTrue(all(120000<=p<=308000 for p in times))
+        self.assertTrue(all(y-x>=12000 for x,y in zip(times,times[1:])))
+        return parts[0],issues
+
+    def test_isolated_hit_needs_local_support_and_preserves_audit(self):
+        r=self.e.rec
+        part,issues=self.dispute(['甲','乙','甲 (Live)','甲','甲','甲','甲'])
+        self.assertFalse(issues)
+        self.assertEqual(part['song'],'甲')
+        self.assertEqual(part['probe_count'],7)
+        self.assertTrue(r.title_verified(part))
+        self.assertEqual(part['probe_log'][1]['status'],'疑似误识')
+        self.assertIn('《乙》1 处',r.vote_summary(part))
+        self.assertTrue(self.e.needs_credit(part))
+        self.assertNotIn('乙版本',[h['artist'] for h in part['matches']])
+        self.assertEqual(self.s['song'],'')
+
+    def test_conflict_misses_repeated_dissent_service_error_and_lyrics(self):
+        base=['甲','乙','甲','甲','甲']
+        for extra in ([None,None],['乙','甲'],['甲','丙'],[TimeoutError()]):
+            with self.subTest(extra=extra):
+                part,_=self.dispute(base+extra)
+                self.assertFalse(self.e.rec.title_verified(part))
+                self.assertFalse(part['song'])
+                self.assertIsNone(self.e.rec.different_songs(part))
+        part,_=self.dispute(base+['甲','甲'],lyrics='乙')
+        self.assertFalse(self.e.rec.title_verified(part))
+        part,_=self.dispute(base+[None,None],lyrics='甲')
+        self.assertTrue(self.e.rec.title_verified(part))
+
+    def test_edge_hit_never_discarded_as_internal_noise(self):
+        part,_=self.dispute(['甲','甲','甲','甲','乙','甲','甲'])
+        self.assertFalse(self.e.rec.title_verified(part))
+        self.assertIsNone(self.e.rec.different_songs(part))
+        self.assertFalse(self.e.rec.nearby_starts(part,part['matches'],part['probe_log']))
+
+    def test_alternating_hits_require_two_halves_without_cloud_audio(self):
+        e=self.e
+        part,_=self.dispute(['甲','乙','甲','乙',None,'丙','乙'])
+        self.assertEqual(part['probe_count'],7)
+        self.assertFalse(e.rec.title_verified(part))
+        points=e.dispute_windows(part)
+        self.assertEqual(len(points),2)
+        first,last=[x for x,y in points]
+        rows={points[0]:[[first,first+2000,'模拟文本第一项'],[first+3000,first+4000,'测试样本第二句']],
+              points[1]:[[last,last+3000,'第三段数据仅作验证']]}
+        ref=[dict(plainLyrics='模拟文本第一项\n测试样本第二句\n第三段数据仅作验证')]
+        with patch.object(e,'local_model',return_value=('exe','model')), \
+             patch.object(e,'transcribe',return_value=rows), \
+             patch.object(e,'audio_guess',side_effect=AssertionError('no audio upload')), \
+             patch.object(e,'transcript_guess',side_effect=AssertionError('no transcript upload')):
+            e.recover(self.root,[part],{},lambda _:None,cache={'甲':ref,'乙':ref,'丙':[]})
+            self.assertFalse(e.rec.title_verified(part))
+            e.recover(self.root,[part],{},lambda _:None,cache={'甲':ref,'乙':[],'丙':[]})
+        self.assertEqual(part['song'],'甲')
+        self.assertTrue(e.rec.title_verified(part))
+        self.assertEqual(len(part['matches']),2)
+        self.assertIn('前后两段',part['title_detail'])
+        self.assertIn('《乙》3 处',e.rec.vote_summary(part))
+
+    def test_ordered_pairs_do_not_trigger_local_dispute_or_more_probes(self):
+        part,_=self.dispute(['甲','甲','乙','乙','乙'])
+        self.assertEqual(part['probe_count'],5)
+        self.assertFalse(self.e.dispute_windows(part))
+        self.assertTrue(self.e.rec.different_songs(part))
+
     def test_service_errors_and_empty_hits_are_distinct(self):
         e=self.e
         with patch.object(e.rec,'fingerprint',side_effect=[None,TimeoutError()]):

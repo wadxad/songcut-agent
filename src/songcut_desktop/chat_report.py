@@ -1,5 +1,6 @@
 """Read-only presentation of assistant replies, including older saved reports."""
 from dataclasses import dataclass
+from collections import Counter
 from html import escape
 import re
 
@@ -107,9 +108,17 @@ def report(text):
             elif outcome.startswith('新线索指向'):
                 body.append('**'+outcome.removeprefix('新线索指向')+'**')
             elif outcome.startswith('不同位置命中了'):
-                body.append('**不同位置识别出不同歌名**，请展开核对。')
+                body.append('**'+next((s for s in lines if s.startswith(('疑似连唱 · ','异名待核 · '))),
+                                      '不同位置识别出不同歌名，请展开核对。')+'**')
+                if not any(s.startswith('命中分布 · ') for s in lines):
+                    # Old reports have timestamps but no supplementary probes or verdict.
+                    hits=Counter(m[1] for s in lines if (m:=re.fullmatch(r'\d+:\d\d:\d\d\s*·\s*《(.+?)》',s)))
+                    if len(hits)>1:
+                        body.append('上次命中 · '+'、'.join(f'《{k}》{v} 处' for k,v in hits.most_common()))
+                        body.append(f'> 可说「{number}重新识曲」补查，旧记录未重新采样。')
             else:
                 body.append('**证据不足，暂时无法确认歌名。**')
+            body.extend(s for s in lines if s.startswith(('命中分布 · ','实唱核对 · ')) or '仅 1 处，疑似误识' in s)
             status=next((s for s in lines if '已确认为《' in s),None)
             body.append('> '+('歌名已更新' if status else '已保留原记录')+f'　·　采样 {samples} 处　·　切点未改')
             body.extend(line for line in lines if line.startswith('原唱 · '))
@@ -161,6 +170,9 @@ def report(text):
     body = ["## " + title + ("　·　已保存" if automatic else ""),
             f"候选 {count}　·　已核实 {count-pending}　·　待核 {pending}"]
     body.extend(line for line in lines if line.startswith('**原唱**　已填 '))
+    disputes=[s for s in lines if s.startswith('异名复核 · ')]
+    if disputes:
+        body.append(f'> 已复核 {len(disputes)} 段异名，展开处理记录查看各歌名命中次数。')
     if pending and "待核歌名" in picks:
         ids = picks["待核歌名"].split("、")
         suffix = ' 等' if len(ids)<pending or len(ids)>8 else ''

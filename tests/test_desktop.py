@@ -1390,6 +1390,21 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(autocut.awaiting_pick(t))
         self.assertEqual(w.store.load()[1][0]["candidates"][1]["song"],"新歌名")
 
+    def test_single_title_outlier_summary_and_decline(self):
+        from songcut_desktop import recognition,title_review,chat_report
+        w,t,parts=self.dispute()
+        w.cfg['auto_services']=True
+        with patch.object(title_review,'ask',return_value=False) as consent, \
+             patch.object(recognition,'fingerprint',side_effect=[
+                dict(song=s,artist='') for s in '甲乙甲甲甲甲甲']) as fp:
+            answer=self.submit_wait(w,'第4首重新识曲')
+        self.assertEqual(fp.call_count,7)
+        consent.assert_called_once()
+        self.assertEqual(t['candidates'],parts)
+        summary=chat_report.report(answer).markdown
+        for detail in ('《甲》6 处','《乙》1 处','补查 2 处','疑似误识','已保留原记录'):
+            self.assertIn(detail,summary)
+
     def test_conflicting_fingerprints_then_local_correction(self):
         from songcut_desktop import recognition,title_review
         w,t,parts=self.dispute()

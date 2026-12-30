@@ -221,7 +221,7 @@ class QualityRun:
                        if not q.intersects(q.span(t["candidates"][i]),self.fixed)]
             tools = recognition.fingerprint_tools(self.cfg)
             if targets and tools and (c.auto_services(self.host) or ask(self.host,"确认联网补查",
-                    f"待核 {len(targets)} 段。向网易云发送每段最多 5 个本地指纹，有字幕时向 LRCLIB 查询候选名。"
+                    f"待核 {len(targets)} 段。向网易云发送本地指纹，{recognition.PROBE_NOTICE}有字幕时向 LRCLIB 查询候选名。"
                     "首次使用会下载指纹工具。不发送原声和字幕。"+(song_evidence.CREDIT_NOTICE if song_evidence.deep_ready() else "")+"继续？")):
                 def work(report):
                     groups = selection.evidence([t["candidates"][i] for i in targets],self.rows,context_ms=0)

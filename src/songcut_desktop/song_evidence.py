@@ -199,18 +199,86 @@ def audio_guess(root,window,cfg,report):
     return clean(result['song'])
 
 
+def dispute_windows(part):
+    """Only examine current, interspersed evidence. Preserve potential medley boundaries."""
+    hits=list(rec.independent_hits(part))
+    if (not part.get('probe_log') or len(hits)<4 or len(hits)!=len(part['matches'])
+            or len({rec.song_key(h['song']) for h in hits})>3 or rec.different_songs(part)):
+        return []
+    keys=[rec.song_key(h['song']) for h in hits]
+    if not any(k in keys[:i-1] and k!=keys[i-1] for i,k in enumerate(keys) if i>=2):
+        return []
+    a,b=c.interval(part)
+    windows=[]
+    for x,y in ((a,(a+b)//2),((a+b)//2,b)):
+        points=excerpts(dict(part,start=x,end=y))
+        if not points:return []
+        windows.append(points[0])
+    return windows
+
+
+def check_dispute(part,windows,rows,cache,report):
+    """No cloud audio or transcript guesses. Require distinct lyrics in both halves."""
+    halves=[[s for x,y,s in rows if a<=x<y<=b and selection.usable_text(s)] for a,b in windows]
+    if not all(halves) or len(set(halves[0]+halves[1]))<3:
+        return '前后两段有效转写不足，保留待核'
+    hits=part['matches']
+    names={rec.song_key(h['song']):rec.base_title(h['song']) for h in hits}
+    support=[]
+    for key,title in names.items():
+        report('在本地核对前后两段实唱 · '+title)
+        try:
+            if key not in cache:cache[key]=rec.lyrics_for(title)
+        except (OSError,ValueError,requests.RequestException) as exc:
+            if '已停止' in str(exc):raise
+            return '歌词库查询失败，保留待核'
+        for row in cache[key]:
+            lyrics=row.get('plainLyrics')
+            if not isinstance(lyrics,str):continue
+            score=rec.lyric_matches(halves[0]+halves[1],lyrics)
+            if score>=2:
+                support.append((key,score>=3 and all(rec.lyric_matches(lines,lyrics) for lines in halves)))
+    strong={k for k,ok in support if ok}
+    if len(strong)!=1 or len({k for k,_ in support})!=1:
+        return '前后两段实唱未能唯一匹配，保留待核'
+    key=next(iter(strong))
+    matched=[h for h in hits if rec.song_key(h['song'])==key]
+    mid=(part['start']+part['end'])//2
+    if len({h['at']+6000<mid for h in matched})<2:
+        return f'歌词倾向《{names[key]}》，指纹未覆盖前后两段，保留待核'
+    if rec.song_key(part.get('song',''))!=key:
+        c.clear_credit(part)
+    for v in part['probe_log']:
+        if v.get('song') and rec.song_key(v['song'])!=key:v['status']='疑似误识'
+    part.update(song=names[key],matches=matched,recognition='高把握 · 前后两段歌词和指纹吻合',
+                title_source='crosscheck')
+    return f'前后两段指纹和至少 3 句不同歌词支持《{names[key]}》，其余命中疑似误识'
+
+
 def recover(root,parts,cfg,report,rows=(),*,cache=None):
     """Run once per approved task, after all fingerprint attempts and splits."""
     chosen=[]
+    disputes=[]
     local=local_model()
     deep=deep_ready()
     omni=audio_review.available(cfg)
     cache={} if cache is None else cache
     for part in parts:
         if (rec.title_verified(part) or part.get('song_edited') or part.get('original_edited')
-                or part.get('original_url') or len({rec.song_key(h['song']) for h in part.get('matches',[])})>1):
+                or part.get('original_url')):
             continue
         a,b=c.interval(part)
+        if len({rec.song_key(h['song']) for h in part.get('matches',[])})>1:
+            points=dispute_windows(part)
+            if points:
+                mid=(a+b)//2
+                inner=[r for r in rows if a<=r[0]<r[1]<=b and selection.usable_text(r[2])]
+                if len(inner)>=3:
+                    note=check_dispute(part,[(a,mid),(mid,b)],inner,cache,report)
+                    part['title_detail']='实唱核对 · '+note
+                elif local:
+                    disputes.append((part,points))
+            continue
         points=excerpts(part)
         if not points:
             part['title_detail']='有效演唱片段不足'
@@ -218,6 +286,7 @@ def recover(root,parts,cfg,report,rows=(),*,cache=None):
         lines=[r for r in rows if a<=r[0]<r[1]<=b and len(r[2])>=4 and selection.usable_text(r[2])]
         chosen.append((part,points,lines))
     jobs=[p for _,points,lines in chosen if len(lines)<3 for p in points]
+    jobs.extend(p for _,points in disputes for p in points)
     text={}
     local_error=False
     if local and jobs:
@@ -228,6 +297,10 @@ def recover(root,parts,cfg,report,rows=(),*,cache=None):
                 raise
             selection.ensure_source(root)
             local_error=True
+    for part,points in disputes:
+        lines=[r for pt in points for r in text.get(pt,[])]
+        note='本地转写失败，保留待核' if local_error else check_dispute(part,points,lines,cache,report)
+        part['title_detail']='实唱核对 · '+note
     for part,points,rows_in_part in chosen:
         report('交叉核对歌名 · '+c.clock(part['start']))
         notes=[]

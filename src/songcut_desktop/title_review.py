@@ -33,7 +33,7 @@ def review_group(host,numbers):
     if not (tools or deep or fallback or (groups and any(p.get('song') for p in chosen))):
         host.reply=f'{label} 缺少可用识曲工具或字幕，原歌名已保留。'
         return
-    detail=(f'只重查{label}。向网易云发送每首最多 5 个音频指纹。'
+    detail=(f'只重查{label}。向网易云发送音频指纹，{recognition.PROBE_NOTICE}'
             '有字幕时按歌名查询歌词。新证据一致时更新机器识别的歌名，手填资料和切点保留。')
     if deep:
         detail+=f'向 DeepSeek 发送所选片段的字幕、时间和匹配信息，最多 {len(groups)} 次，可能计费。'
@@ -63,7 +63,7 @@ def review_group(host,numbers):
                     or old.get('recognition','').startswith(('手动','已核实','已有资料')))
             previous=old['song'] or '待识曲'
             hits=list(dict.fromkeys(m['song'] for m in item.get('matches',())))
-            if not recognition.title_verified(item) or len(set(map(recognition.normalized,hits)))>1:
+            if not recognition.title_verified(item) or len(set(map(recognition.song_key,hits)))>1:
                 host.scope_unresolved.append(i+1)
                 clue='、'.join(hits)
                 detail=('不同位置结果冲突' if len(hits)>1 else '证据不足')+(' · '+clue if clue else '')+'，保留原记录'
@@ -259,7 +259,7 @@ def review(host, number, intent, title):
     if fallback:
         notes.append(song_evidence.NOTICE)
     if points:
-        notes.append(f'分散提取最多 {len(points)} 个 12 秒采样点，向网易云发送音频指纹。首次使用会下载指纹工具。')
+        notes.append('分散提取 12 秒采样点，向网易云发送音频指纹，'+recognition.PROBE_NOTICE+'首次使用会下载指纹工具。')
     if deep:
         notes.append('向 DeepSeek 发送该段字幕、时间、说话提示和指纹结果，可能计费。')
     if groups:
@@ -277,16 +277,34 @@ def review(host, number, intent, title):
         if c.interval(result)!=c.interval(snapshot):
             raise ValueError('识曲返回的区间不匹配，未更改任何歌名。')
         hits=result.get('matches',[])
-        names={recognition.normalized(h['song']) for h in hits}
+        names={recognition.song_key(h['song']) for h in hits}
         report=[label, f"仅复核第 {number} 首，本次采样 {result.get('probe_count',0)} 处。"]
-        report.extend(f"{c.clock(h['at']).split('.')[0]}  ·  《{h['song']}》" for h in hits if 'at' in h)
+        if summary:=recognition.vote_summary(result):
+            report.append(summary)
+        for h in sorted(result.get('probe_log') or hits,key=lambda v:v.get('at',0)):
+            if 'at' not in h:continue
+            desc=f"《{h['song']}》" if h.get('song') else h.get('status','无匹配')
+            if h.get('extra'):desc+=' · 补查'
+            if h.get('status')=='疑似误识':desc+=' · 疑似误识'
+            report.append(f"{c.clock(h['at']).split('.')[0]}  ·  {desc}")
         report.extend(issues)
-        if detail:=recognition.diagnostics(result):
-            report.append(detail)
+        detail=result.get('title_detail','')
+        if diagnostic:=recognition.diagnostics(dict(result,title_detail='')):
+            report.append(diagnostic)
+        if detail and detail not in report:report.append(detail)
         protected=(key in root.get('song_edits',{}) or seg.get('song_edited') or seg.get('original_edited')
                    or seg.get('original_url') or seg.get('title_source')=='history')
         if len(names)>1:
-            report.append('不同位置命中了不同歌曲，可能有连唱或背景音乐。请按上面的时间试听，切点未变。')
+            runs=recognition.different_songs(result)
+            odd=recognition.singleton(hits)
+            if runs:
+                x,y=runs[0][-1]['at'],runs[1][0]['at']+12000
+                report.append(f"疑似连唱 · 两首歌各有多处连续命中，请试听 {c.clock(x)[:8]}–{c.clock(y)[:8]}。")
+            elif odd:
+                report.append(f"异名待核 · {c.clock(odd['at'])[:8]}《{odd['song']}》只出现一次，证据不足以排除误识。")
+            else:
+                report.append('异名待核 · 命中结果交错或过少，不能确定是否换歌。')
+            report.append('不同位置命中了不同歌曲，已保留原记录，切点未变。')
         elif recognition.title_verified(result):
             if recognition.normalized(result['song'])!=recognition.normalized(old):
                 report.append(f"新线索指向《{result['song']}》 · {result['recognition']}")

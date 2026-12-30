@@ -1471,7 +1471,7 @@ class ToolHost(QMainWindow,Production):
             notes.append(f'DeepSeek 初筛并按需复核，最多 {2*len(groups)} 次请求，可能计费。发送区间、语音提示、歌名线索、指纹匹配结果及段内和前后 8 秒字幕。')
         else:
             notes.append('没有可用字幕或未配置 DeepSeek，跳过整场字幕初筛。')
-        if tools:notes.append('网易云仅接收本机提取的音频指纹。缺名或低把握的候选先查最多 3 处，未确认且有字幕时换位置再查最多 2 处，每段共不超过 5 次。')
+        if tools:notes.append('网易云仅接收本机提取的音频指纹。'+recognition.PROBE_NOTICE)
         else:notes.append('未找到网易云识曲组件，跳过指纹匹配。')
         notes.append('向 LRCLIB 查询待核对的歌名，在本机比对歌词。取消则保留本地结果。')
         if song_evidence.deep_ready():notes.append(song_evidence.CREDIT_NOTICE)

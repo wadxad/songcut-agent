@@ -476,7 +476,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         notes = [f'本场 {len(parts)} 段，只复核 {len(indices)} 段（编号 {number_list}）。',
                  '保留切点和选曲建议。仅在多次指纹命中或多种线索一致时更新歌名，并同步未手改、未制作的单曲。']
         if fingerprint_count:
-            notes.append(f'改换采样位置，向网易云发送本机提取的音频指纹，每段最多 5 次，共最多 {fingerprint_count} 次。')
+            notes.append('改换采样位置，向网易云发送本机提取的音频指纹，'+recognition.PROBE_NOTICE)
         if deep:
             notes.append(f'向 DeepSeek 发送目标区间、语音提示、段内字幕和指纹结果，最多 {len(groups)} 次，可能计费。')
         if groups:

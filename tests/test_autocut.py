@@ -248,6 +248,25 @@ class AutoRecordingTests(unittest.TestCase):
             part=dict(start=0,end=360000,matches=[dict(song=s,at=i*80000) for i,s in enumerate(names)])
             self.assertIsNone(self.auto.recognition.different_songs(part))
 
+    def test_single_dissent_and_pause_cannot_split_a_song(self):
+        part=dict(start=0,end=400000,matches=[dict(song=s,at=t) for t,s in
+                  [(40000,'甲'),(120000,'甲'),(260000,'乙')]])
+        self.assertIsNone(self.auto.split_performance(part,'',[(180000,190000)],[]))
+        part['matches'].append(dict(song='乙',at=335000))
+        self.assertIsNone(self.auto.split_performance(part,'',[(124000,128000)],[]))
+
+    def test_auto_disagreement_reuses_first_pass_and_checks_outlier(self):
+        self.parts[:]=[dict(start=0,end=360000,song='',reason='')]
+        # Early, late, then a lone disagreement in the middle.
+        with patch.object(self.auto.recognition,'fingerprint',side_effect=[
+                dict(song=s,artist='') if s else None for s in ['甲',None,'乙','甲','甲','甲','甲']]) as fp:
+            self.auto.AutoRun(self.host).start()
+        self.assertEqual(fp.call_count,7)
+        part,=self.root['candidates']
+        self.assertEqual(part['song'],'甲')
+        self.assertEqual(part['probe_count'],7)
+        self.assertIn('疑似误识',part['title_detail'])
+
     def test_two_titles_continuous_transition_and_no_false_midpoint(self):
         part=dict(start=0,end=400000,matches=[dict(song=s,at=t) for t,s in
                   [(40000,"甲"),(120000,"甲"),(260000,"乙"),(330000,"乙")]])
