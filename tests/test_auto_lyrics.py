@@ -23,6 +23,7 @@ class AutoLyricsTests(unittest.TestCase):
         self.rows = [[5000*i+2000,5000*i+4900,chr(0x4e00+i)*6] for i in range(11)]
         self.wrong = [[a,b,'unrelated'] for a,b,_ in self.rows]
         self.heard = self.enterContext(patch.object(auto.sync,'analyze',return_value=(self.rows,[])))
+        self.real_find = self.book.find
         self.find = self.enterContext(patch.object(auto.songbook,'find',return_value=[
             ('wrong',self.wrong,None),('right',self.rows,None)]))
         self.enterContext(patch.object(production,'ask',side_effect=AssertionError('prompt')))
@@ -130,6 +131,85 @@ class AutoLyricsTests(unittest.TestCase):
         self.assertIsNone(match)
         self.assertIn('找到 2 句线索',why)
         self.heard.assert_called_once()
+
+    def test_credit_metadata_does_not_count_as_singing(self):
+        lrc='\n'.join(['[00:00.20]钢琴 : Someone','[00:01.13]Vocal Editing: Singer',
+                      '[00:02.00]配唱制作人：测试','[00:02.00]第一行',
+                      '[00:06.00]第二行','[00:09.00]第三行','[00:11.00]OP: Label',
+                      '[00:13.00]版权运营方：公司','[00:15.00]总监制：测试'])
+        with patch.object(self.book,'netease_candidates',return_value=[dict(syncedLyrics=lrc)]):
+            versions=self.real_find(self.t,netease_only=True)
+        self.assertEqual(versions[0][1],[[2000,6000,'第一行'],[6000,9000,'第二行'],[9000,11000,'第三行']])
+
+    def test_missing_verse_rechecked_using_local_audio_only(self):
+        self.t.update(start=120000,end=180000)
+        self.heard.return_value=(self.rows[:2]+self.rows[7:],[])
+        self.find.return_value=[('site',self.rows,None)]
+        starts=[]
+        def extract(args):
+            starts.append(round(float(args[1])*1000))
+        def decode(model,wave,path,progress,language):
+            import json
+            self.assertEqual(language,'auto')
+            offset=starts[-1]-self.t['start']
+            path.write_text(json.dumps([[a-offset,b-offset,text+'。'] for a,b,text in self.rows
+                                         if offset<=a<b<=offset+16000]),encoding='utf8')
+        with patch.object(self.auto.c,'local_model',return_value=('local','model')), \
+                patch.object(self.auto.sync.sound,'ff',side_effect=extract), \
+                patch.object(self.auto.c,'run_whisper',side_effect=decode):
+            match,why=self.choose()
+        self.assertEqual(starts,[131000,147000])
+        self.assertFalse(why)
+        self.assertEqual(match.result.rows,self.rows)
+        self.assertIn('短段补查',match.result.detail)
+
+    def test_acoustic_consensus_requires_independent_lines_and_retains_review(self):
+        import numpy as np
+        sync=self.auto.sync
+        samples=np.zeros(60*8000,dtype='f')
+        points={i:a-700 for i,(a,b,_) in enumerate(self.rows) if i!=5}
+        for a,b,_ in self.rows:
+            samples[a*8:(a+900)*8]=.25
+        onsets=sync.attacks(samples)
+        r=sync.adjust(self.rows,60000,points,onsets=onsets)
+        self.assertEqual(r.matched,10)
+        self.assertEqual(r.review,[5])
+        self.assertTrue(all(abs(x[0]-y[0])<250 for x,y in zip(r.rows,self.rows)))
+        self.assertFalse(sync.acoustic_fit(self.rows,points,onsets[:2]))
+        self.assertFalse(sync.acoustic_fit(self.wrong,points,onsets))
+        self.assertFalse(sync.attacks(np.zeros(8000)))
+        self.assertFalse(sync.adjust(self.rows,60000,{},onsets=onsets).ready)
+
+    def test_unresolved_gap_explains_rejection(self):
+        self.heard.return_value=(self.rows[:3]+self.rows[7:],[])
+        with patch.object(self.auto.sync,'gap_reader',return_value=lambda a,b:[]):
+            match,why=self.choose()
+        self.assertIsNone(match)
+        self.assertIn('连续 4 句',why)
+
+    def test_gap_rejects_unstable_clock_wrong_text_and_dense_speech(self):
+        recover=self.auto.sync.recover_gaps
+        words=self.rows[:2]+self.rows[7:]
+        points=self.auto.sync.anchors(self.rows,words)
+        read=Mock(return_value=self.wrong)
+        self.assertFalse(recover(self.rows,{**points,7:65000},words,60000,read))
+        self.assertFalse(recover(self.rows,points,self.wrong,60000,read))
+        read.assert_not_called()
+        self.assertFalse(recover(self.rows,points,words,60000,read))
+        self.assertTrue(read.called)
+        read.return_value=[[a+4000,b+4000,z] for a,b,z in self.rows]
+        self.assertFalse(recover(self.rows,points,words,60000,read))
+
+    def test_retry_is_bounded_shared_and_cancellable(self):
+        with patch.object(self.auto.c,'local_model',return_value=('local','model')), \
+                patch.object(self.auto.sync.sound,'ff',side_effect=ValueError('工具不可用')) as extract:
+            read=self.auto.sync.gap_reader(self.t,lambda _:None)
+            for i in [0,0,1,2,3,4,5]:
+                self.assertEqual(read(i*5000,i*5000+16000),[])
+            self.assertEqual(extract.call_count,4)
+            extract.side_effect=ValueError('已停止')
+            with self.assertRaisesRegex(ValueError,'已停止'):
+                self.auto.sync.gap_reader(self.t,lambda _:None)(0,16000)
 
     def test_new_lyrics_require_site_even_when_another_take_exists(self):
         self.host.sync_lyrics()

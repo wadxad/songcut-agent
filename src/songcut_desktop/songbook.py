@@ -222,7 +222,11 @@ def netease_candidates(title,artist,album,duration):
         if len(seen)>=4:break
 
 
-_CREDIT=re.compile(r'^\s*(?:作词|作曲|词曲|编曲|制作人|混音|录音|母带|和声|吉他|演唱|原唱|词|曲|策划|出品|监制|版权)\s*[:：]')
+_CREDIT=re.compile(
+    r'^\s*(?:作词|作曲|词曲|编曲|制作人|和声|吉他|钢琴|贝斯|鼓手|演唱|原唱|词|曲|策划|'
+    r'(?:混音|录音|母带)(?:师|工程师)?|配唱制作人?|协力配唱|统筹|项目协力|营销|音乐项目总监|'
+    r'出品方?|总?监制|版权(?:运营方)?|发行方?|OP|SP|Vocal Editing|Lyrics by|Composed by|'
+    r'Arranged by|Produced by|Mixed by|Mastered by)\s*[:：]',re.I)
 
 
 def find(t,*,netease_only=False):
@@ -248,8 +252,10 @@ def find(t,*,netease_only=False):
             return
         text=song.get('syncedLyrics')
         rows=lrc(text) if isinstance(text,str) else []
-        rows=[row for row in rows if not _CREDIT.match(row[2]) and
-                  not re.match(r'^\s*(?:纯音乐|纯伴奏|此歌曲为没有填词)',row[2])]
+        # A credit and a sung line may share an LRC timestamp.
+        rows=[[a,b,clean] for a,b,block in rows
+              if (clean:='\n'.join(line for line in block.splitlines() if not _CREDIT.match(line)))
+              and not re.match(r'^\s*(?:纯音乐|纯伴奏|此歌曲为没有填词)',clean)]
         if rows and len(rows)<3:return
         if not rows:
             if song.get('plainLyrics'):issues.add('有纯文本歌词，缺少时间轴')

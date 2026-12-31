@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from functools import lru_cache
+import subprocess
 
 from . import core as c
 from . import lyric_sync as sync
@@ -57,10 +58,19 @@ def choose(t, report, *, online, current=False):
     best = None
     issues = []
     seen = set()
+    read_gap = sync.gap_reader(t,report)
 
     @lru_cache(maxsize=1)
     def analysis():
         return sync.analyze(dict(t,transcript_language='auto'),length,report,True)
+
+    @lru_cache(maxsize=1)
+    def onsets():
+        report('正在核对实唱附近的声音起落…')
+        try:
+            return sync.attacks(sync.mono(t['source'],t['start'],length))
+        except (OSError,ValueError,subprocess.SubprocessError):
+            return []
 
     def compare(versions):
         nonlocal best
@@ -71,7 +81,8 @@ def choose(t, report, *, online, current=False):
             if key in seen:continue
             seen.add(key)
             report(f'正在比对第 {len(seen)} 个歌词版本…')
-            result = sync.synchronize(t,rows,cues,report,ref,analysis=analysis)
+            result = sync.synchronize(t,rows,cues,report,ref,analysis=analysis,
+                                      read_gap=read_gap,onset_reader=onsets)
             match = Match(origin,result)
             if not best or (match.score,result.tentative) > (best.score,best.result.tentative):best = match
             if match.reliable(length):accepted.append(match)
@@ -112,6 +123,15 @@ def choose(t, report, *, online, current=False):
         total=len(r.rows)+r.omitted
         reason = (f'候选 {total} 句中找到 {r.tentative} 句线索，'+r.detail.split('，')[0]
                   if not r.matched else f'最接近的版本匹配 {r.matched}/{total} 句，时间轴仍不可靠')
+        if r.matched and r.omitted:
+            reason+=f'，有 {r.omitted} 句超出切点范围'
+        elif r.matched and r.review:
+            longest=run=0
+            unsure=set(r.review)
+            for i in range(len(r.rows)):
+                run=run+1 if i in unsure else 0
+                longest=max(longest,run)
+            if longest>=4:reason+=f'，连续 {longest} 句缺少可靠时间依据'
     if best:issues = [x for x in issues if '冲突' in x or '异常' in x]
     if issues:reason += '。'+'。'.join(dict.fromkeys(issues))
     return None,reason+'。'

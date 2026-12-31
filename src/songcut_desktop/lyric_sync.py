@@ -146,6 +146,67 @@ def phrases(samples):
             np.split(active,np.flatnonzero(np.diff(active)>14)+1) if len(part)>=8]
 
 
+def attacks(samples):
+    n=len(samples)//160
+    if n<60:return []
+    db=10*np.log10(1.e-10+np.mean(samples[:n*160].reshape(n,160)**2,axis=1))
+    # Difference between the quiet lead-in and a sustained rise. Reject single beat transients.
+    windows=np.lib.stride_tricks.sliding_window_view(db,36)
+    before=np.median(windows[:,:18],axis=1)
+    after=np.median(windows[:,18:],axis=1)
+    rise=after-before
+    hits=[]
+    used=np.zeros(len(rise),dtype=bool)
+    for i in np.argsort(-rise):
+        if rise[i]<5:break
+        if after[i]<-50 or used[i]:continue
+        hits.append(int(i))
+        used[max(0,i-21):i+22]=True
+    return sorted((i+18)*20 for i in hits)
+
+
+def acoustic_fit(rows,points,attacks):
+    """Refine an existing match only. Music alone cannot verify a missing lyric."""
+    from bisect import bisect_left, bisect_right
+    ids=sorted(points)
+    result={}
+    if len(ids)<8 or not attacks:return result
+    for j,i in enumerate(ids):
+        local=ids[max(0,j-4):j+5]
+        offsets=[points[k]-rows[k][0] for k in local]
+        center=median(offsets)
+        if sum(abs(d-center)<650 for d in offsets)<.7*len(local):
+            # Near a change in tempo the following section may have its own clock.
+            local=ids[j:j+6] if j+5<len(ids) else ids[max(0,j-5):j+1]
+            offsets=[points[k]-rows[k][0] for k in local]
+            center=median(offsets)
+            if sum(abs(d-center)<650 for d in offsets)<5:continue
+        if abs(points[i]-rows[i][0]-center)>3500:continue
+        if len({rec.normalized(rows[k][2].splitlines()[0]) for k in local})<3:continue
+        # Look for a consensus onset relative to the reference, allowing for early word clocks.
+        votes={}
+        for k,d in zip(local,offsets):
+            if abs(d-center)>950:continue
+            a=rows[k][0]
+            lo=bisect_left(attacks,max(a+center-400,points[k]-450))
+            hi=bisect_right(attacks,min(a+center+1250,points[k]+1350))
+            votes[k]=[x-a for x in attacks[lo:hi]]
+        candidates=[v for vs in votes.values() for v in vs]
+        if not candidates:continue
+        def score(d):
+            return sum(max((max(0,1-abs(x-d)/500) for x in vs),default=0) for vs in votes.values())
+        best=max(candidates,key=score)
+        near=[min(vs,key=lambda v:abs(v-best)) for vs in votes.values() if vs]
+        agree=[v for v in near if abs(v-best)<=350]
+        if len(agree)<max(4,len(local)*.6):continue
+        shift=round(median(agree))
+        own=min(votes.get(i) or [shift],key=lambda x:abs(x-shift))
+        if abs(own-shift)<=350:shift=own
+        result[i]=rows[i][0]+shift
+    return result
+
+
+
 def groups(rows,points):
     """Separate sustained timing changes from isolated early/late transcript cues."""
     def partition(ids):
@@ -234,7 +295,7 @@ def unverified(rows,length,reason,points):
                   omitted=len(rows)-len(kept),tentative=len(points))
 
 
-def adjust(rows,length,points,spans=(),audio=None):
+def adjust(rows,length,points,spans=(),audio=None,*,onsets=()):
     if audio:
         offset,n=audio
         out=clipped([[a+offset,b+offset,s] for a,b,s in rows],length)
@@ -244,6 +305,8 @@ def adjust(rows,length,points,spans=(),audio=None):
     if len(unique)<3 or len(points)<max(3,len(rows)*.22):
         return unverified(rows,length,'实唱与歌词相符的句子太少',points)
     known=fit(rows,points,spans)
+    refined=acoustic_fit(rows,{i:points[i] for i in known},onsets)
+    known.update(refined)
     ids=sorted(known)
     if len(ids)<3 or known[ids[-1]]-known[ids[0]]<12000:
         return unverified(rows,length,'没有足够的连续唱句',points)
@@ -267,6 +330,9 @@ def adjust(rows,length,points,spans=(),audio=None):
                     predictions=[target]
             hits=[(abs(x-p),x) for p in predictions for x,y in spans if y-x>=320 and abs(x-p)<1300]
             if hits:target=min(hits)[1]
+            elif len(near)==2 and all(j in refined for j in near) and len(predictions)==1:
+                hits=[(abs(x-target),x) for x in onsets if abs(x-target)<350]
+                if hits:target=min(hits)[1]
             unsure.add(i)
         if i==len(rows)-1 and spans and i in known:
             # A singer may hold the penultimate note and take a longer pause than the record.
@@ -317,6 +383,7 @@ def adjust(rows,length,points,spans=(),audio=None):
     note='、'.join(direction(d) for d in changes[:4])
     detail=f'匹配 {len(known)}/{len(rows)} 句，'+('按段调整' if len(changes)>1 else '整体调整')+'约 '+note
     if spans:detail+='，已按人声起落微调'
+    elif refined:detail+=f'，按录播声音起落分段校准 {len(refined)} 句'
     return Result(out,detail,review,len(known),len(rows)-len(out))
 
 
@@ -382,7 +449,60 @@ def analyze(t,length,report,need_words):
         return timed,spans
 
 
-def synchronize(t,rows,cues,report,reference=None,*,analysis=None):
+def gap_reader(t,report):
+    """Share a bounded number of short, local decodes across all candidate editions."""
+    windows={}
+    def read(a,b):
+        if (a,b) in windows:return windows[a,b]
+        model=c.local_model()
+        if not model or len(windows)>=4:return []
+        windows[a,b]=[]
+        report(f'整曲识别有空档，正在本机补查 {c.clock(a)} 至 {c.clock(b)}…')
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                wave=Path(tmp)/'gap.wav'
+                result=Path(tmp)/'times.json'
+                sound.ff(['-ss',f"{(t['start']+a)/1000:.3f}",'-i',t['source'],
+                          '-t',f"{(b-a)/1000:.3f}",'-map','0:a:0','-ar','16000','-ac','1',wave])
+                c.run_whisper(model,wave,result,progress=report,language='auto')
+                words=json.loads(result.read_text(encoding='utf8'))
+                windows[a,b]=[(a+x,a+y,z) for x,y,z in words if 0<=x<y<=b-a and isinstance(z,str)]
+        except (OSError,ValueError,subprocess.SubprocessError) as exc:
+            if '已停止' in str(exc):raise
+            report('短段补查未完成，继续核对已有时间证据…')
+        return windows[a,b]
+    return read
+
+
+def recover_gaps(rows,points,words,length,read):
+    """Recheck missing verses only where both sides agree on the live clock."""
+    if not words or len(points)<max(6,len(rows)*.45):return {}
+    ids=sorted(points)
+    recovered={}
+    for j,(left,right) in enumerate(zip(ids,ids[1:]),1):
+        if not 3<=right-left-1<=12 or j<2 or j+1>=len(ids):continue
+        offsets=[points[k]-rows[k][0] for k in ids[j-2:j+2]]
+        if max(offsets)-min(offsets)>1800:continue
+        shift=round(median(offsets))
+        start=rows[left+1][0]+shift
+        stop=rows[right][0]+shift
+        if not 0<=start<stop<=length or not 6000<=stop-start<=45000:continue
+        # Don't keep decoding a different take or an instrumental with dense speech.
+        heard=sum(len(rec.normalized(z)) for x,y,z in words if start<=x<stop)
+        expected=sum(len(rec.normalized(row[2].splitlines()[0])) for row in rows[left+1:right])
+        if heard>.45*expected:continue
+        extra=[]
+        for a in range(max(0,round(start/500)*500-1000),stop-1000,16000):
+            extra.extend(read(a,min(length,a+16000)))
+        matches=anchors(rows[left+1:right],extra)
+        valid={left+1+k:x for k,x in matches.items()
+               if points[left]<x<points[right] and abs(x-rows[left+1+k][0]-shift)<=1500}
+        if len(valid)>=2 and len({rec.normalized(rows[k][2]) for k in valid})>=2:
+            recovered.update(valid)
+    return recovered
+
+
+def synchronize(t,rows,cues,report,reference=None,*,analysis=None,read_gap=None,onset_reader=None):
     length=t['end']-t['start']
     if not rows or length<=0:raise ValueError('请先选好单曲切点和带时间的歌词。')
     if len(rows)>1500 or length>30*60*1000:raise ValueError('自动校准请使用单曲切点和单曲字幕。')
@@ -399,6 +519,8 @@ def synchronize(t,rows,cues,report,reference=None,*,analysis=None):
             report('参考音轨不可用，改用实唱校准…')
     points={}
     spans=[]
+    recovered={}
+    onsets=[]
     if not audio:
         report('正在按演唱顺序匹配歌词…')
         points=anchors(rows,cues)
@@ -418,6 +540,14 @@ def synchronize(t,rows,cues,report,reference=None,*,analysis=None):
             else:
                 for i,x in precise.items():
                     if i in points and abs(x-points[i])<=2400:points[i]=x
+            if read_gap:
+                recovered=recover_gaps(rows,points,words,length,read_gap)
+                points.update(recovered)
+            if onset_reader and not spans and len(points)>=max(8,len(rows)*.55):
+                onsets=onset_reader()
     report('核对首句、副歌、间奏和尾句…')
     if c.stamp(t['source'])!=t['identity']:raise ValueError('校准期间录播文件已改变，请重新导入。')
-    return adjust(rows,length,points,spans,audio)
+    result=adjust(rows,length,points,spans,audio,onsets=onsets)
+    if recovered and result.matched:
+        result.detail+=f'，短段补查找到 {len(recovered)} 句线索'
+    return result
