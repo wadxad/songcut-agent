@@ -639,7 +639,8 @@ def next_clip(host):
 def start_clip(host, *, preview=False):
     t = host.t
     if t.get("video") or t.get("check") or t["locked"]:
-        host.reply = "已保留成片和投稿资料。可播放成片或发送“投稿预检”。"
+        host.reply = "已保留成片和投稿资料。要回到制作阶段请说「重做成片」，旧文件会放进历史版本。"
+        if c.intro_active(t):host.reply+=" 只改开头可直接说「换一段前置」。"
         return
     if not host.choose_artist():
         host.reply = "请先指定主播。"

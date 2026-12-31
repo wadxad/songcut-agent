@@ -167,7 +167,8 @@ def production(t, pics, cfg):
             if t.get('check'):status='上传前将重新预检'
             return Guide(state+' · '+status, ('播放成片','投稿预检','上传并填稿'),
                          '点击后自动预检并上传一次，最后由你在 B 站发布…')
-        return Guide(state+' · '+status, ('播放成片','打开目录',command),
+        alternate='换一段前置' if t.get('rendered_mode') and c.intro_active(t) and not t.get('bv') and not c.has_draft(t) else '打开目录'
+        return Guide(state+' · '+status, ('播放成片',alternate,command),
                      '输入「原唱：歌手名」补全原唱…' if status=='待补原唱' else '直接说你的要求，或按 / 查看指令…')
     if t['kind']=='product':
         return Guide('待关联成片', ('选择成片','打开目录','投稿资料'), '先选择要投稿的视频…')
@@ -251,6 +252,10 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
                     step = Guide('选择投稿标题', tuple(choices[:3]), '可说「用第1个标题」或「标题：自定义内容」…')
                     actions = [*choices,'换一批标题',*workflow,*actions]
             if t['kind']=='clip':
+                if (not t.get('bv') and not c.has_draft(t) and not t.get('clip_proposal')
+                        and (t.get('rendered_mode') or t.get('sample') and not t.get('video'))):
+                    actions.append('重做成片')
+                    if c.intro_active(t):actions.append('换一段前置')
                 actions += ['调整切点','成片设置','自动对词','消除说话声','查看歌切方案','规划歌切形式']
                 if t['video_mode']!=c.LIVE:
                     actions += ['自动判断精彩前置','调整精彩前置','关闭精彩前置']

@@ -296,7 +296,7 @@ def validate(t,*,check_lyrics=True):
             raise ValueError('这是整场录播转写，请先找歌词或校对后另存单曲字幕。')
 
 
-def render(t,cfg,progress,preview=None,*,reframe=False):
+def render(t,cfg,progress,preview=None,*,reframe=False,avoid_intro=()):
     if t['video_mode']==c.LIVE:
         # Also cover old projects and batch jobs submitted without the editor.
         t=dict(t,intro_enabled=False,intro_range=None)
@@ -361,7 +361,7 @@ def render(t,cfg,progress,preview=None,*,reframe=False):
         shutil.copyfile(scene(t),image)
         bg=read_background(image,w,h)
     track,env,attack=sound.arrange(t,work,progress,sample)
-    intro=highlight.choose(t,rows,env,attack)
+    intro=highlight.choose(t,rows,env,attack,cuts=avoid_intro,track=track,report=progress)
     lead=intro.length if intro else 0
     duration=body+lead
     visible=highlight.captions(rows,offset,body,intro)

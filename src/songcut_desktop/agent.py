@@ -71,6 +71,7 @@ ACTIONS = {
     '撤销智能精修':'undo_polish', '撤销合并':'undo_polish', '撤销拆分':'undo_polish', '合并勾选片段':'join_parts',
     '处理插话':'repair_speech', '去除插话':'repair_speech', '消除中途说话':'repair_speech',
     '成片设置':'production_settings', '查看历史成片':'render_history', '历史成片':'render_history', '查看历史版本':'render_history',
+    '重做成片':'redo_clip','放弃成片':'redo_clip','换一段前置':'replace_intro','换一段精彩前置':'replace_intro',
     '消除说话声':'repair_speech', '去除说话声':'repair_speech', '剪掉中间聊天':'repair_speech',
     'CED 分段':'refine', 'CED分段':'refine', 'ced分段':'refine', 'CED 复查':'refine',
     '重新识别未核实歌名片段': 'retry_titles', '复核待定歌名': 'retry_titles',
@@ -477,6 +478,7 @@ HELP = """导入录播后可以说
 消除说话声　·　播放修复音轨（原录播保留）　·　成片设置
 自主制作歌切　·　规划歌切形式　·　查看分镜　·　补画分镜
 直播原画不加精彩前置。其他形式可说「自动判断精彩前置」「开启精彩前置」「关闭精彩前置」「调整精彩前置」。
+已导出后可说「换一段前置」先做小样，或「重做成片」回到制作阶段。旧文件保留在历史版本。
 查看图片　·　这张调亮一点　·　撤销改图　·　自动对词
 主播：示例主播　·　原唱：歌手名　·　歌名：曲名
 制作小样　·　原画导出　·　播放成片　·　查看历史成片　·　恢复多图插画 PV

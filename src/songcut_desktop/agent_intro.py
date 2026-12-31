@@ -97,13 +97,58 @@ def save(host, fields):
         host.persist()
 
 
+def replacement(t,cfg,report):
+    """Make a new preview on a copy. Only a successful render may replace the current take."""
+    from . import render_history
+    render_history.require_editable(t)
+    if not c.intro_active(t):
+        raise ValueError(LIVE_NOTE if t['video_mode']==c.LIVE else '本曲未开启精彩前置。')
+    old=(highlight.sample_details(t['video']) if t.get('video') else None) or t.get('intro_preview') or t.get('intro_range')
+    if not old:
+        raise ValueError('找不到原前置的时间范围，已保留当前版本。')
+    view=copy.deepcopy(t)
+    render_history.reopen(view)
+    view.update(intro_enabled=True,intro_range=None,intro_policy='auto')
+    report('保留正片切点、画面和音频设置，重新选择精彩前置…')
+    path=stage.render(view,cfg,report,0,avoid_intro=[old])
+    span=highlight.sample_details(path)
+    if not span or (span[0]<old[1] and span[1]>old[0]):
+        raise ValueError('未找到不同的前置，原版本已保留。')
+    stage.remember_framing(view,path)
+    view.update(sample=path,intro_preview=span,intro_range=span,intro_policy='manual',
+                intro_key=key(view),intro_reason='已更换前置，导出沿用本次选段',
+                message='已换前置并生成小样，旧文件在历史版本。')
+    render_history.mark(view,'sample')
+    return view
+
+
+def replace_preview(host):
+    from . import render_history
+    t=host.t
+    snapshot=copy.deepcopy(t)
+    inputs=render_history.signature(t)
+    def done(view):
+        if host.worker.isInterruptionRequested():
+            raise ValueError('已停止，原版本已保留。')
+        if host.t is not t or snapshot!=t or inputs!=render_history.signature(t):
+            raise ValueError('项目已变化，没有替换当前版本。')
+        t.update(view)
+        for k in set(snapshot)-set(view):t.pop(k,None)
+        host.persist()
+        host.load()
+        a,b=t['intro_range']
+        host.reply=(f'**新前置小样已就绪**　{c.clock(a)} – {c.clock(b)}。\n\n'
+                    '只换了前置，正片内容不变。旧文件在「历史版本」。试听满意后再导出。')
+    host.run('正在换一段精彩前置…',lambda p:replacement(snapshot,host.cfg,p),done,cancellable=True)
+
+
 def adjust(host, action):
     t = host.t
     if action=='show_intro' or t['video_mode']==c.LIVE:
         host.reply = describe(t)
         return
     if t['video'] or t.get('check'):
-        host.reply = '已保留成片和预检，请在新版本中调整精彩前置。'
+        host.reply = '可发送「换一段前置」直接试听新小样，或发「重做成片」回到制作阶段。原文件会保留。'
         return
     if action=='edit_intro':
         host.intro_settings()

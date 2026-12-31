@@ -30,6 +30,20 @@ def route(t,text,command):
     s=re.sub(r'\s+','',text).rstrip('。！!').upper()
     s=re.sub(r'^(?:请帮我|麻烦帮我|请|帮我|给我)','',s)
     pending=t.get('clip_proposal')
+    if re.fullmatch(r'(?:确认)?(?:放弃|撤回|重做|重新做|重新制作|重新做一版)(?:当前|这个|这首歌?的?)?(?:单曲)?(?:成片|正片|歌切|视频)(?:吧)?',s) or s in (
+            '退回制作','返回制作','回到制作阶段','重新歌切','重新自动歌切','重新做一版','重新制作','重新做','重做'):
+        return 'redo_clip',None
+    if s in ('确认放弃','确定放弃'):
+        return 'redo_help',None
+    if re.fullmatch(r'(?:只)?(?:把)?(?:精彩)?前置(?:部分)?(?:的)?(?:音频|声音)?(?:有问题|卡了|卡顿|重复了)?[，,]?(?:换一?个|换一?段|重选|重做|重新选)(?:一下|一段)?(?:吧)?',s) or re.fullmatch(
+            r'(?:只)?(?:换(?:一?段|一?个|掉)?|重选|更换|重新选|重做|重新做)(?:精彩)?前置(?:片段)?'
+            r'(?:[，,]?正片(?:保持原样|不动|不变))?(?:[，,]?(?:先)?做小样)?(?:吧)?',s):
+        return 'replace_intro',None
+    if not pending and (t.get('video') or t.get('sample')) and '前置' in s and re.search(
+            '音频有问题|声音有问题|卡顿|卡了|有重复|重复了|有问题|不对劲',s):
+        return 'intro_help',None
+    if not pending and t.get('video') and s in ('确认','确定'):
+        return 'redo_help',None
     if s in CONFIRM or (pending and s in ('继续制作','就这样做','确定','可以做了')):
         return 'clip_review','confirm'
     if re.fullmatch(r'(?:把)?封面[：:,，]?(?:再|重新)?(?:换|改|切换)(?:一?种|一?个|另一种|其他|别的|个别的)?(?:形式|方式|样式|模式|风格|方案)(?:吧|看看)?|(?:再)?换(?:一?个|一?种|另一种|其他|别的)封面(?:形式|方式|样式|风格|方案)',s):

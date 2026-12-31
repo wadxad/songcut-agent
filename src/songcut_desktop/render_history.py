@@ -84,6 +84,34 @@ def remember(t):
         rows.insert(0,row)
 
 
+def require_editable(t):
+    if t.get('kind')!='clip' or (t.get('video') and not t.get('rendered_mode')):
+        raise ValueError('只能重做从录播导出的单曲，已保留外部成片。')
+    if (t.get('locked') or t.get('job') or t.get('bv') or t.get('state') in c.ACTIVE
+            or t.get('state') in ('待人工发布','待处理','已登记发布') or c.has_draft(t)):
+        raise ValueError('当前项目有投稿或核验记录，请先复制项目再重做。')
+    if t.get('clip_proposal'):
+        raise ValueError('已有待确认方案，请先调整或取消方案。')
+    if not (t.get('video') or t.get('sample')):
+        raise ValueError('已经在制作阶段。可以发送「自动歌切」查看方案。')
+
+
+def reopen(t):
+    """Archive renders without letting a later mode switch resurrect a discarded export."""
+    from . import selection
+    require_editable(t)
+    selection.ensure_source(t)
+    remember(t)
+    for row in t['render_history']:
+        if ((t.get('video') and row.get('video')==t['video']) or
+                (t.get('sample') and row.get('sample')==t['sample'])):
+            row['retired']=True
+    for k in ('snap','check','agent_run','agent_checkpoint','draft_attempt','intro_preview','render_marks'):
+        t.pop(k,None)
+    t.update(video='',sample='',folder='',rendered_mode='',state='待编辑',job='',
+             message='已回到制作阶段，原文件保留在历史版本。')
+
+
 def retire_live_intro(t):
     """Keep legacy previews accessible without reusing an obsolete opening."""
     if (t['video_mode']!=c.LIVE or t['kind']!='clip' or t.get('video') or t.get('locked')
@@ -101,7 +129,7 @@ def available(row,key):
 
 
 def matching(t,mode):
-    rows=[v for v in t.get('render_history',[]) if v['mode']==mode and v.get('inputs')]
+    rows=[v for v in t.get('render_history',[]) if v['mode']==mode and v.get('inputs') and not v.get('retired')]
     if rows:
         view=dict(t,video_mode=mode)
         if mode==c.LIVE:view.update(intro_enabled=False,intro_range=None)

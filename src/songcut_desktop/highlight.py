@@ -4,6 +4,7 @@ from dataclasses import dataclass,asdict
 import json
 from pathlib import Path
 import re
+import subprocess
 
 import numpy as np
 
@@ -56,10 +57,59 @@ def manual(t,start,end):
     return Intro(start,start+((end-start)//100)*100,'手动选段')
 
 
-def choose(t,rows,env,attack,*,cuts=()):
+def repeated_audio(pcm,rate=12000):
+    """Detect adjacent replayed PCM packets, not similar phrases or periodic notes."""
+    # Whiten the signal before correlating to suppress sustained notes and bass.
+    x=np.diff(np.asarray(pcm,dtype=np.float32))
+    width=rate//4
+    for pos in range(0,len(x)-2*width,width//2):
+        block=x[pos:pos+width]
+        power=float(block@block)
+        if power<width*1e-7:continue
+        tail=x[pos+width:pos+width+3*rate]
+        size=1<<(len(tail)+width-2).bit_length()
+        dots=np.fft.irfft(np.fft.rfft(tail,size)*np.fft.rfft(block[::-1],size),size)[width-1:len(tail)]
+        energy=np.cumsum(np.r_[0.,tail*tail],dtype='d')
+        corr=dots/np.sqrt(power*np.maximum(1.e-8,energy[width:]-energy[:-width]))
+        peak=int(corr.argmax())
+        if corr[peak]<.985:continue
+        # A single strong, unique delay must continue into a second window.
+        corr[max(0,peak-8):peak+9]=0
+        if corr.max()>.92:continue
+        lag=peak+width
+        a=pos+width
+        b=min(a+width,pos+lag)
+        if b-a<width//2 or b+lag>len(x):continue
+        first,second=x[a:b],x[a+lag:b+lag]
+        if float(first@first)>len(first)*1.e-7 and np.linalg.norm(first-second)<.15*np.linalg.norm(first):
+            return (round(pos*1000/rate),round(lag*1000/rate))
+
+
+def replay_in(track,part):
+    args=['ffmpeg','-v','error','-nostdin','-ss',f'{part.start/1000:.3f}','-i',str(track),
+          '-t',f'{part.length/1000:.3f}','-map','0:a:0','-ac','1','-ar','12000','-f','f32le','pipe:1']
+    pcm=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True,
+                       creationflags=subprocess.CREATE_NO_WINDOW,timeout=30).stdout
+    return repeated_audio(np.frombuffer(pcm,dtype='<f4'))
+
+
+def choose(t,rows,env,attack,*,cuts=(),track=None,report=None):
     if not c.intro_active(t):return None
     if t.get('intro_range'):return manual(t,*t['intro_range'])
-    return candidate(t,rows,env,attack,cuts=cuts)
+    avoid=list(cuts)
+    for _ in range(6):
+        try:
+            part=candidate(t,rows,env,attack,cuts=avoid)
+        except ValueError:
+            if not avoid:raise
+            break
+        if track is None:return part
+        replay=replay_in(track,part)
+        if not replay:return part
+        if report:
+            report(f'前置候选在本曲 {c.clock(part.start+replay[0])} 附近有约 {replay[1]/1000:.2f} 秒音频重复，正在换段…')
+        avoid.append((part.start,part.end))
+    raise ValueError('没有找到其他合适的精彩片段。请手选前置或关闭精彩前置，原版本已保留。')
 
 
 def candidate(t,rows,env,attack,*,cuts=()):

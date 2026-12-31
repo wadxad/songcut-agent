@@ -997,6 +997,26 @@ class AgentStudio(PlannerMixin, ToolHost):
         if t['locked'] or t['state'] in c.ACTIVE:
             self.reply = '正在上传或核验，请稍后再试。\n'+agent.summary(t)
             return
+        if action=='intro_help':
+            self.reply=('**可以只换前置**　发送「换一段前置」会避开原选段，先出新小样，正片内容不变。'
+                        '要重新调整整首请说「重做成片」。旧文件会保留。' if c.intro_active(t) else agent_intro.describe(t))
+            return
+        if action=='redo_help':
+            self.reply=('当前没有待确认的操作。要退回制作请直接说「重做成片」，只换开头可说「换一段前置」。'
+                        if t.get('video') else '当前没有待放弃的成片。可说「自动歌切」查看方案。')
+            return
+        if action in ('redo_clip','replace_intro'):
+            if self.mcp.job or self.plan_loop:
+                self.reply='请在单曲中直接发送重做要求。'
+                return
+            if action=='replace_intro':
+                return agent_intro.replace_preview(self)
+            render_history.reopen(t)
+            self.persist()
+            self.load()
+            self.reply=('**已回到制作阶段**　旧成片或小样已存入「历史版本」，保留切点、封面、字幕和制作设置。\n\n'
+                        '可直接修改，或发送「自动歌切」查看方案。')
+            return
         if action=='clip_review':
             return clip_review.execute(self,arg)
         if action=='refresh_proposal':

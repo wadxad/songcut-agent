@@ -537,6 +537,87 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(t[name],before[name],name)
         self.assertTrue(self.core.intro_active(t))
 
+    def test_redo_clip_preserves_assets_and_does_not_reconnect(self):
+        from songcut_desktop import render_history,autocut
+        w,t=self.rendered_clip()
+        t.update(check={'ok':True},snap={'posted':False},subtitle='keep.srt',cover='keep.png',intro_enabled=True)
+        old=dict(t)
+        with patch.object(w.chat,'authorize_planning',side_effect=AssertionError('unexpected cloud call')):
+            self.assertIn('重做成片',self.submit_wait(w,'自动歌切'))
+            self.assertIn('制作阶段',self.submit_wait(w,'放弃成片'))
+            self.submit_wait(w,'确认放弃')
+            self.assertFalse(t['video'] or t['sample'] or t['folder'] or t.get('check') or t.get('snap'))
+            self.assertEqual(t['state'],'待编辑')
+            for k in ('title','subtitle','cover','start','end','video_mode'):
+                self.assertEqual(t[k],old[k])
+            for k in ('sample','video'):
+                self.assertTrue(render_history.available(t['render_history'][0],k))
+            self.assertFalse(render_history.reconnect(t))
+            self.assertEqual(len(t['render_history']),1)
+            with patch.object(autocut,'start_clip') as again:
+                self.submit_wait(w,'自动歌切')
+                again.assert_called_once_with(w,preview=True)
+
+    def test_redo_intro_switches_only_after_success(self):
+        from songcut_desktop import stage,highlight,render_history,agent_intro
+        w,t=self.rendered_clip()
+        t.update(intro_enabled=True,intro_preview=[1000,3000],intro_range=[1000,3000])
+        w.chat.refresh()
+        old=dict(t)
+        self.assertIn('换一段前置',w.chat.command_list)
+        self.assertIn('换一段前置',self.submit_wait(w,'因为前置的部分，音频有问题，我打算重新做'))
+        with patch.object(stage,'render',side_effect=ValueError('no usable preview')):
+            self.submit_wait(w,'换一段前置')
+        self.assertEqual(old,t)
+        preview=self.folder/'replacement.mp4'
+        preview.write_bytes(b'new sample')
+        def render(view,cfg,report,preview_at,avoid_intro):
+            self.assertFalse(view.get('intro_range') or view.get('video'))
+            self.assertEqual(avoid_intro,[[1000,3000]])
+            return str(preview)
+        with patch.object(stage,'render',side_effect=render),patch.object(highlight,'sample_details',
+                side_effect=lambda p:[4000,6000] if p==str(preview) else [1000,3000]):
+            self.assertIn('小样已就绪',self.submit_wait(w,'只换前置，先做小样'))
+        self.assertEqual(t['sample'],str(preview))
+        self.assertFalse(t['video'])
+        self.assertEqual(t['intro_range'],[4000,6000])
+        self.assertTrue(agent_intro.manual(t))
+        self.assertEqual(t['render_history'][0]['video'],old['video'])
+        self.assertTrue(render_history.available(t['render_history'][0],'sample'))
+        self.assertEqual(w.chat.command_list[:2],['播放小样','导出正片'])
+
+    def test_redo_protects_manual_link_draft_and_published(self):
+        from songcut_desktop import render_history,clip_review
+        w,t=self.rendered_clip()
+        for change in (dict(rendered_mode=''),dict(locked=True),dict(bv='BV1'),
+                       dict(state='待人工发布'),dict(state='待处理'),dict(state='上传中')):
+            view=dict(t,**change)
+            with self.assertRaises(ValueError):render_history.reopen(view)
+            self.assertEqual(view['video'],t['video'])
+        for text in ('不要重做成片','怎么放弃成片？','先别换前置','为什么换前置'):
+            self.assertIsNone(clip_review.route(t,text,None))
+
+    def test_redo_detects_pcm_replay_only_in_automatic_intros(self):
+        import numpy as np
+        from songcut_desktop import highlight
+        rng=np.random.default_rng(5)
+        pcm=rng.normal(0,.1,96000).astype('f')
+        self.assertIsNone(highlight.repeated_audio(pcm))
+        self.assertIsNone(highlight.repeated_audio(np.zeros_like(pcm)))
+        self.assertIsNone(highlight.repeated_audio(np.sin(np.arange(len(pcm))*.2)))
+        pcm[30616:46232]=pcm[15000:30616]
+        start,lag=highlight.repeated_audio(pcm)
+        self.assertAlmostEqual(lag,1301,delta=1)
+        t=dict(video_mode=self.core.STAGE,intro_enabled=True,start=0,end=40000)
+        vals=np.ones(800)
+        with patch.object(highlight,'replay_in',side_effect=[(start,lag),None]) as check:
+            chosen=highlight.choose(t,[],vals,vals,track='fixture')
+            first=check.call_args_list[0].args[1]
+            self.assertTrue(chosen.start>=first.end or first.start>=chosen.end)
+            t['intro_range']=[2000,6000]
+            self.assertEqual(highlight.choose(t,[],vals,vals,track='fixture').start,2000)
+            self.assertEqual(check.call_count,2)
+
     def test_pv_round_trip_history_and_playback(self):
         import json
         c=self.core
