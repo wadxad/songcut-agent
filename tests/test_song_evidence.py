@@ -76,6 +76,36 @@ class EvidenceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'已停止'):
                 e.fill_credits(parts,{},lambda _:None,[])
 
+    def test_credit_failure_isolated_and_duet_order_tolerated(self):
+        e=self.e
+        parts=[dict(self.s,song=str(i),recognition='高把握') for i in range(8)]
+        for i in (6,7):
+            parts[i]['matches']=[dict(song=str(i),artist='甲 / 乙')]
+        reply={'songs':[dict(id=0,song='6',version_type='原版',original='乙、甲'),
+                        dict(id=1,song='7',version_type='原版',original='甲')]}
+        issues=[]
+        with patch.object(e,'deep_ready',return_value=True),patch.object(e.providers,'chat',
+                side_effect=[ValueError('HTTP 503')]*4+[reply]) as request,patch.object(e.time,'sleep') as delay:
+            e.fill_credits(parts,{},lambda _:None,issues)
+        self.assertEqual(request.call_count,5)
+        self.assertEqual(delay.call_count,26)
+        self.assertEqual(len(issues),1)
+        self.assertEqual(parts[6]['original'],'乙、甲')
+        self.assertFalse(parts[7].get('original'))
+        self.assertTrue(all(not x.get('original') for x in parts[:6]))
+
+    def test_credit_malformed_batch_continues_but_cancellation_stops(self):
+        e=self.e
+        parts=[dict(self.s,song=str(i),recognition='高把握') for i in range(7)]
+        with patch.object(e,'deep_ready',return_value=True),patch.object(e.providers,'chat',
+                side_effect=[{},ValueError('HTTP 429')]) as request,patch.object(e.time,'sleep') as delay:
+            def report(line):
+                if '秒后重试' in line:raise ValueError('已停止')
+            with self.assertRaisesRegex(ValueError,'已停止'):
+                e.fill_credits(parts,{},report,[])
+            self.assertEqual(request.call_count,2)
+            delay.assert_not_called()
+
     def test_history_identity_manual_only_and_tolerance(self):
         e=self.e
         db=sqlite3.connect(':memory:')

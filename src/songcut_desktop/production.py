@@ -354,22 +354,27 @@ class Production:
             self.say(self.reply)
             return
         request=copy.deepcopy(t)
+        allow_credit=not current and c.auto_services(self)
         def state(item):
             return (songbook.preview_key(item),item.get('burn'),item.get('subtitle'),
+                    item.get('original_edited'),item.get('original_url'),item.get('original'),item.get('suggested'),
                     item.get('lyric_offset'),item.get('transcript'),item.get('source'),
                     item.get('sample'),item.get('video'),item.get('check'))
         original=songbook.previous(request)
         def work(report):
-            result=auto_lyrics.choose(request,report,online=not current,current=current)
+            from . import song_evidence
+            match,reason=auto_lyrics.choose(request,report,online=not current,current=current)
+            fields=(song_evidence.credit_from_take(request,match.origin,self.cfg,report)
+                    if match and allow_credit and not original else {})
             report('已核对歌词版本和时间范围。')
-            return result
+            return match,reason,fields
         def done(value):
             if (self.t is not t or t['locked'] or self.loading or state(t)!=state(request)
                     or original!=songbook.previous(t) or c.stamp(t['source'])!=request['identity']):
                 raise ValueError('歌曲、切点或文件已变更，未应用本次歌词。')
             if self.worker.isInterruptionRequested() or (getattr(self,'plan_loop',None) and self.plan_cancelled):
                 raise ValueError('已停止自动对词，原歌词已保留。')
-            match,reason=value
+            match,reason,fields=value
             if not match:
                 self.lyrics_pending=True
                 self.reply=f"《{t['song']}》歌词未对齐。"+reason
@@ -388,13 +393,17 @@ class Production:
                 return
             result=match.result
             path=songbook.store(t,result.rows,self.cfg)
-            values=songbook.reviewed(t,path,match.origin+' · 自动校准')
+            values=songbook.reviewed(dict(t,**fields),path,match.origin+' · 自动校准')
+            values.update(fields)
             restore=songbook.restore_mode(t)
             if restore and not values.get('previous_lyrics'):
                 values['previous_lyrics']=t.get('previous_lyrics')
             values.update(lyric_review=result.review,lyric_fallback=None,lyric_return=None,**restore)
             self.stage_change(**values)
             msg=f"《{t['song']}》已保存 {len(result.rows)} 句歌词。{match.origin}，{result.detail}。"
+            if fields:
+                msg+=f"\n原唱补查 · {fields['original']}（AI 待核）"
+                if not restore:self.load()
             if restore:
                 self.load()
                 msg+=' 已恢复「'+t['video_mode']+'」，可重新制作小样。'

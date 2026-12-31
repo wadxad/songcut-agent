@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import sqlite3
 import tempfile
+import time
+import unicodedata
 
 import requests
 
@@ -83,7 +85,7 @@ NOTICE=('指纹不足时，优先本地转写实唱，按歌名查询歌词库�
 
 
 CREDIT_BATCH=6
-CREDIT_NOTICE=f'对已确认歌名但缺原唱的歌曲，向 DeepSeek 发送歌名和指纹匹配的歌手线索，每 {CREDIT_BATCH} 首最多追加 1 次推理请求，可能计费。'
+CREDIT_NOTICE=f'对已确认歌名但缺原唱的歌曲，向 DeepSeek 发送歌名和版本歌手线索，每批最多 {CREDIT_BATCH} 首，临时服务异常最多重试 3 次，可能计费。'
 
 
 def needs_credit(part):
@@ -91,14 +93,41 @@ def needs_credit(part):
             and not part.get('original_url') and not part.get('locked') and not part.get('check')
             and not part.get('bv') and part.get('verdict')!='不选'
             and clean(part['song'])==part['song']
-            and all(rec.song_key(hit['song'])==rec.song_key(part['song']) for hit in part.get('matches',())))
+            and all(isinstance(hit,dict) and isinstance(hit.get('song'),str)
+                    and rec.song_key(hit['song'])==rec.song_key(part['song'])
+                    and (not hit.get('artist') or isinstance(hit['artist'],str))
+                    for hit in part.get('matches') or ()))
+
+
+def same_artists(a,b):
+    """Accept different ordering of co-credits, never a partial match."""
+    def members(text):
+        return sorted(rec.normalized(s) for s in re.split(r'[/、,，;；&＆]',text) if rec.normalized(s))
+    left=members(a)
+    return bool(left) and left==members(b)
+
+
+def credit_request(cfg,prompt,payload,report):
+    for attempt in range(4):
+        try:
+            rows=providers.chat(cfg,prompt,payload,thinking=True).get('songs')
+            if not isinstance(rows,list):raise ValueError('原唱格式异常')
+            return rows
+        except (OSError,ValueError,requests.RequestException) as exc:
+            temporary=(isinstance(exc,(requests.Timeout,requests.ConnectionError,TimeoutError))
+                       or re.search(r'HTTP (?:408|429|50[0234])\b',str(exc))
+                       or isinstance(exc.__cause__,(requests.Timeout,requests.ConnectionError)))
+            if '已停止' in str(exc) or not temporary or attempt==3:raise
+            for left in range((3,8,15)[attempt],0,-1):
+                report(f'原唱服务暂时不可用，{left} 秒后重试本批（{attempt+1}/3）…')
+                time.sleep(1)
 
 
 def fill_credits(parts,cfg,report,issues):
     """After final title resolution, fill only missing credits. No media or transcript required."""
     pending=[part for part in parts if needs_credit(part)]
     if not pending or not deep_ready():return
-    prompt=providers.ORIGINAL_RULE+"""歌名已确定。versions 仅为指纹命中的版本歌手，可能是伴奏、翻唱或 AI，不能直接当原唱。
+    prompt=providers.ORIGINAL_RULE+"""歌名已确定。versions 是指纹或同步歌词命中的版本歌手，可能是伴奏、翻唱或 AI，不能直接当原唱。若是合唱原版，必须完整保留全部原唱，姓名用顿号分隔。
 先回忆该歌名对应的代表性作品、首发歌手、作曲和年份。歌名唯一明确时，即使 versions 为空、命中冷门翻唱或伴奏，也要填写能确认的原唱。
 同名不同曲必须用版本线索消歧，不能按年份挑最早的同名歌。翻唱版本请填写翻唱版和原版的作曲人，必须是同一作品。
 原样返回 id 和 song（含版本说明）。version_type 只用 原版、翻唱、无版本线索、待核。无法确认时 original 留空。
@@ -106,19 +135,22 @@ def fill_credits(parts,cfg,report,issues):
     for start in range(0,len(pending),CREDIT_BATCH):
         batch=pending[start:start+CREDIT_BATCH]
         payload=[dict(id=i,song=p['song'],versions=list(dict.fromkeys(
-                 h['artist'][:80] for h in p.get('matches',()) if h.get('artist')))[:5])
-                 for i,p in enumerate(batch,start)]
+                 h['artist'][:80] for h in p.get('matches') or () if h.get('artist')))[:5])
+                 for i,p in enumerate(batch)]
         report(f'核对原唱 · {start+1}–{start+len(batch)} / {len(pending)}')
         try:
-            rows=providers.chat(cfg,prompt,payload,thinking=True).get('songs')
-            if not isinstance(rows,list):raise ValueError('原唱格式异常')
+            rows=credit_request(cfg,prompt,payload,report)
         except (OSError,ValueError,requests.RequestException) as exc:
             if '已停止' in str(exc):raise
-            issues.append('原唱查询失败，已保留识曲结果。')
-            return
+            issues.append(f'原唱查询失败（第 {start+1}–{start+len(batch)} 项），已保留识曲结果。')
+            if re.search(r'HTTP (?:401|402|403)\b',str(exc)):
+                issues.append('请检查原唱服务的密钥、权限或余额。')
+                return
+            continue
         for item,part in zip(payload,batch):
             matches=[r for r in rows if isinstance(r,dict) and type(r.get('id')) is int and r['id']==item['id']]
-            if len(matches)!=1 or matches[0].get('song')!=item['song']:continue
+            if len(matches)!=1 or not isinstance(matches[0].get('song'),str):continue
+            if unicodedata.normalize('NFKC',matches[0]['song']).strip()!=unicodedata.normalize('NFKC',item['song']):continue
             row=matches[0]
             fields=c.credit(item['song'],row.get('original'))
             if not fields or row.get('version_type') not in ('原版','翻唱','无版本线索'):continue
@@ -128,12 +160,31 @@ def fill_credits(parts,cfg,report,issues):
                 if rec.normalized(version)!=rec.normalized(original):continue
             if row['version_type']=='无版本线索' and item['versions']:continue
             if row['version_type']=='原版' and item['versions'] and not any(
-                    rec.normalized(s)==rec.normalized(fields['original']) for s in item['versions']):continue
+                    same_artists(s,fields['original']) for s in item['versions']):continue
             if row['version_type']=='翻唱':
                 if not (isinstance(version,str) and isinstance(original,str) and c.credit(item['song'],version)
                         and c.credit(item['song'],original)):continue
-                if any(rec.normalized(v)==rec.normalized(fields['original']) for v in item['versions']):continue
+                if any(same_artists(v,fields['original']) for v in item['versions']):continue
             part.update(fields)
+
+
+def credit_from_take(t,origin,cfg,report):
+    """One supplemental credit check after successful online alignment, never at posting."""
+    if (t.get('kind')!='clip' or not t.get('song') or any(t.get(k) for k in (
+            'original','original_edited','original_url','locked','job','check','video','bv','draft_attempt'))):
+        return {}
+    provider,_,artist=origin.partition(' · ')
+    if provider not in ('LRCLIB','网易云音乐') or not c.credit(t['song'],artist):return {}
+    part=t.get('suggested') or {}
+    if part.get('song')!=t['song'] or not needs_credit(part):return {}
+    versions=[hit['artist'] for hit in part.get('matches') or () if hit.get('artist')]
+    if versions and not all(same_artists(v,artist) for v in versions):return {}
+    if not deep_ready():return {}
+    data=dict(part,matches=[dict(song=t['song'],artist=artist)])
+    issues=[]
+    fill_credits([data],cfg,report,issues)
+    if issues:report('原唱补查未完成，继续保留已对齐的歌词。')
+    return c.inherit_credit(t['song'],data)
 
 
 def excerpts(part):

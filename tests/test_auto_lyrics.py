@@ -54,6 +54,37 @@ class AutoLyricsTests(unittest.TestCase):
         self.assertTrue(self.host.prepare_lyrics(resume))
         resume.assert_not_called()
 
+    def test_verified_title_rechecks_missing_duet_credit_and_caption_signature(self):
+        from songcut_desktop import song_evidence as e
+        self.t.update(suggested=dict(song='Fixture',recognition='高把握',matches=[
+            dict(song='Fixture',artist='Singer A / Singer B')]))
+        self.find.return_value=[('网易云音乐 · Singer A、Singer B',self.rows,None)]
+        response=dict(songs=[dict(id=0,song='Fixture',original='Singer B、Singer A',version_type='原版')])
+        with patch.object(e,'deep_ready',return_value=True),patch.object(e.providers,'chat',return_value=response) as chat:
+            self.host.sync_lyrics()
+            self.assertEqual(self.t['original'],'Singer B、Singer A')
+            self.assertEqual(self.t['original_source'],'AI 待核')
+            self.assertTrue(self.book.available(self.t))
+            self.assertEqual(self.t['lyric_key'],self.book.signature(self.t))
+            self.assertEqual(chat.call_args.args[2],[dict(id=0,song='Fixture',versions=['Singer A、Singer B'])])
+            self.host.sync_lyrics()
+            chat.assert_called_once()
+
+    def test_credit_fallback_never_blindly_copies_a_version_artist(self):
+        from songcut_desktop import song_evidence as e
+        part=dict(song='Fixture',recognition='高把握',matches=[dict(song='Fixture',artist='Cover')])
+        t=dict(self.t,suggested=part)
+        with patch.object(e,'deep_ready',return_value=True),patch.object(e.providers,'chat',return_value={'songs':[]}) as chat:
+            for changes in (dict(original='已确认'),dict(original_edited=True),dict(video='done'),
+                            dict(check={'ok':True}),dict(song='新歌'),dict(locked=True),dict(original_url='proof')):
+                self.assertFalse(e.credit_from_take(dict(t,**changes),'LRCLIB · Cover',{},lambda _:None))
+            self.assertFalse(e.credit_from_take(t,'网易云音乐 · Other',{},lambda _:None))
+            chat.assert_not_called()
+            self.assertFalse(e.credit_from_take(t,'LRCLIB · Cover',{},lambda _:None))
+            chat.assert_called_once()
+            self.assertFalse(t['original'])
+            self.assertNotIn('original',part)
+
     def test_existing_retimed_separately_and_reversible(self):
         self.host.sync_lyrics()
         original=self.t['subtitle']
