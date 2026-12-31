@@ -249,7 +249,7 @@ def draw_board(host):
     t = host.t
     mode = t['video_mode']
     if mode not in c.ILLUSTRATED or not scenes.boards(t):
-        host.reply = '请先“规划歌切形式”或发送“切点与正片”准备 PV / MV / OP 分镜。'
+        host.reply = '请先发送「规划歌切形式」，再说「查看分镜」核对原画。'
         return
     if t['video'] or t.get('check'):
         host.reply = '已保留成片和预检，请在新版本中补画。'

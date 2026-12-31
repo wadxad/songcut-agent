@@ -79,13 +79,10 @@ def adjust(host,number,*,shift=None):
     part=root['candidates'][number-1]
     child=host.existing().get(c.interval(part))
     if child:
-        if shift:
-            raise ValueError('该候选已有单曲，请在左侧单曲项目里调整实际切点。')
         host.show_candidates=False
         host.select_project(child['id'])
         host.chat.refresh()
-        host.editor()
-        return
+        return host.edit_cut(shift)
     selection.ensure_source(root)
     desk=host.chat.desk
     host.show_candidates=False

@@ -219,7 +219,7 @@ class Production:
         if not self.t or self.loading or self.busy or self.t['locked']:return
         if self.t['video_mode']==c.LIVE:return
         self.stage_change(intro_enabled=enabled,intro_policy='manual')
-        self.say('已开启精彩前置。'+highlight.describe(self.t)+'，点第 6 步试听衔接。' if enabled
+        self.say('已开启精彩前置。'+highlight.describe(self.t)+'，发送「制作小样」试听衔接。' if enabled
                  else '已关闭精彩前置，按原切点播放。')
 
     def intro_settings(self):

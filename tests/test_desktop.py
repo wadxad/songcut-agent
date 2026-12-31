@@ -529,13 +529,13 @@ class DesktopTests(unittest.TestCase):
         t.update(intro_enabled=True,intro_range=[1500,4000],intro_policy='manual',intro_preview=[1500,4000])
         for name in ('sample','video'):render_history.mark(t,name)
         before=dict(t)
-        w.render_mode.setCurrentText(self.core.LIVE)
+        w.mode.setCurrentText(self.core.LIVE)
         self.assertFalse(t['intro_enabled'] or t['intro_range'] or t.get('sample') or t['video'])
-        self.assertTrue(w.intro_switch.isHidden())
+        self.assertFalse(self.core.intro_active(t))
         w.request('恢复多图插画 PV')
         for name in ('video_mode','video','sample','intro_enabled','intro_range','intro_preview','intro_policy'):
             self.assertEqual(t[name],before[name],name)
-        self.assertFalse(w.intro_switch.isHidden())
+        self.assertTrue(self.core.intro_active(t))
 
     def test_pv_round_trip_history_and_playback(self):
         import json
@@ -543,7 +543,7 @@ class DesktopTests(unittest.TestCase):
         w,t=self.rendered_clip()
         before=dict(t)
         t.update(check={'ok':True},snap={'posted':False})
-        w.render_mode.setCurrentText(c.STAGE)
+        w.mode.setCurrentText(c.STAGE)
         w.conversation()
         self.assertFalse(t['video'] or t['sample'] or t['folder'])
         self.assertNotIn('check',t)
@@ -570,8 +570,8 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(t['stage_scene'],'new-background.png')
         self.assertIn('播放成片',w.chat.command_list)
         for _ in range(2):
-            w.render_mode.setCurrentText(c.STAGE)
-            w.render_mode.setCurrentText(c.PV)
+            w.mode.setCurrentText(c.STAGE)
+            w.mode.setCurrentText(c.PV)
             self.assertEqual(t['video'],before['video'])
             self.assertEqual(len(t['render_history']),1)
 
@@ -611,8 +611,8 @@ class DesktopTests(unittest.TestCase):
         history.mark(t,'video')
         history.mark(t,'sample')
         Path(t['source']).write_bytes(b'changed source')
-        w.render_mode.setCurrentText(self.core.STAGE)
-        w.render_mode.setCurrentText(self.core.PV)
+        w.mode.setCurrentText(self.core.STAGE)
+        w.mode.setCurrentText(self.core.PV)
         self.assertFalse(t['video'] or t['sample'])
         self.assertTrue(history.available(t['render_history'][0],'video'))
 
@@ -620,13 +620,13 @@ class DesktopTests(unittest.TestCase):
         c=self.core
         w,t=self.rendered_clip()
         pv=t['video']
-        w.render_mode.setCurrentText(c.STAGE)
+        w.mode.setCurrentText(c.STAGE)
         video=self.folder/'stage.mkv'
         video.write_bytes(b'stage')
         w.update_task(video=str(video),rendered_mode=c.STAGE,folder=str(self.folder))
-        w.render_mode.setCurrentText(c.PV)
+        w.mode.setCurrentText(c.PV)
         self.assertEqual(t['video'],pv)
-        w.render_mode.setCurrentText(c.STAGE)
+        w.mode.setCurrentText(c.STAGE)
         self.assertEqual(t['video'],str(video))
         self.assertFalse(t.get('sample'))
         self.assertEqual(len(t['render_history']),2)
@@ -635,7 +635,7 @@ class DesktopTests(unittest.TestCase):
         from PySide6.QtCore import Qt,QPoint,QPointF
         from PySide6.QtGui import QWheelEvent
         w,t=self.rendered_clip()
-        for box in (w.render_mode,w.mode):
+        for box in (w.mode,):
             event=QWheelEvent(QPointF(),QPointF(),QPoint(),QPoint(0,120),Qt.NoButton,
                               Qt.NoModifier,Qt.NoScrollPhase,False)
             box.wheelEvent(event)
@@ -692,15 +692,106 @@ class DesktopTests(unittest.TestCase):
         root,clips=self.project_group(w)
         w.chat.tree.setCurrentItem(w.chat.items[clips[0]["id"]])
         w.chat.input.setPlainText("草稿")
-        for command,page in [("切点与正片",0),("标题与封面",1),("投稿核验",2),("设置",3)]:
+        self.assertFalse(hasattr(w,'tools_window') or hasattr(w,'stack'))
+        for command in ('切点与正片','打开剪辑窗口','标题与封面','投稿核验','编辑标题'):
             w.chat.submit(command)
-            self.assertTrue(w.tools_window.isVisible(),command)
+            self.assertFalse(w.settings_window.isVisible(),command)
+            self.assertIsNone(self.app.activeModalWidget())
             self.assertIs(w.centralWidget(),w.chat)
-            self.assertEqual(w.stack.currentIndex(),page)
-            w.tools_window.reject()
             self.assertTrue(w.chatting())
             self.assertEqual(w.chat.input.toPlainText(),"草稿")
             self.assertIs(w.t,clips[0])
+            if command=='投稿核验':self.assertIn('## 投稿资料',w.reply)
+        w.chat.submit('设置')
+        self.assertTrue(w.settings_window.isVisible())
+        w.settings_window.reject()
+        self.assertTrue(w.chatting())
+
+    def test_inline_child_double_click_shift_save_and_return(self):
+        from songcut_desktop import render_history
+        w,root,parts=self.dispute()
+        child=w.make_clip(parts[1],2)
+        sample=self.folder/'old-preview.mp4'
+        sample.write_bytes(b'old')
+        child.update(sample=str(sample),subtitle='fixture.srt',lyric_offset=80)
+        render_history.mark(child,'sample')
+        w.new(child)
+        w.conversation()
+        chat=w.chat
+        chat.input.setPlainText('未发送')
+        chat.tree.itemDoubleClicked.emit(chat.items[child['id']],0)
+        self.assertTrue(chat.desk.single and chat.desk.wave.isVisible())
+        self.assertTrue(chat.monitor.isVisible())
+        self.assertFalse(chat.desk.library.isVisible())
+        self.assertIsNone(self.app.activeModalWidget())
+        self.assertEqual(chat.input.toPlainText(),'未发送')
+        self.assertEqual(chat.desk.wave.region,(950000,1482000))
+        self.assertFalse(chat.desk.prev.isVisible())
+        self.submit_wait(w,'开头提前45秒')
+        self.assertEqual(chat.desk.wave.region,(905000,1482000),w.reply)
+        self.assertEqual(child['start'],950000)
+        chat.desk.close_cut.click()
+        self.assertFalse(chat.desk.single or chat.monitor.isVisible())
+        chat.cut_btn.click()
+        self.assertEqual(chat.desk.wave.region,(905000,1482000))
+        chat.desk.save.click()
+        self.assertEqual(child['start'],905000,w.reply)
+        self.assertEqual(child['lyric_offset'],45080)
+        self.assertFalse(child['sample'])
+        self.assertEqual(child['render_history'][0]['sample'],str(sample))
+        self.assertTrue(sample.exists())
+        self.assertEqual(root['candidates'][1]['start'],950000)
+        self.assertEqual(child['suggested']['start'],950000)
+        self.assertFalse(chat.desk.save.isVisible())
+        chat.tree.setCurrentItem(chat.items[root['id']])
+        self.assertFalse(chat.desk.single)
+        self.assertTrue(chat.desk.library.isVisible())
+        self.assertIs(chat.monitor.parent(),chat.column)
+        self.assertIn((950000,1482000),w.existing())
+        self.assertEqual(next(t for t in w.store.load()[1] if t['id']==child['id'])['start'],905000)
+
+    def test_inline_child_gallery_and_locked_export(self):
+        w,t=self.review_song()
+        image=self.folder/'cover.png'
+        self.core.Image.new('RGB',(800,600),'teal').save(image)
+        w.update_task(cover=str(image))
+        w.conversation()
+        self.assertTrue(w.chat.gallery.isVisible())
+        w.chat.cut_btn.click()
+        self.assertTrue(w.chat.desk.single)
+        self.assertFalse(w.chat.gallery.isVisible())
+        self.submit_wait(w,'标题与封面')
+        self.assertTrue(w.chat.gallery.isVisible())
+        self.assertFalse(w.chat.desk.single)
+        self.assertIsNone(self.app.activeModalWidget())
+        t.update(video=t['source'],locked=True,state='上传中')
+        w.chat.refresh()
+        w.chat.tree.itemDoubleClicked.emit(w.chat.items[t['id']],0)
+        self.assertIn('## 投稿资料',w.reply)
+        self.assertFalse(w.chat.cut_btn.isVisible())
+        self.submit_wait(w,'打开剪辑')
+        self.assertFalse(w.chat.desk.single)
+
+    def test_inline_child_cut_commands_and_completed_history(self):
+        w,t=self.review_song()
+        t.update(video=t['source'],rendered_mode=self.core.LIVE)
+        w.conversation()
+        self.submit_wait(w,'调整切点')
+        self.assertIn('已预填',self.submit_wait(w,'起点延后半秒'))
+        w.chat.desk.close_cut.click()
+        self.submit_wait(w,'还原切点')
+        self.assertEqual(w.chat.desk.wave.region,(0,4000))
+        self.assertTrue(t['video'])
+        self.submit_wait(w,'终点提前1秒')
+        with patch.object(w,'export') as export:
+            self.assertIn('尚未保存',self.submit_wait(w,'导出正片'))
+            export.assert_not_called()
+        w.chat.desk.close_cut.click()
+        self.assertIn('已保存单曲切点',self.submit_wait(w,'保存切点'))
+        self.assertEqual(t['end'],3000)
+        self.assertFalse(t['video'])
+        self.assertEqual(t['render_history'][0]['video'],t['source'])
+        self.assertTrue(Path(t['source']).is_file())
 
     def test_project_delete_cancel_group_undo_and_persistence(self):
         from songcut_desktop import projects
@@ -1102,7 +1193,7 @@ class DesktopTests(unittest.TestCase):
         w.conversation()
         before=deepcopy(t)
         with patch.object(providers,'chat',side_effect=AssertionError('network')), \
-                patch.object(w,'editor',side_effect=AssertionError('editor')), \
+                patch.object(w,'open_settings',side_effect=AssertionError('settings')), \
                 patch.object(w,'send',side_effect=AssertionError('upload')):
             w.chat.input.setPlainText('保留输入内容')
             w.chat.materials_btn.click()
@@ -1113,7 +1204,7 @@ class DesktopTests(unittest.TestCase):
             self.assertIn('标签一，标签二，示例歌曲',w.reply)
             self.assertIn('歌单',w.reply)
             self.assertIn('原唱尚未确定',w.reply)
-            self.assertFalse(w.tools_window.isVisible())
+            self.assertFalse(w.settings_window.isVisible())
             self.assertNotIn('标题与封面',w.chat.command_list)
             w.chat.prompts[2].click()
             self.assertIn('## 投稿资料',w.reply)
@@ -1125,9 +1216,9 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(agent.parse(text),('materials',None))
         for text in ('不要打开投稿资料','投稿资料齐了吗'):
             self.assertIsNone(agent.parse(text))
-        w.editor(1)
-        w.to_draft.click()
-        self.assertFalse(w.tools_window.isVisible())
+        self.submit_wait(w,'标题与封面')
+        w.chat.materials_btn.click()
+        self.assertFalse(w.settings_window.isVisible())
         self.assertIn('## 投稿资料',w.reply)
 
     def test_materials_snapshot_is_used_only_if_current_or_active(self):
@@ -1240,7 +1331,7 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse(w.busy)
             self.assertFalse(w.action)
             self.assertFalse(t['locked'])
-            self.assertTrue(w.fill_btn.isEnabled())
+            self.assertIn('上传并填稿',w.chat.command_list)
             self.assertTrue(w.tag.isEnabled())
             self.assertNotIn('锁定',agent.materials(t,w.cfg))
             self.assertFalse(w.store.conn.execute("select json_extract(data,'$.locked') from records where id=?",(t['id'],)).fetchone()[0])
@@ -1263,8 +1354,9 @@ class DesktopTests(unittest.TestCase):
             w.chat.hints.itemClicked.emit(w.chat.hints.currentItem())
             wait()
             self.assertEqual(len(calls),5)
-            w.editor(2)
-            w.fill_btn.click()
+            self.submit_wait(w,'投稿核验')
+            self.assertEqual(len(calls),5)
+            self.submit_wait(w,'上传并填稿')
             wait()
             self.assertEqual(len(calls),6)
             w.conversation()
@@ -1296,7 +1388,7 @@ class DesktopTests(unittest.TestCase):
         from PySide6.QtWidgets import QPushButton
         from songcut_desktop import providers, studio
         w=self.window()
-        w.editor(3)
+        w.open_settings()
         self.app.processEvents()
         links={b.accessibleName():b for b in w.findChildren(QPushButton) if b.text()=="官网获取 API Key"}
         self.assertEqual(len(links),2)
@@ -2251,10 +2343,11 @@ class DesktopTests(unittest.TestCase):
         w.conversation()
         self.submit_wait(w,"调整第2首")
         self.assertIs(w.t,child)
-        self.assertTrue(w.tools_window.isVisible())
-        self.assertEqual(w.stack.currentIndex(),0)
+        self.assertFalse(w.settings_window.isVisible())
+        self.assertTrue(w.chat.desk.single)
+        self.assertEqual(w.chat.desk.wave.region,(950000,1482000))
         self.assertEqual(len(w.tasks),2)
-        w.tools_window.reject()
+        w.chat.desk.close_cut.click()
         self.assertTrue(w.chatting())
 
     def test_reopen_project_with_saved_picker(self):
@@ -2771,7 +2864,7 @@ class DesktopTests(unittest.TestCase):
     def test_live_intro_commands_and_proposal_override(self):
         from songcut_desktop import agent_intro,agent_direction,autocut,clip_review,next_steps
         w,t=self.review_song()
-        self.assertTrue(w.intro_switch.isHidden())
+        self.assertFalse(self.core.intro_active(t))
         self.assertNotIn('auto_intro',agent_direction.clip_status(t,w.cfg)[1])
         self.assertFalse(any('精彩前置' in s for s in next_steps.guide(t,cfg=w.cfg)[1]))
         with patch.object(agent_intro,'evidence',side_effect=AssertionError('unneeded intro analysis')), \

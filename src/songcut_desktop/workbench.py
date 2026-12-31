@@ -147,11 +147,12 @@ class Monitor(QLabel):
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
-        self.setFixedHeight(min(260,max(110,min(self.chat.height()//4,round(self.width()*9/16)))))
+        if not self.chat.desk.single:
+            self.setFixedHeight(min(260,max(110,min(self.chat.height()//4,round(self.width()*9/16)))))
         self.render_frame()
 
     def mousePressEvent(self,event):
-        if event.button()==Qt.LeftButton and self.chat.picker and not self.chat.host.busy:
+        if event.button()==Qt.LeftButton and self.chat.desk.wave and not self.chat.host.busy:
             self.chat.desk.toggle()
 
 
@@ -314,6 +315,7 @@ class Workbench(QFrame):
         self.setMinimumWidth(410)
         self.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Expanding)
         self.project=None
+        self.single=False
         self.wave=None
         self.key=None
         self.part=None
@@ -334,7 +336,20 @@ class Workbench(QFrame):
         self.right=button('助手',lambda:self.fold(chat.column),'edge')
         self.left.setToolTip('显示或收起项目栏')
         self.right.setToolTip('显示或收起视频和助手')
-        layout.addLayout(row(self.left,label('歌曲工作台','deskTitle'),self.count,1,self.search,self.right))
+        self.library=QWidget()
+        library=QVBoxLayout(self.library)
+        library.setContentsMargins(0,0,0,0)
+        library.setSpacing(10)
+        library.addLayout(row(self.left,label('歌曲工作台','deskTitle'),self.count,1,self.search,self.right))
+        layout.addWidget(self.library)
+        self.clip_header=QWidget()
+        self.clip_note=label('','dim')
+        self.clip_note.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        self.close_cut=button('收起',chat.close_cut,'edge')
+        self.clip_header.setLayout(row(label('单曲切点','deskTitle'),(self.clip_note,1),self.close_cut))
+        self.clip_header.layout().setContentsMargins(0,0,0,0)
+        self.clip_header.hide()
+        layout.addWidget(self.clip_header)
         self.group=QButtonGroup(self)
         self.tabs=[]
         self.names=['全部','待识曲','有插话','已勾选']
@@ -353,7 +368,7 @@ class Workbench(QFrame):
         self.details.setCheckable(True)
         filters.addWidget(self.all)
         filters.addWidget(self.details)
-        layout.addLayout(filters)
+        library.addLayout(filters)
         self.slot=QVBoxLayout()
         layout.addLayout(self.slot,1)
         self.empty=label('在右侧告诉助手“自动歌切”','dim')
@@ -485,7 +500,34 @@ class Workbench(QFrame):
         self.resize_wave()
         self.wave.setFocus()
         if c.interval(self.part) in self.host.existing():
-            self.notice('已建单曲，底部可试听。要改切点，请在左侧打开对应单曲。')
+            self.notice('已建单曲，双击左侧对应的单曲即可在底部调整切点。')
+
+    def set_single(self,active):
+        if active==self.single:return
+        self.single=active
+        self.library.setVisible(not active)
+        self.clip_header.setVisible(active)
+        self.prev.setVisible(not active)
+        self.next.setVisible(not active)
+        self.emptyBox.setVisible(not active and not self.chat.picker)
+        monitor=self.chat.monitor
+        if active:
+            self.slot.addWidget(monitor,1)
+            monitor.setMinimumHeight(100)
+            monitor.setMaximumHeight(16777215)
+            monitor.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Expanding)
+            self.expand.setChecked(True)
+            self.clip_note.setText('拖动两侧手柄，试听后保存')
+        else:
+            self.chat.column.layout().insertWidget(0,monitor)
+            monitor.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
+            monitor.setFixedHeight(175)
+        monitor.setVisible(active or self.chat.compact)
+
+    def focus_clip(self):
+        t=self.host.t
+        self.focus_part(t,None,(0,t['duration']),None)
+        if self.key in self.drafts:self.clip_note.setText('切点未保存')
 
     def reset(self,key):
         self.project=key
@@ -555,7 +597,7 @@ class Workbench(QFrame):
             tab.setText(f'{self.names[i]} {counts[i]}')
         self.count.setText(f'{counts[0]} 首')
         self.search.setEnabled(bool(p))
-        self.emptyBox.setVisible(not p)
+        self.emptyBox.setVisible(not p and not self.single)
         self.context.setVisible(n>0)
         if n:
             ids='、'.join(f'{i:02}' for i in p.selected())
@@ -589,21 +631,25 @@ class Workbench(QFrame):
         if not picker:return
         index=picker.songs.indexOfTopLevelItem(picker.songs.currentItem())
         if index+1 not in picker.visible_numbers:return
+        from .candidate_editor import review_cue
+        part=picker.parts[index]
+        bounds=(picker.parts[index-1]['end'] if index else 0,
+                picker.parts[index+1]['start'] if index+1<len(picker.parts) else self.host.t['duration'])
+        self.focus_part(part,index,bounds,review_cue(part,picker.notes[index]))
+
+    def focus_part(self,part,index,bounds,cue):
         h=self.host
         self.index=index
-        self.part=part=picker.parts[index]
+        self.part=part
         a,b=c.interval(part)
         key=(self.project,a,b)
-        self.title.setText(part.get('song') or f'候选 {index+1:02}')
+        self.title.setText(part.get('song') or ('单曲' if self.single else f'候选 {index+1:02}'))
         self.title.setToolTip(self.title.text())
         self.sound.setText('取消静音' if h.audio.isMuted() else '静音')
-        bounds=(picker.parts[index-1]['end'] if index else 0,
-                picker.parts[index+1]['start'] if index+1<len(picker.parts) else h.t['duration'])
         if self.key==key and self.wave.bounds==bounds:
             self.refresh_edges()
             self.play_state()
             return
-        from .candidate_editor import review_cue
         self.stop_wave()
         self.key=key
         self.part=part
@@ -612,7 +658,7 @@ class Workbench(QFrame):
             if start<bounds[0] or end>bounds[1]:
                 self.drafts.pop(key)
                 self.notice('相邻切点已变化，原草稿与相邻歌曲重叠，请重新调整。')
-        self.wave=wave=DeckWave(self,h.t['source'],a,b,bounds,review_cue(part,picker.notes[index]))
+        self.wave=wave=DeckWave(self,h.t['source'],a,b,bounds,cue)
         wave.parent_desk=self
         self.track.addWidget(wave)
         self.resize_wave()
@@ -729,10 +775,10 @@ class Workbench(QFrame):
         dirty=self.key in self.drafts
         self.save.setVisible(dirty)
         self.duration.setVisible(self.width()>=735 and not dirty)
-        self.undo.setVisible(dirty or bool(self.host.t.get('quality_undo')))
+        self.undo.setVisible(dirty or (not self.single and bool(self.host.t.get('quality_undo'))))
         self.undo.setText('还原' if dirty else '↶ 撤销')
         self.undo.setToolTip('还原当前歌曲的未保存切点' if dirty else '撤销上次已保存的调整')
-        editable=c.interval(self.part) not in self.host.existing()
+        editable=not self.host.t['locked'] if self.single else c.interval(self.part) not in self.host.existing()
         for edge in (self.begin,self.end):
             edge.compact(self.width())
             for control in (edge.time,edge.back,edge.forward,edge.mark):
@@ -740,11 +786,15 @@ class Workbench(QFrame):
 
     def notice(self,message):
         self.host.say(message)
+        if self.single:
+            self.clip_note.setText(message or ('切点未保存' if self.key in self.drafts else '拖动两侧手柄，试听后保存'))
+            self.clip_note.setToolTip(self.clip_note.text())
         if self.chat.picker:self.chat.picker.show_status(message)
 
     def trim(self,tail,pos):
         if self.host.busy or not self.wave:return
-        if c.interval(self.part) in self.host.existing():
+        if self.single and (self.host.t is not self.part or self.part['locked']):return
+        if not self.single and c.interval(self.part) in self.host.existing():
             self.notice('已有单曲，请在单曲项目里调整切点。')
             return
         self.host.pause_preview()
@@ -752,7 +802,10 @@ class Workbench(QFrame):
         a,b=(a,pos) if tail else (pos,b)
         from .candidate_editor import check_interval
         try:
-            check_interval(self.host.t,self.index,a,b)
+            if self.single:
+                check_cut(self.host.t,a,b)
+            else:
+                check_interval(self.host.t,self.index,a,b)
         except ValueError as exc:
             self.notice(str(exc))
             return
@@ -777,4 +830,11 @@ class Workbench(QFrame):
 
     def save_trim(self):
         if self.key not in self.drafts:return
+        if self.single:
+            return self.host.request('',approved=('clip_trim',(self.key,self.drafts[self.key])))
         self.host.request('',approved=('desk_trim',(self.index,self.key,self.drafts[self.key])))
+
+
+def check_cut(t,a,b):
+    if not 0<=a<b<=t['duration'] or b-a<500:
+        raise ValueError('切点须在录播内，选段至少 0.5 秒。')

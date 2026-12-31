@@ -41,7 +41,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         self.chat = Chat(self)
         self.setCentralWidget(self.chat)
         self.mcp = DesktopRequests(self)
-        self.tools_window.finished.connect(self.conversation)
+        self.settings_window.finished.connect(self.conversation)
         self.conversation()
 
     def closeEvent(self, event):
@@ -79,28 +79,57 @@ class AgentStudio(PlannerMixin, ToolHost):
         return self.step.action=='upload_draft'
 
     def chatting(self):
-        return self.chat is not None and not self.tools_window.isVisible()
+        return self.chat is not None and not self.settings_window.isVisible()
 
     def conversation(self):
         if self.busy:
             return
         self.pause_preview()
         self.persist()
-        self.tools_window.hide()
-        self.stack.setCurrentIndex(0)
+        self.settings_window.hide()
         self.chat.refresh()
         self.chat.input.setFocus()
 
-    def editor(self, page=None):
-        if self.busy:
+    def edit_cut(self,shift=None):
+        t=self.t
+        if not t or t['kind']!='clip' or not t['source'] or not 0<=t['start']<t['end']<=t['duration']:
+            self.reply='请在有录播的单曲中调整切点。'
             return
-        if not self.t and page!=3:
-            self.reply = '请先导入录播或成品。'
+        if t['locked'] or t['state'] in c.ACTIVE:
+            self.reply='正在上传或核验，当前切点已保留。'
             return
-        if page is None:
-            page = 2 if self.t and self.t['locked'] else 1 if self.t and not self.t['source'] else 0
-        self.tab(page)
-        self.tools_window.show()
+        self.chat.cut_project=t['id']
+        self.chat.refresh(rebuild=False)
+        desk=self.chat.desk
+        if shift:
+            from .workbench import check_cut
+            tail,delta=shift
+            a,b=desk.wave.region
+            pos=(b if tail else a)+delta
+            check_cut(t,a if tail else pos,pos if tail else b)
+            desk.trim(tail,pos)
+            self.reply=f'已预填{"终点" if tail else "起点"} **{c.clock(pos)}**。试听后说「保存切点」或「还原切点」。'
+            return
+        self.reply='**单曲切点**　拖动底部手柄或输入时间，试听后点「保存」。只修改本单曲，录播候选保持不变。'
+
+    def save_clip_trim(self,key,region):
+        from .workbench import check_cut
+        desk=self.chat.desk
+        t=self.t
+        if (not desk.single or not t or t['kind']!='clip' or t['locked'] or t['state'] in c.ACTIVE
+                or key!=(t['id'],*c.interval(t)) or desk.drafts.get(key)!=region or desk.part is not t):
+            raise ValueError('单曲或切点已变化，请重新选择。')
+        selection.ensure_source(t)
+        a,b=region
+        check_cut(t,a,b)
+        self.a.setText(c.clock(a))
+        self.b.setText(c.clock(b))
+        if not self.times():raise ValueError('切点未保存，请核对录播。')
+        desk.drafts.pop(key,None)
+        desk.notice('已保存 · '+agent.span(t))
+        self.reply='**已保存单曲切点**　'+agent.span(t)+'。原录播和封面保留。'
+        if t.get('render_history'):self.reply+=' 旧版本可在「历史版本」查看。'
+        if t.get('clip_proposal'):self.reply+=' 请说「更新方案」按新切点重新规划。'
 
     def say(self, text):
         super().say(text)
@@ -209,6 +238,9 @@ class AgentStudio(PlannerMixin, ToolHost):
                 if picture:
                     command=('pictures',picture)
             if not approved and self.t and self.t['kind']=='clip':
+                if not command and c.re.fullmatch(r'(?:这首的?)?(?:开头|起点|开始|结尾|终点|结束)(?:提前|往前|延后|推迟|往后)(?:半|\d{1,4}(?:\.\d{1,3})?)秒',text.strip()):
+                    move=agent.parse('第1首'+c.re.sub(r'^这首的?','',text.strip()))
+                    if move and move[0]=='shift_candidate':command=('shift_clip',move[1][1:])
                 command=clip_review.route(self.t,text,command)
             if not approved and picker and self.t and self.t['kind']=='recording':
                 # Bare batch verbs refer to checked songs. Never widen to the recording.
@@ -523,7 +555,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         if not (deep or can_probe or can_check_lyrics or fallback):
             if self.plan_loop:
                 self.plan_unavailable = '无可用识曲线索，保留原歌名'
-            self.reply = f'找到 {len(indices)} 段待核歌名，暂时没有可用的识曲线索。请运行Songcut.cmd 准备 Node，或发送“录播选曲”在本机转写并配置 DeepSeek。未联网识曲。'
+            self.reply = f'找到 {len(indices)} 段待核歌名，暂时没有可用的识曲线索。可先说「本地转写」，再到「模型与路径设置」配置 DeepSeek。未联网识曲。'
             return
         if not c.auto_services(self) and not ask(self,'重新识别未核实歌名','\n\n'.join(notes)+'\n\n确认联网复核？'):
             self.reply = '已取消，未联网识曲，原有歌名和切点已保留。'
@@ -835,7 +867,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         self.action = action
         t = self.t
         common = {'import':self.add_source, 'product':self.add_product, 'people':lambda:self.manage_performers(create=arg=='new'),
-                  'settings':lambda:self.editor(3), 'editor':self.editor, 'folder':self.open_dir}
+                  'settings':self.open_settings, 'folder':self.open_dir}
         if action in common:
             return common[action]()
         if action=='confirm_services':
@@ -874,6 +906,44 @@ class AgentStudio(PlannerMixin, ToolHost):
             return
         if t.get('clip_proposal') and not t.get('video') and action in clip_review.BLOCKED:
             self.reply='请先查看并确认单曲方案。'+clip_review.HELP
+            return
+        if action=='editor':
+            if t['kind']=='clip':return self.edit_cut()
+            if t['kind']=='recording':
+                self.reply='在歌曲工作台选择歌曲，双击展开底部波形。' if t['candidates'] else '发送「自动歌切」开始选曲。'
+                return
+            action='materials'
+        if action=='clip_trim':return self.save_clip_trim(*arg)
+        if action=='shift_clip':return self.edit_cut(arg)
+        if action in ('save_trim','reset_trim'):
+            desk=self.chat.desk
+            if t['kind']=='clip' and not desk.single and (t['id'],*c.interval(t)) in desk.drafts:
+                self.edit_cut()
+            if not desk.wave or desk.key not in desk.drafts:
+                self.reply='没有待保存的切点。'
+                return
+            if action=='reset_trim':
+                desk.revert()
+                self.reply='已还原本次修改前的切点。'
+                return
+            if desk.single:return self.save_clip_trim(desk.key,desk.wave.region)
+            return self.execute('desk_trim',(desk.index,desk.key,desk.wave.region))
+        if (t['kind']=='clip' and (t['id'],*c.interval(t)) in self.chat.desk.drafts and
+                action in ('make','produce','sample','export','raw','autocut','auto_clip','clip_review') and
+                (action!='clip_review' or arg=='confirm')):
+            self.edit_cut()
+            self.reply='切点尚未保存。请先说「保存切点」或「还原切点」，再继续制作。'
+            return
+        if action in ('art','pictures','autocut','auto_clip','plan_video','refresh_proposal'):
+            self.chat.cut_project=None
+        if action=='art':
+            self.reply='## 标题与封面\n**标题**　'+(t['title'] or '未填写')+'\n**封面**　'+('已就绪' if t['cover'] else '待制作')
+            self.reply+='\n\n可说「生成标题」「标题：新标题」「查看封面」或「生成封面」。'
+            if t['cover']:self.chat.gallery.select('cover',automatic=True)
+            return
+        if action=='draft' and t['kind']!='recording':
+            self.reply=agent.materials(t,self.cfg)
+            if t.get('message'):self.reply+='\n\n**最近进度**　'+t['message']
             return
         if action=='materials':
             self.reply=agent.materials(t,self.cfg)
@@ -924,8 +994,6 @@ class AgentStudio(PlannerMixin, ToolHost):
             return self.open_file({'play':'video','play_sample':'sample','view_cover':'cover'}[action])
         if action=='account':
             return self.browser('open')
-        if action=='draft' and t['kind']!='recording':
-            return self.editor(2)
         if t['locked'] or t['state'] in c.ACTIVE:
             self.reply = '正在上传或核验，请稍后再试。\n'+agent.summary(t)
             return
@@ -1005,8 +1073,8 @@ class AgentStudio(PlannerMixin, ToolHost):
         if action in ('adjust_candidate','shift_candidate','edit_current','audition','stop_audition','recheck_current',
                       'yue_transcribe','yue_retry',
                       'mark_recommended','clear_picks','listen_selected'):
-            if action=='edit_current' and t['kind']=='clip':
-                return self.editor(0)
+            if t['kind']=='clip' and (action=='edit_current' or action=='adjust_candidate' and arg is None):
+                return self.edit_cut()
             if t['kind']!='recording' or not t['candidates']:
                 self.reply='请在录播项目里先发送“自动歌切”找到候选歌曲。'
                 return
@@ -1100,6 +1168,9 @@ class AgentStudio(PlannerMixin, ToolHost):
         if action in ('cut','candidate') and t['kind']!='product':
             return self.select_clip(action,arg)
         if t['kind']=='recording':
+            if action=='local_transcript':
+                selection.ensure_source(t)
+                return self.transcribe()
             if action in ('review_issues','review_clean','reviewed'):
                 key = {'review_issues':'attention_only','review_clean':'clean_only','reviewed':'listened_only'}[action]
                 self.picker_flags = {key:True}
@@ -1136,6 +1207,22 @@ class AgentStudio(PlannerMixin, ToolHost):
             self.reply = '请先从录播里选一首歌。\n'+agent.candidates(t)
             return
         if t['kind']=='clip':
+            if action in ('frame_box','edit_lyrics','burn_on','burn_off'):
+                if t.get('check') or t.get('video') or t.get('clip_proposal'):
+                    self.reply='请先在未导出、已确认方案的单曲中调整。'
+                elif action=='frame_box':
+                    if t['video_mode']==c.STAGE:return self.edit_frame()
+                    self.reply='手动取景适用于常规歌切。'
+                elif action=='edit_lyrics':
+                    if t.get('subtitle'):return self.edit_lyrics(audition=True)
+                    self.reply='请先自动对词。'
+                elif t['video_mode']==c.LIVE:
+                    self.fields['burn'].setChecked(action=='burn_on')
+                    self.persist()
+                    self.reply='已开启字幕。' if t['burn'] else '已关闭字幕。'
+                else:
+                    self.reply='当前视频形式使用同步歌词。'
+                return
             if action=='reframe':
                 from . import stage as framing_stage
                 if t.get('video') or t.get('check') or t.get('clip_proposal') or framing_stage.method(t)!=framing_stage.BOX:
@@ -1240,7 +1327,7 @@ class AgentStudio(PlannerMixin, ToolHost):
                 return direction.generate_cover(self)
             self.prepare_art()
             return self.generate()
-        actions = {'art':lambda:self.editor(1), 'titles':self.copywriting, 'local_title':self.local_title,
+        actions = {'titles':self.copywriting, 'local_title':self.local_title,
                    'art_plan':self.art_plan,
                    'pick_cover':self.pick_cover,'pick_video':self.pick_video,'package':self.package}
         if action in actions:

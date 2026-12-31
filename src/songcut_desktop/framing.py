@@ -125,7 +125,7 @@ class FramingDialog(QDialog):
         panels=row(left,right)
         panels.setStretch(0,3)
         panels.setStretch(1,2)
-        tip='深色区域是占位，保存后请选背景。' if empty else '预览仅显示取景和背景，完整效果请看第 6 步小样。'
+        tip='深色区域是占位，保存后请选背景。' if empty else '预览仅显示取景和背景，发送「制作小样」查看完整效果。'
         reset=button('恢复默认',lambda:self.source.set_box(stage.default_box(t)))
         reset.setAutoDefault(False)
         save=button('保存取景',self.accept,'primary')

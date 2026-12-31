@@ -158,7 +158,7 @@ class ProjectsMixin:
         elif h.t['video'] or h.t['kind']=='product':
             self.submit('投稿资料')
         else:
-            h.editor()
+            self.open_cut()
 
     def select(self, item, previous):
         if item and not self.managing and not self.host.busy:

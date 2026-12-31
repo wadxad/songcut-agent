@@ -541,7 +541,7 @@ class Manager(QDialog):
     def framing_labels(self,mode):
         for i,key in enumerate(stage.KEYS):
             self.matte.setItemText(i,key.replace('白边','框选') if mode==c.STAGE else key)
-        self.matte.setToolTip('初始取景位置。每首歌可在第 4 步拖动边框微调。' if mode==c.STAGE else '')
+        self.matte.setToolTip('初始取景位置。单曲可说「AI 重新取景」或「手动取景」。' if mode==c.STAGE else '')
 
     def filter(self,s):
         for i in range(self.list.count()):

@@ -251,7 +251,7 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
                     step = Guide('选择投稿标题', tuple(choices[:3]), '可说「用第1个标题」或「标题：自定义内容」…')
                     actions = [*choices,'换一批标题',*workflow,*actions]
             if t['kind']=='clip':
-                actions += ['成片设置','自动对词','消除说话声','查看歌切方案','规划歌切形式']
+                actions += ['调整切点','成片设置','自动对词','消除说话声','查看歌切方案','规划歌切形式']
                 if t['video_mode']!=c.LIVE:
                     actions += ['自动判断精彩前置','调整精彩前置','关闭精彩前置']
                 actions += ['制作小样','导出正片']
