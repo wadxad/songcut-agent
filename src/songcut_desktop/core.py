@@ -711,6 +711,17 @@ def snapshot(t,cfg):
     return snap
 
 
+def snapshot_matches(t,cfg):
+    current=snapshot(t,cfg)
+    saved=t.get('snap') or {}
+    # The built-in adapter never runs the interpreter path in the saved snapshot.
+    # Preserve the original snapshot because older draft records are keyed by it.
+    engine=saved.get('engine')
+    if not cfg.get('scripts') and isinstance(engine,list) and len(engine)==2 and not engine[1]:
+        current=dict(current,engine=engine)
+    return current==saved
+
+
 def script(cfg, name, args, timeout=90):
     if not cfg['scripts']:
         if name!='draft_browser':raise ValueError('该任务需要原有的外部投稿脚本。')
@@ -752,7 +763,7 @@ def preflight(t,cfg):
 
 
 def publish(t,cfg,mode):
-    if mode not in ('fill','resume','verify') or snapshot(t,cfg)!=t.get('snap'):
+    if mode not in ('fill','resume','verify') or not snapshot_matches(t,cfg):
         raise ValueError('文件或配置已变化，停止操作。请检查原页。')
     if t['check'].get('collection')!=posting(t,cfg)['collection']:
         raise ValueError('合集与已预检内容不一致，停止操作。')

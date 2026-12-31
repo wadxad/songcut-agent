@@ -144,7 +144,7 @@ def checked(t, cfg):
     if not t.get('check') or not t.get('snap') or not cfg:
         return False
     try:
-        return c.snapshot(t,cfg)==t['snap']
+        return c.snapshot_matches(t,cfg)
     except (OSError,ValueError,KeyError,TypeError):
         return False
 

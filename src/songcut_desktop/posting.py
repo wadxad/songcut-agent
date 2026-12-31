@@ -21,6 +21,7 @@ TITLE = ".video-title .video-title-content input"
 DESC = ".desc-container .ql-editor:visible"
 COVER = ".cover-module-main .cover-slot"
 TAGS = ".tag-pre-wrp .label-item-v2-container:visible"
+TAG_FIELD = 'input[placeholder*="创建标签"]:visible'
 CATEGORY = ".video-human-type .select-controller"
 
 
@@ -47,6 +48,9 @@ def check(t,cfg):
         raise ValueError("请核对主播资料中的 B 站昵称和简介末尾的署名。")
     if len(data["tags"])+bool(data["activity"])>10:
         raise ValueError("标签和活动合计超过 10 个，请删减。")
+    for tag in data["tags"]:
+        if len(tag.encode("utf-16-le"))>40 or "\n" in tag or "\r" in tag or tag==data["activity"]:
+            raise ValueError(f"请修改普通标签「{tag}」，每项最多 20 个字符，不能换行或与活动同名。")
     tracks=json.loads(c.run(["ffprobe","-v","error","-select_streams","a:0","-show_entries",
         "stream=codec_name,sample_rate,bits_per_raw_sample","-of","json",video]))["streams"]
     if not tracks:
@@ -189,42 +193,107 @@ def draft_frame(ctx,t,mode):
     raise ValueError("原页未出现投稿表单，请检查上传进度，未再次选择视频。")
 
 
-def fill(frame,d):
+def description_text(editor):
+    # Quill renders paragraphs with extra visual spacing and wraps @ mentions in BOMs.
+    return editor.evaluate(r"""el => (el.children.length
+        ? Array.from(el.children, line => line.textContent).join('\n')
+        : el.textContent).replace(/[\u200b\ufeff]/g, '').trimEnd()""")
+
+
+def mention_matches(editor,handle):
+    mention=editor.locator(".editor-mention[data-uid]")
+    return (mention.count()==1 and bool(mention.get_attribute("data-uid"))
+            and mention.get_attribute("data-name")==handle)
+
+
+def tag_chip(frame,name,topic=False):
+    label=frame.locator(".label-item-v2-content").filter(has_text=re.compile(r"^\s*"+re.escape(name)+r"\s*$"))
+    chips=frame.locator(TAGS).filter(has=label)
+    icon=frame.locator(".topic-icon")
+    return chips.filter(has=icon) if topic else chips.filter(has_not=icon)
+
+
+def selected_tags(frame):
+    return [(name,topic) for name,topic in frame.locator(TAGS).evaluate_all("""chips => chips.map(chip => [
+        chip.querySelector('.label-item-v2-content').textContent.trim(), !!chip.querySelector('.topic-icon')
+    ])""")]
+
+
+def expected_tags(d):
+    tags=[(name,False) for name in d["tags"]]
+    if d["activity"]:tags.append((d["activity"],True))
+    return tags
+
+
+def append_tags(frame,names,timeout=4000):
+    from playwright.sync_api import TimeoutError
+    field=frame.locator(TAG_FIELD)
+    for name in names:
+        chip=tag_chip(frame,name)
+        if chip.count():continue
+        if frame.locator(TAGS).count()>=10:break
+        if field.input_value().strip():
+            raise ValueError("标签框里还有未确认的文字，请在原页核对后续填。")
+        field.fill(name)
+        if field.input_value()!=name:
+            field.fill("")
+            continue
+        field.press("Enter")
+        # Enter starts asynchronous validation. Do not overwrite a pending tag.
+        try:
+            chip.first.wait_for(state="visible",timeout=timeout)
+        except TimeoutError:
+            if field.input_value()==name:field.fill("")
+
+
+def fill_tags(frame,d,resume=False):
+    expected=expected_tags(d)
+    if not resume:
+        for item in selected_tags(frame):
+            if item not in expected:
+                chip=tag_chip(frame,*item)
+                chip.first.locator(".close").click()
+                chip.first.wait_for(state="hidden")
+    if d["activity"] and not tag_chip(frame,d["activity"],True).count():
+        frame.locator(".tag-more:visible").click()
+        dialog=frame.locator(".topic-dialog")
+        dialog.locator(".topic-dialog-search input:visible").fill(d["activity"])
+        dialog.get_by_text(d["activity"],exact=True).click()
+        dialog.locator(".submit-add").filter(has_text="确定").click()
+        tag_chip(frame,d["activity"],True).first.wait_for()
+    append_tags(frame,d["tags"])
+
+
+def fill(frame,d,*,resume=False,cover=None):
     page=frame.page
     page.set_default_timeout(12000)
     loc=frame.locator
     title=loc(TITLE)
-    title.fill(d["title"])
+    if title.input_value()!=d["title"]:
+        title.fill(d["title"])
     if loc(CATEGORY).inner_text().strip()!=d["category"]:
         loc(CATEGORY).click()
         loc(".video-human-type .selector-container").get_by_text(d["category"],exact=True).click()
     section=loc(".creation-statement-container")
-    section.locator(".bcc-select-input-inner:visible").click()
-    section.get_by_text(d["creation_statement"],exact=True).click()
+    if loc('input[placeholder*="创作声明"]').input_value()!=d["creation_statement"]:
+        section.locator(".bcc-select-input-inner:visible").click()
+        section.get_by_text(d["creation_statement"],exact=True).click()
     editor=loc(DESC)
     prefix,handle=d["description"].rsplit("@",1)
-    editor.fill(prefix)
-    editor.press("Control+End")
-    editor.press_sequentially("@"+handle,delay=70)
-    loc(".desc-container .bili-at-popup__user-name:visible").filter(
-        has_text=re.compile(r"^\s*"+re.escape(handle)+r"\s*$")).click()
-    for _ in range(12):
-        if not loc(TAGS).count():break
-        loc(TAGS).first.locator(".close").click()
-    if d["activity"]:
-        loc(".tag-more:visible").click()
-        dialog=loc(".topic-dialog")
-        dialog.locator(".topic-dialog-search input:visible").fill(d["activity"])
-        dialog.get_by_text(d["activity"],exact=True).click()
-        dialog.locator(".submit-add").filter(has_text="确定").click()
-    for tag in d["tags"]:
-        field=loc('input[placeholder*="创建标签"]:visible')
-        field.fill(tag)
-        field.press("Enter")
-    if d["collection"]:
+    if description_text(editor)!=d["description"] or not mention_matches(editor,handle):
+        editor.fill(prefix)
+        editor.press("Control+End")
+        editor.press_sequentially("@"+handle,delay=70)
+        loc(".desc-container .bili-at-popup__user-name:visible").filter(
+            has_text=re.compile(r"^\s*"+re.escape(handle)+r"\s*$")).click()
+    fill_tags(frame,d,resume)
+    if d["collection"] and d["collection"] not in [s.strip() for s in loc(".season-enter-text-name:visible").all_inner_texts()]:
         loc(".video-season .season-enter:visible").click()
         loc(".video-season .season-item:not(.disabled)").get_by_text(d["collection"],exact=True).click()
     slot=loc(COVER)
+    if resume and cover and "/bfs/archive/" in cover and slot.locator(".cover-img").count() and (
+            slot.locator(".cover-img").get_attribute("style")==cover):
+        return cover
     slot.locator(".cover-img, .cover-empty").click()
     panel=loc(".cover-editor")
     panel.locator('.cover-editor-panel-select .cover-upload input[type=file]').set_input_files(d["cover"])
@@ -244,6 +313,8 @@ def fill(frame,d):
 def verify(frame,d,record,mode):
     loc=frame.locator
     loc(".file-item-content-status .success:visible").filter(has_text="上传完成").wait_for(timeout=840000)
+    if loc(QUEUE).count()!=1 or Path(d["video"]).stem not in loc("body").inner_text().splitlines():
+        raise ValueError("上传队列已变化，请检查原页，避免批量误投。")
     label=loc("label.bcc-checkbox").filter(has_text="Hi-Res")
     if not label.is_visible() and frame.get_by_text(re.compile("^更多设置")).is_visible():
         frame.get_by_text(re.compile("^更多设置")).click()
@@ -251,9 +322,11 @@ def verify(frame,d,record,mode):
     if mode!="verify" and toggle.is_checked()!=d["hires_enabled"]:
         label.click()
     editor=loc(DESC)
-    mention=editor.locator(".editor-mention[data-uid]")
-    tags=loc(TAGS+" .label-item-v2-content").all_inner_texts()
-    expected=d["tags"]+([d["activity"]] if d["activity"] else [])
+    if mode!="verify":
+        # Upload/cover processing can reset the page's tags. Repair missing chips once.
+        append_tags(frame,d["tags"])
+    tags=selected_tags(frame)
+    expected=expected_tags(d)
     cover=json.loads(record.read_text()).get("cover")
     items={
         "成片":loc(QUEUE).count()==1 and Path(d["video"]).stem in loc("body").inner_text().splitlines(),
@@ -261,16 +334,20 @@ def verify(frame,d,record,mode):
         "标题":loc(TITLE).input_value()==d["title"],
         "分区":loc(CATEGORY).inner_text().strip()==d["category"],
         "创作声明":loc('input[placeholder*="创作声明"]').input_value()==d["creation_statement"],
-        "简介":editor.inner_text().strip()==d["description"],
-        "署名":mention.count()==1 and bool(mention.get_attribute("data-uid")) and
-               mention.get_attribute("data-name")==d["description"].rsplit("@",1)[1],
-        "标签":sorted(tag.strip() for tag in tags)==sorted(expected),
+        "简介":description_text(editor)==d["description"].rstrip(),
+        "署名":mention_matches(editor,d["description"].rsplit("@",1)[1]),
+        "标签":sorted(tags)==sorted(expected),
         "活动":loc(TAGS+" .topic-icon").count()==int(bool(d["activity"])),
         "合集":[s.strip() for s in loc(".season-enter-text-name:visible").all_inner_texts() if s.strip()]==
                ([d["collection"]] if d["collection"] else []),
         "Hi-Res":toggle.is_checked()==d["hires_enabled"]}
     missing=[k for k,v in items.items() if not v]
-    if missing:raise ValueError("请在原页核对"+"、".join(missing)+"，未确认发布。")
+    if missing:
+        absent=[name for name,topic in expected if (name,topic) not in tags]
+        extra=[name for name,topic in tags if (name,topic) not in expected]
+        details=(" 缺少标签「"+"、".join(absent)+"」。" if absent else "")
+        if extra:details+=" 额外标签「"+"、".join(extra)+"」。"
+        raise ValueError("请在原页核对"+"、".join(missing)+"，未确认发布。"+details)
     return dict(job="",state="待人工发布",message="填稿核验通过，请在专用 Chrome 核对并亲自发布。")
 
 
@@ -278,7 +355,7 @@ def upload(t,cfg,mode):
     from playwright.sync_api import Error
     if mode not in ("fill","resume","verify"):raise ValueError("未知投稿操作。")
     def run(ctx):
-        if c.snapshot(t,cfg)!=t["snap"]:raise ValueError("核对期间素材已变化。")
+        if not c.snapshot_matches(t,cfg):raise ValueError("核对期间素材已变化。")
         frame,record=draft_frame(ctx,t,mode)
         try:
             frame.locator(TITLE).wait_for(timeout=40000)
@@ -289,7 +366,7 @@ def upload(t,cfg,mode):
             raise ValueError("上传队列与本次成片不符，已停止填稿，请核对原页。")
         if mode!="verify":
             saved=json.loads(record.read_text())
-            saved["cover"]=fill(frame,t["check"])
+            saved["cover"]=fill(frame,t["check"],resume=mode=="resume",cover=saved.get("cover"))
             record.write_text(json.dumps(saved))
         return verify(frame,t["check"],record,mode)
     try:

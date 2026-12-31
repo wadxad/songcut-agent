@@ -1626,7 +1626,7 @@ class ToolHost(QMainWindow,Production):
         if mode!='fill' and not c.has_draft(t):
             return self.warn('当前资料没有可核验或续填的稿件。')
         try:
-            if c.snapshot(t,self.cfg)!=t.get('snap'):raise ValueError('版本文件、账号或脚本设置已变化，请检查原页或重新预检。')
+            if not c.snapshot_matches(t,self.cfg):raise ValueError('版本文件、账号或脚本设置已变化，请检查原页或重新预检。')
         except Exception as e:return self.warn(str(e))
         if mode=='fill':
             msg=(f"目标 UID  {self.cfg['uid']}\n投稿合集  {t['check']['collection'] or '不选合集'}\n{t['title']}\n{t['video']}\n{t['cover']}\n{t['statement']}\n\n"

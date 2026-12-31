@@ -96,6 +96,89 @@ class PostingTests(unittest.TestCase):
                     self.p.upload(self.t,self.cfg,mode)
         ctx.new_page.assert_not_called()
 
+    def test_builtin_upgrade_keeps_draft_identity_only(self):
+        p=self.p
+        snap={'engine':['old',''],'uid':'123'}
+        t={'snap':snap}
+        with patch.object(p.c,'snapshot',return_value=dict(snap,engine=['new',''])):
+            self.assertTrue(p.c.snapshot_matches(t,{'scripts':''}))
+            self.assertFalse(p.c.snapshot_matches(t,{'scripts':'external'}))
+            self.assertFalse(p.c.snapshot_matches({'snap':dict(snap,uid='456')},{'scripts':''}))
+            self.assertFalse(p.c.snapshot_matches({'snap':dict(snap,engine=['old','external'])},{'scripts':''}))
+        self.assertEqual(snap['engine'],['old',''])
+
+    def test_slow_tag_editor_and_mention_offline(self):
+        from playwright.sync_api import sync_playwright
+        chrome=Path(os.environ.get("PROGRAMFILES",""))/"Google/Chrome/Application/chrome.exe"
+        if not chrome.is_file():
+            self.skipTest("Chrome unavailable")
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=chrome,headless=True)
+            page=browser.new_page(offline=True)
+            page.set_content(r"""<div class="desc-container"><div class="ql-editor"><p>一行</p><p><br></p><p>翻唱：&#xfeff;<span>@昵称</span>&#x200b; </p></div></div>
+                <div class="tag-pre-wrp"></div><input placeholder="按回车创建标签" maxlength="20">
+                <script>
+                const box=document.querySelector("input"), row=document.querySelector(".tag-pre-wrp");
+                let busy=false, presses=[];
+                function add(name,topic=false){
+                    const chip=document.createElement('div');
+                    chip.className='label-item-v2-container';
+                    chip.innerHTML='<span class="label-item-v2-content"></span><button class="close">x</button>'
+                        +(topic?'<b class="topic-icon"></b>':'');
+                    chip.firstChild.textContent=name;
+                    chip.querySelector('button').onclick=()=>chip.remove();
+                    row.append(chip);
+                }
+                add('翻唱'); add('活动',true); add('推荐');
+                box.onkeydown=e=>{
+                    if(e.key!=='Enter'||busy)return;
+                    let name=box.value;
+                    presses.push(name);
+                    box.value='';
+                    busy=true;
+                    setTimeout(()=>{if(name!=='拒绝')add(name);busy=false},160);
+                };
+                </script>""")
+            p=self.p
+            f=page.main_frame
+            self.assertEqual(p.description_text(f.locator(p.DESC)),"一行\n\n翻唱：@昵称")
+            d=dict(tags=['翻唱','歌切','主播','歌名 (别名)','甲、乙'],activity='活动')
+            p.fill_tags(f,d)
+            self.assertCountEqual(p.selected_tags(f),p.expected_tags(d))
+            page.evaluate("add('手动')")
+            p.fill_tags(f,d,resume=True)
+            self.assertEqual(page.evaluate("presses"),d['tags'][1:])
+            self.assertIn(('手动',False),p.selected_tags(f))
+            p.append_tags(f,['拒绝','下一项'],timeout=650)
+            self.assertIn(('下一项',False),p.selected_tags(f))
+            self.assertNotIn(('拒绝',False),p.selected_tags(f))
+            page.evaluate("""() => {
+                row.replaceChildren();
+                add('翻唱');
+                document.querySelector('.ql-editor span').outerHTML=
+                    '<span class="editor-mention" data-uid="1" data-name="昵称">@昵称</span>';
+                document.body.insertAdjacentHTML('beforeend',
+                    '<div class="upload-queue"><div class="task">测试</div></div>'+
+                    '<div class="file-item-content-status"><b class="success">上传完成</b></div>'+
+                    '<label class="bcc-checkbox"><input type="checkbox" checked>Hi-Res</label>'+
+                    '<div class="video-title"><div class="video-title-content"><input value="标题"></div></div>'+
+                    '<div class="cover-module-main"><div class="cover-slot"><div class="cover-img" style="background:url(/bfs/archive/test)">图</div></div></div>'+
+                    '<div class="video-human-type"><div class="select-controller">音乐</div></div>'+
+                    '<input placeholder="创作声明" value="声明">');
+            }""")
+            self.record.parent.mkdir()
+            self.record.write_text(json.dumps(dict(cover="background:url(/bfs/archive/test)")))
+            d.update(activity=None,video="测试.mkv",title="标题",category="音乐",creation_statement="声明",
+                     description="一行\n\n翻唱：@昵称",hires_enabled=True,collection="")
+            with self.assertRaisesRegex(ValueError,"缺少标签「歌切"):
+                p.verify(f,d,self.record,"verify")
+            self.assertEqual(p.selected_tags(f),[("翻唱",False)])
+            self.assertEqual(p.verify(f,d,self.record,"resume")["state"],"待人工发布")
+            page.evaluate("document.querySelector('.upload-queue').insertAdjacentHTML('beforeend','<div class=task>其他</div>')")
+            with self.assertRaisesRegex(ValueError,"队列已变化"):
+                p.verify(f,d,self.record,"resume")
+            browser.close()
+
     def test_large_local_video_uses_real_chrome_file_chooser_offline(self):
         from playwright.sync_api import sync_playwright
         chrome=Path(os.environ.get("PROGRAMFILES",""))/"Google/Chrome/Application/chrome.exe"
