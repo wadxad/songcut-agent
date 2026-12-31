@@ -113,6 +113,10 @@ QFrame#deck QSlider::groove:horizontal {height:3px;background:#44464e;}
 QFrame#deck QSlider::sub-page:horizontal {background:#d8b987;}
 QFrame#deck QSlider::handle:horizontal {width:10px;background:#ece3d5;margin:-4px 0;border-radius:5px;}
 QLabel#deckClock {color:#c4c6ce;font:12px Consolas;}
+QFrame#deck QPushButton#rangeView {font-size:12px;color:#c6c9cf;background:#25282e;padding:3px 8px;border:0;border-radius:5px;}
+QFrame#deck QPushButton#rangeView:hover {background:#35383d;color:#f3d7a3;}
+QFrame#deck QPushButton#rangeView:disabled {background:transparent;color:#91949f;}
+QFrame#deck QPushButton#rangeView:checked {background:#40372b;color:#f3d7a3;}
 QFrame#context {background:#36332d;border:1px solid #544a39;border-radius:7px;}
 QLabel#selectionContext {font-size:12px;color:#e4c897;}
 QPushButton#clearContext {font:16px "Segoe UI";padding:0;color:#d8be91;}
@@ -487,7 +491,8 @@ class SongPicker(QFrame):
         if (self.host.busy or self.host.action or n not in self.visible_numbers
                 or self.chat.picker is not self or self.host.t['candidates'] is not self.parts):
             return
-        self.host.request('',approved=('adjust_candidate',n))
+        if column!=0:
+            self.chat.desk.edit(n)
 
     def update_count(self):
         if self.chat.picker is self:
@@ -499,11 +504,11 @@ class SongPicker(QFrame):
     def focus_song(self, item, previous):
         if not item:
             return
+        self.show_status('')
         if self.chat.picker is self:
             self.chat.desk.focus()
             self.chat.update_guide()
         index = self.songs.indexOfTopLevelItem(item)
-        self.show_status('')
         self.review.show_song(item,self.parts[index],self.notes[index],self.issues[index])
         self.review.setMinimumHeight(self.review.heightForWidth(max(200,self.info.viewport().width())))
 
@@ -1136,8 +1141,6 @@ class Chat(ProjectsMixin, QFrame):
         self.stream.addWidget(line)
 
     def append(self, role, text):
-        if role=='assistant' and self.compact and c.re.fullmatch(r'已取消调整，第 [0-9]+ 首保持原样。',text):
-            return
         if role not in ('picker','filtered'):
             self.history.add(self.project,role,text)
         self.bubble(role,text)

@@ -179,7 +179,7 @@ class Timecode(QLineEdit):
         try:
             self.desk.trim(self.tail,c.parse_time(self.text()))
         except (ValueError,OverflowError):
-            self.desk.host.say('请输入有效时间，例如 00:03:15.500。')
+            self.desk.notice('请输入有效时间，例如 00:03:15.500。')
         self.desk.refresh_edges()
 
     def keyPressEvent(self,event):
@@ -236,7 +236,7 @@ class DeckWave(CutTimeline):
         super().__init__(*args)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setFixedHeight(94)
-        self.setToolTip('点击跳听，拖动左右手柄调整范围。波形区按 I 设起点，O 设终点，空格播放或暂停。')
+        self.setToolTip('点击跳听。拖手柄到边缘停住可继续向外扩展。按 I 设起点，O 设终点，空格播放或暂停。')
 
     def keyPressEvent(self,event):
         if not event.modifiers():
@@ -250,7 +250,7 @@ class DeckWave(CutTimeline):
 
     def handle_at(self,pos):
         a,b=map(self.x_at,self.region)
-        if 20<=pos.y()<=89:
+        if 20<=pos.y()<=self.height()-5:
             left,right=abs(pos.x()-a),abs(pos.x()-b)
             if min(left,right)<=7:
                 return 'start' if left<right else 'end'
@@ -258,6 +258,8 @@ class DeckWave(CutTimeline):
 
     def paintEvent(self,event):
         p=QPainter(self)
+        middle=self.height()//2+7
+        bottom=self.height()-10
         start,end=map(self.x_at,self.region)
         cursor=self.x_at(self.value())
         font=p.font()
@@ -275,28 +277,29 @@ class DeckWave(CutTimeline):
             p.drawLine(x,15 if major else 19,x,21)
             if major and 24<=x<=self.width()-24:
                 p.drawText(x-25,0,50,15,Qt.AlignCenter,compact(ms))
-        p.fillRect(self.pad,24,self.width()-2*self.pad,60,QColor('#22252b'))
-        p.fillRect(start,24,end-start,60,QColor('#34312c'))
-        p.fillRect(start,24,max(0,min(cursor,end)-start),60,QColor('#3e382e'))
+        p.fillRect(self.pad,24,self.width()-2*self.pad,bottom-24,QColor('#22252b'))
+        p.fillRect(start,24,end-start,bottom-24,QColor('#34312c'))
+        p.fillRect(start,24,max(0,min(cursor,end)-start),bottom-24,QColor('#3e382e'))
         for x in range(self.pad,self.width()-self.pad,3):
+            if not self.origin<=self.time_at(x)<self.wave_end:continue
             i=max(0,(self.time_at(x)-self.origin)//20)
             j=max(i+1,(self.time_at(x+3)-self.origin)//20)
             peak=max(self.peaks[i:j],default=0)
-            height=round(26*(peak/128)**.62)
+            height=round((middle-28)*(peak/128)**.62)
             color=('#f3d6a0' if x<cursor else '#c2ab85') if start<=x<=end else '#606571'
-            p.fillRect(x,54-height,2,2*height+1,QColor(color))
+            p.fillRect(x,middle-height,2,2*height+1,QColor(color))
         if self.cue is not None:
             x=self.x_at(self.cue)
             p.setPen(QPen(QColor('#f09d72'),2,Qt.DashLine))
-            p.drawLine(x,23,x,85)
+            p.drawLine(x,23,x,bottom+1)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
         for x,color in ((start,IN_COLOR),(end,OUT_COLOR)):
-            p.fillRect(x-1,22,2,64,QColor(color))
+            p.fillRect(x-1,22,2,bottom-20,QColor(color))
             p.setBrush(QColor(color))
-            p.drawRoundedRect(x-6,41,12,26,4,4)
-            for dx in (-2,1):p.fillRect(x+dx,48,1,12,QColor('#282b2d'))
-        p.fillRect(cursor,19,1,69,QColor('#fffaf1'))
+            p.drawRoundedRect(x-6,middle-13,12,26,4,4)
+            for dx in (-2,1):p.fillRect(x+dx,middle-6,1,12,QColor('#282b2d'))
+        p.fillRect(cursor,19,1,bottom-15,QColor('#fffaf1'))
         p.setBrush(QColor('#fffaf1'))
         p.drawRoundedRect(cursor-4,17,9,6,2,2)
         p.end()
@@ -402,6 +405,14 @@ class Workbench(QFrame):
         self.repeat=button('循环',lambda:None,'edge')
         self.repeat.setCheckable(True)
         deck.addLayout(row(self.prev,self.play,self.next,(self.title,1),self.clock,self.repeat,self.speed,self.sound,self.volume))
+        self.earlier=button('',lambda:self.wave.extend(False),'rangeView')
+        self.later=button('',lambda:self.wave.extend(True),'rangeView')
+        self.expand=button('展开波形',self.resize_wave,'rangeView')
+        self.expand.setCheckable(True)
+        self.expand.setToolTip('双击歌曲也可在这里展开波形')
+        self.before=label('','deckClock')
+        self.after=label('','deckClock')
+        deck.addLayout(row(self.earlier,self.before,1,self.expand,1,self.after,self.later))
         self.track=QVBoxLayout()
         deck.addLayout(self.track)
         self.begin=CutEdge(self,False)
@@ -432,6 +443,8 @@ class Workbench(QFrame):
         self.sound.setVisible(self.width()>=570)
         self.speed.setVisible(self.width()>=520)
         self.repeat.setVisible(self.width()>=475)
+        self.before.setVisible(self.width()>=560)
+        self.after.setVisible(self.width()>=560)
         self.count.setVisible(self.width()>=550)
         self.all.setVisible(self.width()>=495)
         if self.chat.picker:
@@ -440,6 +453,39 @@ class Workbench(QFrame):
     def fold(self,widget):
         widget.setVisible(widget.isHidden())
         self.chat.fit_panels()
+
+    def resize_wave(self):
+        expanded=self.expand.isChecked()
+        self.expand.setText('收起波形' if expanded else '展开波形')
+        if self.wave:self.wave.setFixedHeight(158 if expanded else 94)
+
+    def show_range(self,lo,hi):
+        left,right=self.wave.bounds
+        self.before.setText(c.clock(lo).split('.')[0])
+        self.after.setText(c.clock(hi).split('.')[0])
+        for btn,remaining,limit,caption,edge in (
+                (self.earlier,lo-left,left,'← 向前','录播开头' if not left else '上一首终点'),
+                (self.later,right-hi,right,'向后','录播结尾' if right==self.host.t['duration'] else '下一首起点')):
+            btn.setEnabled(remaining>0)
+            amount=' 30 秒' if remaining>=30000 else '至边界'
+            btn.setText(caption+amount+(' →' if btn is self.later else '') if remaining else edge)
+            btn.setToolTip('只扩展可试听的波形，不改切点。最远到'+edge+' '+c.clock(limit))
+
+    def edit(self,number):
+        picker=self.chat.picker
+        if number not in picker.visible_numbers:
+            self.tabs[0].setChecked(True)
+            self.search.clear()
+            self.change_filter(0)
+            picker=self.chat.picker
+        item=picker.items[number-1]
+        picker.songs.setCurrentItem(item)
+        picker.songs.scrollToItem(item)
+        self.expand.setChecked(True)
+        self.resize_wave()
+        self.wave.setFocus()
+        if c.interval(self.part) in self.host.existing():
+            self.notice('已建单曲，底部可试听。要改切点，请在左侧打开对应单曲。')
 
     def reset(self,key):
         self.project=key
@@ -451,6 +497,7 @@ class Workbench(QFrame):
         self.details.setChecked(False)
         self.speed.setCurrentIndex(1)
         self.repeat.setChecked(False)
+        self.expand.setChecked(False)
 
     def stop_wave(self):
         if self.wave:
@@ -550,7 +597,9 @@ class Workbench(QFrame):
         self.title.setText(part.get('song') or f'候选 {index+1:02}')
         self.title.setToolTip(self.title.text())
         self.sound.setText('取消静音' if h.audio.isMuted() else '静音')
-        if self.key==key:
+        bounds=(picker.parts[index-1]['end'] if index else 0,
+                picker.parts[index+1]['start'] if index+1<len(picker.parts) else h.t['duration'])
+        if self.key==key and self.wave.bounds==bounds:
             self.refresh_edges()
             self.play_state()
             return
@@ -558,14 +607,23 @@ class Workbench(QFrame):
         self.stop_wave()
         self.key=key
         self.part=part
-        self.wave=wave=DeckWave(self,h.t['source'],a,b,h.t['duration'],review_cue(part,picker.notes[index]))
+        if key in self.drafts:
+            start,end=self.drafts[key]
+            if start<bounds[0] or end>bounds[1]:
+                self.drafts.pop(key)
+                self.notice('相邻切点已变化，原草稿与相邻歌曲重叠，请重新调整。')
+        self.wave=wave=DeckWave(self,h.t['source'],a,b,bounds,review_cue(part,picker.notes[index]))
         wave.parent_desk=self
         self.track.addWidget(wave)
+        self.resize_wave()
+        wave.rangeChanged.connect(self.show_range)
+        self.show_range(wave.minimum(),wave.maximum())
         wave.seeked.connect(self.seek)
-        wave.trimmed.connect(self.trim)
+        wave.trimmed.connect(self.drag_point)
         wave.set_region(self.drafts.get(key,(a,b)))
         self.refresh_edges()
         self.deck.show()
+        a,b=wave.region
         pos=h.slider.value()
         if not a<=pos<b and not (getattr(h,'restoring_picks',False) and (h.player.isPlaying() or h.opening)):
             self.seek(a)
@@ -597,7 +655,10 @@ class Workbench(QFrame):
         else:
             a,b=self.wave.region
             pos=self.wave.value()
-            self.play_range(pos if a<=pos<b else a,b)
+            if self.wave.minimum()<=pos<a or b<pos<self.wave.maximum():
+                self.play_range(pos,b if pos<a else self.wave.maximum())
+            else:
+                self.play_range(pos if a<=pos<b else a,b)
         self.play_state()
 
     def play_range(self,a,b):
@@ -650,6 +711,15 @@ class Workbench(QFrame):
     def nudge(self,tail,delta):
         if self.wave:self.trim(tail,self.wave.region[int(tail)]+delta)
 
+    def drag_point(self,tail,pos):
+        a,b=self.wave.region
+        lo,hi=self.wave.bounds
+        if tail:
+            pos=max(a+500,self.part['start']+1,min(hi,pos))
+        else:
+            pos=min(b-500,self.part['end']-1,max(lo,pos))
+        if self.wave.region[int(tail)]!=pos:self.trim(tail,pos)
+
     def refresh_edges(self):
         if not self.wave:return
         a,b=self.wave.region
@@ -668,10 +738,14 @@ class Workbench(QFrame):
             for control in (edge.time,edge.back,edge.forward,edge.mark):
                 control.setEnabled(editable)
 
+    def notice(self,message):
+        self.host.say(message)
+        if self.chat.picker:self.chat.picker.show_status(message)
+
     def trim(self,tail,pos):
         if self.host.busy or not self.wave:return
         if c.interval(self.part) in self.host.existing():
-            self.host.say('已有单曲，请在单曲项目里调整切点。')
+            self.notice('已有单曲，请在单曲项目里调整切点。')
             return
         self.host.pause_preview()
         a,b=self.wave.region
@@ -680,7 +754,7 @@ class Workbench(QFrame):
         try:
             check_interval(self.host.t,self.index,a,b)
         except ValueError as exc:
-            self.host.say(str(exc))
+            self.notice(str(exc))
             return
         self.wave.set_region((a,b))
         if (a,b)==c.interval(self.part):
@@ -688,7 +762,7 @@ class Workbench(QFrame):
         else:
             self.drafts[self.key]=(a,b)
         self.refresh_edges()
-        self.host.say('')
+        self.notice('')
         self.seek(pos)
 
     def revert(self):
@@ -696,7 +770,7 @@ class Workbench(QFrame):
             self.drafts.pop(self.key)
             self.wave.set_region(c.interval(self.part))
             self.refresh_edges()
-            self.host.say('')
+            self.notice('')
             self.seek(self.part['start'])
         else:
             self.chat.submit('撤销调整')

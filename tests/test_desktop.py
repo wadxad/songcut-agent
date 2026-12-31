@@ -2097,8 +2097,8 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(t['candidates'][1]['start'],1800)
 
     def test_double_click_adjust_and_undo(self):
-        from songcut_desktop import candidate_editor,autocut,polish
-        from PySide6.QtCore import Qt,QTimer
+        from songcut_desktop import autocut,polish
+        from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
         w=self.window()
         source=self.video()
@@ -2118,19 +2118,20 @@ class DesktopTests(unittest.TestCase):
         pos=tree.visualItemRect(picker.items[1]).center()
         QTest.mouseClick(tree.viewport(),Qt.LeftButton,pos=pos)
         self.assertEqual(picker.selected(),[1,2])
-        opened=[]
-        def adjust():
-            dialog=self.app.activeModalWidget()
-            if isinstance(dialog,candidate_editor.CandidateEditor):
-                opened.append(dialog.index)
-                dialog.song.setText("新歌名")
-                dialog.nudge(dialog.start,500)
-                dialog.accept()
-                if dialog.isVisible():
-                    dialog.reject()
-        QTimer.singleShot(50,adjust)
-        QTest.mouseDClick(tree.viewport(),Qt.LeftButton,pos=pos)
-        self.assertEqual(opened,[1])
+        desk=w.chat.desk
+        height=desk.wave.height()
+        with patch.object(w,'request',side_effect=AssertionError("unexpected command")):
+            QTest.mouseDClick(tree.viewport(),Qt.LeftButton,pos=pos)
+        self.assertIsNone(self.app.activeModalWidget())
+        self.assertGreater(desk.wave.height(),height)
+        self.assertEqual(desk.wave.region,(1500,3800))
+        self.assertFalse(desk.save.isVisible())
+        desk.expand.click()
+        self.assertEqual(desk.wave.height(),height)
+        QTest.keyClick(tree,Qt.Key_Return)
+        self.assertTrue(desk.expand.isChecked())
+        desk.trim(False,2000)
+        desk.save.click()
         def count_pickers():
             stream=w.chat.stream
             self.assertFalse(any(isinstance(stream.itemAt(i).widget(),type(picker)) for i in range(stream.count())))
@@ -2141,7 +2142,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(w.chat.input.toPlainText(),"未发送的草稿")
         self.assertEqual(t["candidates"][1]["start"],2000)
         self.assertEqual(w.chat.picker.selected(),[1,2])
-        self.assertEqual(w.store.load()[1][0]["song_edits"],{"2000-3800":"新歌名"})
+        self.assertEqual(w.store.load()[1][0]["candidates"][1]["song"],"乙")
         self.assertTrue(autocut.awaiting_pick(t))
         with patch.object(polish,"ask",return_value=True):
             self.submit_wait(w,"撤销调整")
@@ -2149,18 +2150,97 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(t["song_edits"],{})
         self.assertTrue(autocut.awaiting_pick(t))
         self.assertEqual(w.chat.picker.selected(),[1,2])
-        seen=[]
-        def cancel():
-            dialog=self.app.activeModalWidget()
-            if dialog:
-                seen.append(dialog.interval())
-                dialog.song.setText("未保存")
-                dialog.reject()
-        QTimer.singleShot(40,cancel)
-        self.submit_wait(w,"第二首开头延后半秒")
-        self.assertEqual(seen,[(2000,3800)])
+        self.assertIn("预填",self.submit_wait(w,"第二首开头延后半秒"))
+        self.assertEqual(desk.wave.region,(2000,3800))
+        self.assertTrue(desk.save.isVisible())
         self.assertEqual(count_pickers(),1)
         self.assertEqual(t["candidates"],parts)
+        desk.undo.click()
+        self.assertEqual(desk.wave.region,(1500,3800))
+
+    def test_desk_extend_preview_and_drag_both_edges(self):
+        from PySide6.QtCore import Qt,QPoint
+        from PySide6.QtTest import QTest
+        w,t,parts=self.dispute()
+        desk=w.chat.desk
+        self.assertFalse(desk.earlier.isEnabled())
+        desk.later.click()
+        self.assertEqual(desk.wave.maximum(),592000)
+        desk.later.click()
+        self.assertEqual(desk.wave.maximum(),622000)
+        self.assertFalse(desk.save.isVisible())
+        bar=desk.wave
+        def pull(tail):
+            before=bar.maximum() if tail else bar.minimum()
+            x=bar.x_at(bar.region[int(tail)])
+            dest=QPoint(bar.x_at(before),53)
+            QTest.mousePress(bar,Qt.LeftButton,pos=QPoint(x,53))
+            QTest.mouseMove(bar,dest)
+            QTest.qWait(510)
+            QTest.mouseRelease(bar,Qt.LeftButton,pos=dest)
+            self.assertFalse(bar.scroll.isActive())
+            self.assertEqual(bar.region[int(tail)],before+(5000 if tail else -5000))
+        pull(True)
+        desk.next.click()
+        bar=desk.wave
+        self.assertFalse(desk.later.isEnabled())
+        self.assertEqual(bar.maximum(),1500000)
+        desk.earlier.click()
+        self.assertEqual(bar.minimum(),890000)
+        pull(False)
+        desk.prev.click()
+        self.assertEqual(desk.wave.region,(0,627000))
+        self.assertGreaterEqual(desk.wave.maximum(),627000)
+        self.assertEqual(parts[0]['end'],532000)
+        desk.undo.click()
+        self.assertEqual(desk.wave.region,(0,532000))
+
+    def test_desk_extend_decodes_new_audio_and_keeps_position(self):
+        from PySide6.QtTest import QTest
+        source=self.folder/'test.wav'
+        subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i',
+                        "aevalsrc='0.4*sin(2*PI*500*t)*(between(t,10,12)+between(t,115,117))':s=8000",
+                        '-t','130',str(source)],check=True,timeout=15)
+        w=self.window()
+        w.new(self.core.task(kind='recording',source=str(source),identity=self.core.stamp(source),
+              duration=130000,end=130000,candidates=[dict(start=60000,end=70000,song='测试')]))
+        w.conversation()
+        desk=w.chat.desk
+        bar=desk.wave
+        self.assertEqual((bar.minimum(),bar.maximum()),(30000,100000))
+        desk.seek(65000)
+        desk.earlier.click()
+        desk.later.click()
+        for _ in range(150):
+            QTest.qWait(20)
+            if len(bar.peaks)==6500:break
+        self.assertEqual((bar.origin,bar.wave_end),(0,130000))
+        self.assertEqual(len(bar.peaks),6500)
+        self.assertGreater(max(bar.peaks[500:600]),30)
+        self.assertGreater(max(bar.peaks[5750:5850]),30)
+        self.assertEqual(max(bar.peaks[3000:3500]),0)
+        self.assertEqual(bar.region,(60000,70000))
+        self.assertEqual(bar.value(),65000)
+        self.assertFalse(desk.save.isVisible())
+        self.assertFalse(desk.earlier.isEnabled() or desk.later.isEnabled())
+
+    def test_desk_agent_extend_beyond_window_after_search(self):
+        w,t,parts=self.dispute()
+        desk=w.chat.desk
+        desk.search.setText('01')
+        self.assertIn('预填',self.submit_wait(w,'第2首开头提前60秒'))
+        self.assertIn(2,w.chat.picker.visible_numbers)
+        self.assertEqual(desk.wave.region,(890000,1482000))
+        self.assertLessEqual(desk.wave.minimum(),890000)
+        self.assertIn('未调整',self.submit_wait(w,'第2首结尾延后30秒'))
+        self.assertEqual(desk.wave.region,(890000,1482000))
+        self.assertEqual(t['candidates'],parts)
+        with patch.object(desk,'play_range') as play:
+            desk.seek(1490000)
+            desk.toggle()
+            play.assert_called_once_with(1490000,1500000)
+        desk.save.click()
+        self.assertEqual(t['candidates'][1]['start'],890000)
 
     def test_existing_candidate_opens_child_without_creating(self):
         w,t,parts=self.dispute()
@@ -2199,52 +2279,46 @@ class DesktopTests(unittest.TestCase):
         note=dict(voice='有演唱',integrity='疑似完整',talk='短句',sound='清晰',cue_sec=1)
         root['audio_notes']={audio_review.note_key(root,parts[1]):note}
         w.new(root)
-        dialog=candidate_editor.CandidateEditor(w,1)
-        dialog.setAttribute(Qt.WA_DontShowOnScreen,True)
-        dialog.show()
-        self.addCleanup(dialog.reject)
-        bar=dialog.slider
+        w.conversation()
+        desk=w.chat.desk
+        desk.next.click()
+        bar=desk.wave
         for _ in range(150):
             QTest.qWait(20)
-            if bar.peaks and dialog.ready:
-                break
-        self.assertEqual(len(bar.peaks),200)
-        self.assertIn('短句',dialog.review.text())
+            if bar.peaks:break
+        self.assertEqual(len(bar.peaks),130)
         self.assertEqual(bar.cue,2000)
-        self.assertTrue(dialog.listen_cue.isEnabled())
-        def drag(a,b,y):
-            QTest.mousePress(bar,Qt.LeftButton,pos=QPoint(bar.x_at(a),y))
-            dest=QPoint(bar.x_at(b),y)
+        self.assertEqual(candidate_editor.cue_window(parts[1],bar.cue),(1000,2900))
+        def drag(a,b):
+            QTest.mousePress(bar,Qt.LeftButton,pos=QPoint(bar.x_at(a),48))
+            dest=QPoint(bar.x_at(b),48)
             QTest.mouseMove(bar,dest)
             QTest.mouseRelease(bar,Qt.LeftButton,pos=dest)
-        drag(1000,0,12)
-        drag(2900,4000,49)
-        self.assertEqual(dialog.interval(),(600,3200))
-        self.assertEqual(bar.region,dialog.interval())
+        drag(1000,600)
+        drag(2900,3200)
+        self.assertEqual(bar.region,(600,3200))
         QTest.mouseClick(bar,Qt.LeftButton,pos=QPoint(bar.x_at(1500),32))
-        self.assertAlmostEqual(dialog.cursor,1500,delta=10)
-        pos=dialog.cursor
+        self.assertAlmostEqual(bar.value(),1500,delta=10)
+        pos=bar.value()
         QTest.keyClick(bar,Qt.Key_Right)
-        self.assertEqual(dialog.cursor,pos+100)
-        self.assertFalse(dialog.player.isPlaying())
-        dialog.audition(False)
-        self.assertTrue(dialog.player.isPlaying())
+        self.assertEqual(bar.value(),pos+100)
+        self.assertFalse(w.player.isPlaying())
+        desk.audition(False)
+        for _ in range(100):
+            if w.player.isPlaying():break
+            QTest.qWait(20)
+        self.assertTrue(w.player.isPlaying())
         changes=[]
-        dialog.player.playbackStateChanged.connect(changes.append)
+        w.player.playbackStateChanged.connect(changes.append)
         QTest.mouseClick(bar,Qt.LeftButton,pos=QPoint(bar.x_at(800),32))
-        self.assertIsNone(dialog.limit)
-        self.assertAlmostEqual(dialog.cursor,800,delta=10)
-        drag(800,1600,32)
-        self.assertTrue(dialog.player.isPlaying())
+        self.assertAlmostEqual(bar.value(),800,delta=10)
+        drag(800,1600)
+        self.assertTrue(w.player.isPlaying())
         self.assertEqual(changes,[])
-        drag(600,650,12)
-        self.assertFalse(dialog.player.isPlaying())
-        dialog.end.setText('3.500')
-        self.assertFalse(dialog.save_btn.isEnabled())
-        self.assertIsNone(bar.region)
-        dialog.reset()
+        drag(600,650)
+        self.assertFalse(w.player.isPlaying())
+        desk.undo.click()
         self.assertEqual(bar.region,(1000,2900))
-        self.assertTrue(dialog.save_btn.isEnabled())
         self.assertEqual(audio_review.note_for(root,parts[1]),note)
         self.assertEqual(self.core.interval(parts[1]),(1000,2900))
 

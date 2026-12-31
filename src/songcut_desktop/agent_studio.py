@@ -1055,6 +1055,7 @@ class AgentStudio(PlannerMixin, ToolHost):
                 return adjust(self,number,shift=arg[1:] if action=='shift_candidate' else None)
             except (ValueError,OSError) as exc:
                 self.reply='未调整候选。'+str(exc)
+                return
         if action=='title_target':
             if t['kind']=='recording' and arg[1]=='retry' and arg[0] and 1<=arg[0]<=len(t['candidates']):
                 candidate_commands.remember(self,[arg[0]])
