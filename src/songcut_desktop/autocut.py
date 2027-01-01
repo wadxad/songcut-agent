@@ -257,7 +257,8 @@ class AutoRun(polish.QualityRun):
         self.loop = recording_loop()
         self.session = recognition.LookupSession()
         self.history_titles=song_evidence.confirmed_titles(host)
-        self.credits = self.deep = deep_enabled(host)
+        self.deep = deep_enabled(host)
+        self.credits = self.deep or c.auto_services(host)
         self.online = False
         self.tools = None
         self.fresh = not any(s.get("verdict") or s.get("probe_count") for s in self.data["candidates"])
@@ -373,7 +374,7 @@ class AutoRun(polish.QualityRun):
             candidates=self.credit_candidates()
             if self.online and self.credits and any(map(song_evidence.needs_credit,candidates)):
                 def credit_work(report):
-                    song_evidence.fill_credits(candidates,self.cfg,report,self.logs)
+                    song_evidence.fill_credits(candidates,self.cfg,report,self.logs,check_catalog=True)
                 return self.host.run("正在核对原唱…",credit_work,self.save_picks,cancellable=True)
             return self.save_picks()
         if action == "review":

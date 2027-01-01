@@ -64,6 +64,58 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(parts[5]['original'],'已有')
         self.assertEqual(parts[3]['original_source'],'AI 待核')
 
+    def test_catalog_cover_links_to_original_and_preserves_render_clock(self):
+        from songcut_desktop import original_credit as oc, songbook as sb
+        e=self.e
+        song='测试歌曲'
+        original=dict(id=17,name=song,artists=[dict(name='甲'),dict(name='乙')],originCoverType=1)
+        cover=dict(id=18,name=song,artists=[dict(name='翻唱者')],originCoverType=2,
+                   originSongSimpleData=dict(songId=17,name=song,artists=original['artists']))
+        replies=[dict(result=dict(songs=[cover,original])),dict(songs=[cover,original])]
+        part=dict(self.s,song=song,recognition='高把握',matches=[dict(song=song,artist='乙 / 甲')])
+        sub=self.folder/'fixture.srt'
+        sub.write_text('fixture')
+        t=e.c.task(kind='clip',song=song,parent_id=self.root['id'],identity=self.root['identity'],
+                   suggested=part,subtitle=str(sub),lyric_stamp=e.c.stamp(sub),video='saved.mkv',
+                   lyric_origin='网易云音乐 · 翻唱者 · 自动校准')
+        t.update(lyric_key=sb.signature(t))
+        root=dict(self.root,candidates=[dict(part)])
+        with patch.object(sb,'netease_json',side_effect=replies*3),patch.object(e,'deep_ready',return_value=True), \
+                patch.object(e.providers,'chat',side_effect=AssertionError('paid')):
+            fields,_=oc.lookup(t,{},lambda _:None)
+            self.assertEqual(fields['original'],'甲、乙')
+            self.assertTrue(fields['original_url'].endswith('id=17'))
+            cfg=dict(auto_services=True)
+            self.assertEqual(e.credit_from_take(dict(t,video=''),'网易云音乐 · 翻唱者',cfg,lambda _:None),fields)
+            batch=dict(part)
+            e.fill_credits([batch],cfg,lambda _:None,[])
+            self.assertEqual(batch['original'],fields['original'])
+        staged=oc.changes(t,[root,t],fields)
+        self.assertEqual(len(staged),2)
+        updated=staged[0][1]
+        self.assertTrue(sb.available(updated))
+        self.assertEqual(updated['video'],t['video'])
+        self.assertEqual(updated['suggested']['original'],'甲、乙')
+        self.assertEqual(staged[1][1]['candidates'][0]['original'],'甲、乙')
+        self.assertNotIn('original',part)
+        for key in ('original_edited','locked','check','bv','draft_attempt'):
+            self.assertFalse(oc.changes(dict(t,**{key:True}),[],fields))
+        root['candidates'][0].update(original_edited=True)
+        self.assertEqual(len(oc.changes(t,[root],fields)),1)
+
+    def test_catalog_rejects_unrelated_versions_and_honors_cancellation(self):
+        from songcut_desktop import original_credit as oc, songbook as sb
+        original=dict(id=1,name='测试',artists=[dict(name='甲')],originCoverType=1)
+        for other in [dict(original,id=2,artists=[dict(name='乙')]),
+                      dict(original,id=2,originCoverType=0),
+                      dict(original,id=2,originCoverType=2,originSongSimpleData=dict(songId=1,name='异名',artists=original['artists']))]:
+            rows=[original,other] if other['originCoverType']==1 else [other]
+            with patch.object(sb,'netease_json',side_effect=[dict(result=dict(songs=rows)),dict(songs=rows)]):
+                self.assertFalse(oc.search('测试',[],lambda _:None)[0])
+        with patch.object(sb,'netease_json',side_effect=ValueError('已停止')):
+            with self.assertRaisesRegex(ValueError,'已停止'):
+                oc.search('测试',[],lambda _:None)
+
     def test_credit_failure_and_cancellation(self):
         e=self.e
         parts=[dict(self.s,song='待查',recognition='高把握')]

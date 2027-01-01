@@ -85,7 +85,7 @@ NOTICE=('指纹不足时，优先本地转写实唱，按歌名查询歌词库�
 
 
 CREDIT_BATCH=6
-CREDIT_NOTICE=f'对已确认歌名但缺原唱的歌曲，向 DeepSeek 发送歌名和版本歌手线索，每批最多 {CREDIT_BATCH} 首，临时服务异常最多重试 3 次，可能计费。'
+CREDIT_NOTICE=f'向网易云查询歌名和原版署名。需要补查且已配置 DeepSeek 时发送歌名和版本歌手线索，每批最多 {CREDIT_BATCH} 首，临时服务异常最多重试 3 次，可能计费。不上传音视频。'
 
 
 def needs_credit(part):
@@ -123,9 +123,26 @@ def credit_request(cfg,prompt,payload,report):
                 time.sleep(1)
 
 
-def fill_credits(parts,cfg,report,issues):
+def fill_credits(parts,cfg,report,issues,*,check_catalog=None):
     """After final title resolution, fill only missing credits. No media or transcript required."""
     pending=[part for part in parts if needs_credit(part)]
+    if check_catalog is True or (check_catalog is None and cfg.get('auto_services') is True):
+        from .original_credit import search
+        unresolved=[]
+        seen={}
+        for part in pending:
+            names=tuple(dict.fromkeys(h['artist'] for h in part.get('matches') or () if h.get('artist')))
+            key=part['song'],names
+            if key not in seen:
+                seen[key]=search(*key,report)
+            fields,why=seen[key]
+            if fields:
+                part.update(fields)
+            elif '冲突' in why or '多首' in why:
+                issues.append(f"《{part['song']}》{why}，原唱待核。")
+            else:
+                unresolved.append(part)
+        pending=unresolved
     if not pending or not deep_ready():return
     prompt=providers.ORIGINAL_RULE+"""歌名已确定。versions 是指纹或同步歌词命中的版本歌手，可能是伴奏、翻唱或 AI，不能直接当原唱。若是合唱原版，必须完整保留全部原唱，姓名用顿号分隔。
 先回忆该歌名对应的代表性作品、首发歌手、作曲和年份。歌名唯一明确时，即使 versions 为空、命中冷门翻唱或伴奏，也要填写能确认的原唱。
@@ -178,11 +195,15 @@ def credit_from_take(t,origin,cfg,report):
     part=t.get('suggested') or {}
     if part.get('song')!=t['song'] or not needs_credit(part):return {}
     versions=[hit['artist'] for hit in part.get('matches') or () if hit.get('artist')]
+    if cfg.get('auto_services') is True:
+        from .original_credit import search
+        fields,why=search(t['song'],list(dict.fromkeys([*versions,artist])),report)
+        if fields or '冲突' in why or '多首' in why:return fields
     if versions and not all(same_artists(v,artist) for v in versions):return {}
     if not deep_ready():return {}
     data=dict(part,matches=[dict(song=t['song'],artist=artist)])
     issues=[]
-    fill_credits([data],cfg,report,issues)
+    fill_credits([data],cfg,report,issues,check_catalog=False)
     if issues:report('原唱补查未完成，继续保留已对齐的歌词。')
     return c.inherit_credit(t['song'],data)
 

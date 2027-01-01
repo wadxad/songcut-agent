@@ -4,7 +4,11 @@
 
 **Windows x64 · 内置 Python · Apache-2.0**　[下载安装包](https://github.com/wadxad/songcut-agent/releases/latest) · [安装与升级](docs/windows.md) · [桌面图文指南](docs/desktop.md) · [更新记录](CHANGELOG.md)
 
-## v2.3.0 · 本地歌声对齐
+## v2.3.1 · 查原唱
+
+在单曲或已导出的项目里发送「查原唱」。优先核对网易云的原版署名与翻唱关联，补齐缺失资料。只想查看可问「原唱是谁」。手动更正可发送「原唱：歌手名」。
+
+## 本地歌声对齐
 
 在单曲里发送「自动对词」。先用分段人声补齐整曲漏转的时间线索，再用 URKTV 或本地千问与已有歌词交叉核对。模型只参与定位，不生成歌词。详见[自动对词](docs/desktop.md#自动对词)。
 

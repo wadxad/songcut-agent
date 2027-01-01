@@ -840,7 +840,7 @@ class AgentStudio(PlannerMixin, ToolHost):
         needed = agent.missing(t)
         if needed:
             self.reply = ('投稿还缺'+'、'.join(needed)+'。\n'
-                          '可输入“歌名：曲名”“原唱：歌手名”“生成标题”“选择封面”或“创作声明”。'
+                          '可输入“歌名：曲名”“查原唱”“原唱：歌手名”“生成标题”“选择封面”或“创作声明”。'
                           '发送「投稿资料」可查看当前内容。')
             return
         if not publish:
@@ -904,6 +904,12 @@ class AgentStudio(PlannerMixin, ToolHost):
         if not t:
             self.reply = agent.summary(None)
             return
+        if action=='credit_help':
+            self.reply='在单曲中发送「查原唱」联网核对并补齐空缺。只想查看可问「原唱是谁」。'
+            return
+        if action=='lookup_credit':
+            from . import original_credit
+            return original_credit.run(self,readonly=arg=='read')
         if t.get('clip_proposal') and not t.get('video') and action in clip_review.BLOCKED:
             self.reply='请先查看并确认单曲方案。'+clip_review.HELP
             return

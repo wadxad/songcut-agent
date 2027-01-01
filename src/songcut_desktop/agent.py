@@ -98,6 +98,7 @@ ACTIONS = {
     '开启精彩前置':'intro_on', '打开精彩前置':'intro_on', '加精彩前置':'intro_on',
     '关闭精彩前置':'intro_off', '不要精彩前置':'intro_off', '取消精彩前置':'intro_off',
     '调整精彩前置':'edit_intro', '精彩前置选段':'edit_intro', '查看精彩前置':'show_intro',
+    '查原唱': 'lookup_credit', '重新核实原唱': 'lookup_credit',
     '投稿资料': 'materials', '查看候选标题':'show_titles', '生成标题': 'titles', '重新生成标题':'titles', '换一批标题':'titles', '重新拟标题':'titles', '生成画面建议':'art_plan', '拟标题': 'titles', '本地标题': 'local_title',
     '生成封面': 'cover', '选择封面': 'pick_cover', '导入封面': 'pick_cover',
     '选择成片': 'pick_video', '查看封面': 'view_cover', '创作声明': 'statement',
@@ -238,6 +239,14 @@ def candidate_action(text):
 def parse(text):
     """Full matches only. A question or a negation must never run an embedded command."""
     s = re.sub(r'^(?:请帮我|麻烦帮我|请|帮我)\s*', '', text.strip(), count=1)
+    credit=re.sub(r'\s+','',s).rstrip('。！!？?')
+    if re.fullmatch(r'(?:这首歌?|当前歌曲)?的?原唱(?:是|叫)?谁(?:啊|呢)?',credit):
+        return 'lookup_credit','read'
+    if re.fullmatch(r'(?:怎么|如何)(?:查|查询|找|核实)原唱',credit):
+        return 'credit_help',None
+    if re.fullmatch(r'(?:给我|帮忙)?(?:重新|再|自动|联网)?(?:查一查|查找|查询|查|找|补查|核实|核对|复核|识别|补齐|补全)'
+                    r'(?:一下|下|一遍)?(?:这首歌曲?|这首|当前歌曲|当前单曲)?的?原唱(?:歌手)?(?:是谁|一下|并填入投稿资料)?',credit):
+        return 'lookup_credit',None
     if s in ('查看制作','查看导出','查看投稿'):
         return 'progress',None
     if s.rstrip('。！!') in ACTIONS:
@@ -408,7 +417,7 @@ def materials(t, cfg):
     if not active:
         if len(tags)+bool(data.get('activity'))>10:
             lines.append('! 标签和活动合计超过 10 个，请删减。')
-        if not t['original']:lines.append('> 原唱尚未确定，核实后可发「原唱：歌手名」。')
+        if not t['original']:lines.append('> 原唱尚未确定。发送「查原唱」自动核对，或发「原唱：歌手名」手动填写。')
         if not t['title']:lines.append('> '+('发送「查看候选标题」选用已有标题。' if t.get('titles') else '可发送「生成标题」。'))
         if not missing_fields and not checked:lines.append('> 可发送「投稿预检」检查文件和音轨。')
     return '\n'.join(lines)
@@ -486,7 +495,7 @@ HELP = """导入录播后可以说
 直播原画不加精彩前置。其他形式可说「自动判断精彩前置」「开启精彩前置」「关闭精彩前置」「调整精彩前置」。
 已导出后可说「换一段前置」先做小样，或「重做成片」回到制作阶段。旧文件保留在历史版本。
 查看图片　·　这张调亮一点　·　撤销改图　·　自动对词
-主播：示例主播　·　原唱：歌手名　·　歌名：曲名
+主播：示例主播　·　查原唱　·　重新核实原唱　·　原唱：歌手名　·　歌名：曲名
 制作小样　·　原画导出　·　播放成片　·　查看历史成片　·　恢复多图插画 PV
 生成标题　·　用第 1 个标题　·　选择封面
 

@@ -61,7 +61,8 @@ def guidance(t,step):
         if '上传并填稿' in step.commands:
             return 4,'先核对投稿资料。「上传并填稿」会立即上传一次，最后由你在 B 站发布。',1
         action=step.commands[-1]
-        tip={'生成标题':'先生成候选标题，选好后再补齐投稿资料。',
+        tip={'查原唱':'核对原版署名并补入投稿资料，不会上传。也可输入「原唱：歌手名」。',
+             '生成标题':'先生成候选标题，选好后再补齐投稿资料。',
              '查看候选标题':'挑一个合适的标题，再核对封面和投稿资料。',
              '生成封面':'制作投稿用的封面，准备好后再做投稿预检。',
              '选择封面':'请选择本机的封面图片，再检查投稿资料。',
@@ -143,6 +144,8 @@ def posting(t):
         command = '生成封面' if t['kind']=='clip' or c.art_policy(t)!=c.LOCAL else '选择封面'
     elif '创作声明' in missing:
         command = '创作声明'
+    elif not t.get('original'):
+        command = '查原唱'
     else:
         command = '投稿资料'
     return '待补'+'、'.join(missing), command
@@ -178,8 +181,9 @@ def production(t, pics, cfg):
             return Guide(state+' · '+status, ('播放成片','投稿预检','上传并填稿'),
                          '点击后自动预检并上传一次，最后由你在 B 站发布…')
         alternate='换一段前置' if t.get('rendered_mode') and c.intro_active(t) and not t.get('bv') and not c.has_draft(t) else '打开目录'
-        return Guide(state+' · '+status, ('播放成片',alternate,command),
-                     '输入「原唱：歌手名」补全原唱…' if status=='待补原唱' else '直接说你的要求，或按 / 查看指令…')
+        if command=='查原唱':
+            return Guide(state+' · '+status, ('播放成片','投稿资料',command),'可发「查原唱」或「原唱：歌手名」…')
+        return Guide(state+' · '+status, ('播放成片',alternate,command),'直接说你的要求，或按 / 查看指令…')
     if t['kind']=='product':
         return Guide('待关联成片', ('选择成片','打开目录','投稿资料'), '先选择要投稿的视频…')
     if t.get('sample') and Path(t['sample']).is_file():
@@ -251,6 +255,8 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
             if c.has_draft(t):
                 actions += ['核验原页','原页续填','登记BV']
             actions += ['生成标题','生成封面','创作声明','投稿资料','选择成片','选择封面','继续制作']
+            if t.get('song'):
+                actions.append('重新核实原唱' if t.get('original') else '查原唱')
             if t['cover']:
                 actions += ['查看封面','换个封面']
             if t['video']:

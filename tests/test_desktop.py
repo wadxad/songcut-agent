@@ -1383,6 +1383,36 @@ class DesktopTests(unittest.TestCase):
         chat.refresh()
         self.assertNotIn('播放成片',chat.command_list)
 
+    def test_materials_credit_command_and_readonly_history(self):
+        from songcut_desktop import songbook,agent,original_credit
+        w=self.window()
+        w.cfg['auto_services']=True
+        video=self.video()
+        cover=self.folder/'a.jpg'
+        cover.write_bytes(b'cover')
+        t=self.core.task(kind='product',video=str(video),artist='主播',song='曲名',title='投稿标题',
+                         cover=str(cover),statement=self.core.STATEMENTS[1])
+        w.new(t)
+        w.conversation()
+        self.assertEqual(agent.parse('帮我查一下这首歌的原唱'),('lookup_credit',None))
+        self.assertNotEqual(agent.parse('不要重新核实原唱'),('lookup_credit',None))
+        self.assertEqual(agent.parse('原唱：歌手名'),('set',('original','歌手名')))
+        self.assertEqual(w.chat.command_list[:3],['播放成片','投稿资料','查原唱'])
+        credit=self.core.credit(t['song'],'歌手甲','网易云原版署名','https://music.163.com/song?id=7')
+        with patch.object(original_credit,'lookup',return_value=(credit,'')), \
+                patch.object(w,'send',side_effect=AssertionError('upload')), \
+                patch.object(w,'start_plan',side_effect=AssertionError('planner')):
+            self.assertIn('歌手甲',self.submit_wait(w,'原唱是谁'))
+            self.assertFalse(t['original'])
+            self.assertIn('已补入',self.submit_wait(w,'查原唱'))
+            self.assertEqual(t['original'],'歌手甲')
+            self.assertEqual(t['video'],str(video))
+            self.assertEqual(t['cover'],str(cover))
+            self.assertEqual(w.original.text(),'歌手甲')
+            self.assertIn('歌手甲',self.submit_wait(w,'投稿资料'))
+            self.assertIn('仅展示结果',self.submit_wait(w,'重新核实原唱'))
+            self.assertIn('投稿预检',w.chat.command_list[:3])
+
     def test_materials_click_in_chat_does_not_open_tools_or_change_project(self):
         from copy import deepcopy
         from songcut_desktop import providers,agent

@@ -165,6 +165,8 @@ class PlannerMixin:
             read=['inspect','task_status']
             if self.t['kind']!='recording':
                 read.append('materials')
+                if self.t.get('song') and c.re.search(r'查|找|核实|核对|确认|补齐|补上|识别',self.plan_goal) and '原唱' in self.plan_goal:
+                    tools.append('lookup_credit')
             if self.t['kind']=='clip':
                 read.append('render_history')
                 # Creative requests must return a proposal, never bypass the review.
@@ -260,7 +262,7 @@ class PlannerMixin:
             label += '（' + '、'.join(FILTERS[k] for k in flags) + '）'
         self.plan_log.append(label)
         self.say('正在执行 · '+label)
-        if name in ('materials','task_status','render_history','proposal'):
+        if name in ('materials','task_status','render_history','proposal','lookup_credit'):
             self.plan_loop=None
             if name=='proposal':
                 from . import clip_review,selection

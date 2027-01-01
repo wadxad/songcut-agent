@@ -57,6 +57,7 @@ class AutoLyricsTests(unittest.TestCase):
 
     def test_verified_title_rechecks_missing_duet_credit_and_caption_signature(self):
         from songcut_desktop import song_evidence as e
+        self.enterContext(patch('songcut_desktop.original_credit.search',return_value=({},'无原版署名')))
         self.t.update(suggested=dict(song='Fixture',recognition='高把握',matches=[
             dict(song='Fixture',artist='Singer A / Singer B')]))
         self.find.return_value=[('网易云音乐 · Singer A、Singer B',self.rows,None)]
