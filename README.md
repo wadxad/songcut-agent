@@ -4,7 +4,11 @@
 
 **Windows x64 · 内置 Python · Apache-2.0**　[下载安装包](https://github.com/wadxad/songcut-agent/releases/latest) · [安装与升级](docs/windows.md) · [桌面图文指南](docs/desktop.md) · [更新记录](CHANGELOG.md)
 
-## v2.2.0 · 项目进度
+## v2.3.0 · 本地歌声对齐
+
+在单曲里发送「自动对词」。先用分段人声补齐整曲漏转的时间线索，再用 URKTV 或本地千问与已有歌词交叉核对。模型只参与定位，不生成歌词。详见[自动对词](docs/desktop.md#自动对词)。
+
+## 项目进度
 
 五步进度条常驻助手底部。录播中点「制作」「导出」「投稿」可按阶段查看已建单曲，点歌名进入项目。打开单曲后，点各阶段核对切点、封面、小样和投稿缺项。也可以直接问「项目进度」。
 
@@ -152,7 +156,7 @@
 
 ## Windows 快速开始
 
-1. 在 [GitHub Releases](https://github.com/wadxad/songcut-agent/releases/latest) 任选一个 Windows 10 / 11 x64 安装包。**Offline.exe** 约 1,016 MB，内置运行组件、分段模型和 Whisper，适合新手和网络受限的电脑。**Online.exe** 约 34 MB，首次安装另下载约 982 MB 组件和模型。官方源不可用时自动切换国内镜像。两版都内置 Python、INA 和 CED-Small。
+1. 在 [GitHub Releases](https://github.com/wadxad/songcut-agent/releases/latest) 任选一个 Windows 10 / 11 x64 安装包。**Offline.exe** 约 1,671 MB，内置运行组件、分段模型、Whisper 和中粤对齐模型，适合新手和网络受限的电脑。**Online.exe** 约 34 MB，首次安装另下载约 982 MB 组件和模型。官方源不可用时自动切换国内镜像。两版都内置 Python、INA 和 CED-Small。
 2. 双击 EXE，点「浏览」选择个人专用目录（例如 `D:\SongcutAgent`），目标盘预留至少 4 GB。点击「安装并启动」。以后用桌面快捷方式或目录内的 `SongcutAgent.exe` 打开。设置中的「存储与缓存」可以查看占用和清理缓存。详见[安装、校验和修复](docs/windows.md)。
 3. 点「新建项目」导入录播，发送「主播：你的主播名」并确认。发送 **「自动歌切」**。确认联网识曲后，Agent 分段、查漏、补查待定歌名，列出候选让你试听。勾选后发送「建立项目」，或回复「第 1 首」。确认后依次制作小样和封面。查看[自动歌切流程与确认点](docs/desktop.md#自动歌切)。
 

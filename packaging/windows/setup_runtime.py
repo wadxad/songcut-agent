@@ -228,6 +228,15 @@ if __name__ == "__main__":
         check()
     elif action == "models":
         models(Path(sys.argv[2]))
+        if "--offline" in sys.argv:
+            from songcut_desktop import align_assets
+            report(90, "正在校验并安装本地歌声对齐模型…")
+            target = HOME/"models"/"align"
+            target.mkdir(exist_ok=True)
+            for name in align_assets.FILES:
+                source = align_assets.ensure(ROOT/"offline"/"align", name, False, report)
+                if not align_assets.valid(target/name, name):
+                    source.replace(target/name)
         weights = whisper_model(HOME/"models", ROOT/"offline" if "--offline" in sys.argv else None)
         report(95, "正在加载 Whisper Large-v3 Turbo，检查本地转写…")
         from songcut_desktop.lyric_worker import load_builtin

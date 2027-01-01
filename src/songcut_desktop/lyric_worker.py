@@ -207,6 +207,33 @@ def excerpts(audio,weights,manifest,output,language='auto'):
         print(f'PROGRESS Whisper 片段转写 · {device}',flush=True)
         model=whisper.load_model(str(Path(weights).resolve(strict=True)),device=device)
         require_language(model,language)
+    if isinstance(jobs,dict) and jobs.get('mode')=='vocal-clock':
+        # One model load for all windows. Use only the central region of each
+        # decode so that padding cannot duplicate adjacent lyric fragments.
+        data=subprocess.check_output(pcm_command(audio),timeout=60,
+            creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        pcm=np.frombuffer(data,'<f4').copy()
+        parts=jobs['parts']
+        results=[]
+        for i,(left,right) in enumerate(parts,1):
+            if not 0<=left<right<=min(left+16000,len(pcm)//16+1):
+                raise ValueError('人声复核区间异常')
+            print(f'PROGRESS 人声分段复核 · {i}/{len(parts)}',flush=True)
+            a,b=max(0,left-1500),min(len(pcm)//16,right+1500)
+            samples=pcm[a*16:b*16]
+            if builtin:
+                words=list(builtin_rows(model,samples,a,words=True))
+                lang=pw.whisper_lang_str(pw.whisper_full_lang_id(model._ctx))
+            else:
+                r=model.transcribe(samples,verbose=None,temperature=0,word_timestamps=True,
+                                   condition_on_previous_text=False,fp16=device=='cuda')
+                words=[(a+round(w['start']*1000),a+round(w['end']*1000),w['word'])
+                       for seg in r['segments'] for w in seg.get('words',[])]
+                lang=r.get('language','')
+            results.append([lang,[[x,y,z] for x,y,z in words if left-400<=x<right-400
+                                 and x<y<=min(b,x+3000) and z.strip()]])
+        output.write_text(json.dumps(results,ensure_ascii=False),encoding='utf8')
+        return
     def decode(samples,a,lang):
         nonlocal device,model
         if builtin:

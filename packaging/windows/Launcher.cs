@@ -16,12 +16,12 @@ using System.Windows.Forms;
 class Launcher : Form {
 #if OFFLINE
     const string Edition = "离线版";
-    const string HelpText = "内置运行组件、分段模型和 Whisper Large-v3 Turbo，安装无需联网。\n请预留 4 GB 空间。安装完成后自动打开 Agent。";
+    const string HelpText = "内置分段、Whisper 和中粤对齐模型，安装无需联网。\n请预留 4 GB 空间。安装完成后自动打开 Agent。";
     const string Failure = "离线安装或自检失败。请检查剩余空间并核对安装包的 SHA-256。";
     const bool Offline = true;
 #else
     const string Edition = "在线版";
-    const string HelpText = "首次安装下载约 982 MB，含 Whisper Large-v3 Turbo 和运行组件。\n官方源不可用时自动切换国内镜像。请预留 4 GB 空间。";
+    const string HelpText = "首次安装下载约 982 MB，含 Whisper 和运行组件。\n中粤对齐模型按需下载。请预留 4 GB 空间。";
     const string Failure = "组件准备或自检失败。请检查网络连接和剩余空间，重新运行可复用已校验的下载。";
     const bool Offline = false;
 #endif
@@ -83,7 +83,7 @@ class Launcher : Form {
         } else if (Directory.Exists(path) && Directory.GetFileSystemEntries(path).Length>0 && !legacy) {
             throw new Exception("请选择空文件夹或已有的声帧安装目录，不会覆盖其他文件。");
         }
-        foreach(string part in new[]{"runtime","models","config","projects","updates","cache","logs","output","cache\\temp","cache\\downloads","models\\whisper","models\\ina","models\\ced-small","logs\\setup.log","runtime\\active.txt"}) {
+        foreach(string part in new[]{"runtime","models","config","projects","updates","cache","logs","output","cache\\temp","cache\\downloads","models\\whisper","models\\align","models\\ina","models\\ced-small","logs\\setup.log","runtime\\active.txt"}) {
             string dir=Path.Combine(path,part);
             if ((File.Exists(dir) || Directory.Exists(dir)) && (File.GetAttributes(dir) & FileAttributes.ReparsePoint)!=0)
                 throw new Exception("安装目录内有链接，请换用空目录。");

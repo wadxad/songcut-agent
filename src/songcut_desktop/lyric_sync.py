@@ -363,7 +363,7 @@ def adjust(rows,length,points,spans=(),audio=None,*,onsets=()):
                 unsure.add(k)
                 fixed=True
                 break
-        if not fixed:return unverified(rows,length,'存在删节或唱句顺序冲突',points)
+        if not fixed:return unverified(rows,length,'相邻唱句的时间推算冲突，无法确认是否跳唱',points)
     out=[]
     review=[]
     for i,((a,b,s),start) in enumerate(zip(rows,starts)):
@@ -405,6 +405,8 @@ def mdx_phrases(t,model,folder,report):
     def progress(_):
         report(f'正在本机分离人声，定位起唱和停顿 · {c.clock(start)}…')
     chunks=[]
+    clock=t.get('_vocal_clock')
+    vocals=[]
     with mdx.decode(t,folder).open('rb') as stream:
         for start in range(0,length,30000):
             end=min(length,start+30000)
@@ -417,25 +419,31 @@ def mdx_phrases(t,model,folder,report):
             offset=round((start-left)*mdx.RATE/1000)
             size=mdx.RATE//50
             samples=vocal[offset:offset+((end-start)//20)*size]
+            if clock is not None:
+                vocals.append(samples.copy())
             n=len(samples)//size
             chunks.append(np.mean(samples[:n*size].reshape(n,size)**2,axis=1))
-    return active_phrases(np.concatenate(chunks))
+    spans=active_phrases(np.concatenate(chunks))
+    if clock is not None:
+        clock.capture(np.concatenate(vocals),mdx.RATE,folder)
+    return spans
 
 
 def analyze(t,length,report,need_words):
-    # Store only word positions and vocal activity. Discard decoded tracks after analysis.
+    # Cache timing evidence, never the separated waveform.
+    clock=t.get('_vocal_clock')
     model=c.local_model() if need_words else None
     language=t.get('transcript_language','auto')
     separate=sound.SEPARATOR.is_file() and sound.WEIGHT.is_file()
     transcribe=model is not None
     from . import accompaniment as mdx
-    if not (separate or transcribe or (c.MODELS/'mdx'/mdx.NAME).is_file()):return [],[]
+    if not (separate or transcribe or (c.MODELS/'mdx'/mdx.NAME).is_file() or t.get('_allow_mdx')):return [],[]
     folder=c.CACHE/'lyrics-timing'
     folder.mkdir(exist_ok=True,parents=True)
     key=hashlib.sha256(c.encode([t['identity'],t['start'],t['end'],2]).encode()).hexdigest()[:24]
-    def cached(name,run):
+    def cached(name,run,*,refresh=False):
         dest=folder/(key+name+'.json')
-        if dest.is_file():
+        if not refresh and dest.is_file():
             try:
                 values=json.loads(dest.read_text(encoding='utf8'))
                 if isinstance(values,list):return values
@@ -463,6 +471,10 @@ def analyze(t,length,report,need_words):
             chunks=[[i,min(length,i+40000)] for i in range(0,length,40000)]
             c.run([sound.SEPARATOR,'-B','-X','utf8',Path(__file__).with_name('stem_worker.py'),
                    wave,voice,c.encode(chunks),sound.WEIGHT.parent,'--timing'],progress=report)
+            if clock is not None:
+                path=base/'voice16.f32'
+                sound.ff(['-i',voice,'-ac','1','-ar','16000','-f','f32le',path])
+                clock.pcm=np.fromfile(path,dtype='<f4')[:length*16]
             return phrases(mono(voice,0,length))
         def words():
             wave=base/'mono.wav'
@@ -473,13 +485,13 @@ def analyze(t,length,report,need_words):
         timed,spans=[],[]
         if separate:
             report('正在定位本场人声的起唱和停顿…')
-            spans=cached('phrases',vocals)
+            spans=cached('phrases',vocals,refresh=clock is not None)
         if not spans:
             try:
                 def separate_mdx():
                     path=mdx.prepare(c.MODELS,t.get('_allow_mdx') is True,report)
                     return mdx_phrases(t,path,base,report) if path else []
-                spans=cached('voice-'+mdx.SHA[:12],separate_mdx)
+                spans=cached('voice-'+mdx.SHA[:12],separate_mdx,refresh=clock is not None)
             except Exception as exc:
                 # ONNX Runtime's native exceptions do not inherit RuntimeError.
                 if '已停止' in str(exc):raise
@@ -489,6 +501,19 @@ def analyze(t,length,report,need_words):
         if transcribe:
             report('在本机识别本曲的逐词时间…')
             timed=cached('words-'+hashlib.sha256(f'{model[1]}:{language}'.encode()).hexdigest()[:12],words)
+            if clock is not None and clock.pcm is None:
+                report('人声轨不可用，改用原录播分段复核…')
+                path=base/'mix.f32'
+                try:
+                    sound.ff(['-ss',f"{t['start']/1000:.3f}",'-i',t['source'],'-t',f'{length/1000:.3f}',
+                              '-map','0:a:0','-ar','16000','-ac','1','-f','f32le',path])
+                    clock.pcm=np.fromfile(path,dtype='<f4')[:length*16]
+                    clock.mixed=True
+                except (OSError,ValueError,subprocess.SubprocessError) as exc:
+                    if '已停止' in str(exc):raise
+            if clock is not None and clock.pcm is not None:
+                model_key=hashlib.sha256(f'{model[1]}:{separate}:{clock.mixed}:v1'.encode()).hexdigest()[:12]
+                clock.parts=cached('vocal-windows-'+model_key,lambda:clock.listen(model,spans,base))
         return timed,spans
 
 
@@ -545,7 +570,8 @@ def recover_gaps(rows,points,words,length,read):
     return recovered
 
 
-def synchronize(t,rows,cues,report,reference=None,*,analysis=None,read_gap=None,onset_reader=None,features=None):
+def synchronize(t,rows,cues,report,reference=None,*,analysis=None,read_gap=None,onset_reader=None,features=None,
+                clock=None):
     length=t['end']-t['start']
     if not rows or length<=0:raise ValueError('请先选好单曲切点和带时间的歌词。')
     if len(rows)>1500 or length>30*60*1000:raise ValueError('自动校准请使用单曲切点和单曲字幕。')
@@ -565,13 +591,14 @@ def synchronize(t,rows,cues,report,reference=None,*,analysis=None,read_gap=None,
     recovered={}
     evidence={}
     onsets=[]
+    method=''
     if not audio:
         report('正在按演唱顺序匹配歌词…')
         points=anchors(rows,cues)
         # Full-stream captions can begin well before the singer (especially after
         # an instrumental). Prefer the local word clock even on high text coverage.
         words,spans=analysis() if analysis else analyze(t,length,report,True)
-        if words:
+        if words or (clock is not None and clock.parts):
             precise=anchors(rows,words)
             if not points or len(precise)>=max(3,.6*len(points)):
                 merged=dict(precise)
@@ -585,6 +612,12 @@ def synchronize(t,rows,cues,report,reference=None,*,analysis=None,read_gap=None,
                 for i,x in precise.items():
                     if i in points and abs(x-points[i])<=2400:points[i]=x
             from .lyric_evidence import supplement
+            if clock is not None:
+                points,method=clock.refine(rows,points,spans,words)
+                if clock.parts:
+                    split=[w for _,part in clock.parts for w in part]
+                    if len(anchors(rows,split))>len(precise):
+                        words=split
             if read_gap:
                 recovered=recover_gaps(rows,points,words,length,read_gap)
             if len(points)+len(recovered)<len(rows):
@@ -597,6 +630,8 @@ def synchronize(t,rows,cues,report,reference=None,*,analysis=None,read_gap=None,
     report('核对首句、副歌、间奏和尾句…')
     if c.stamp(t['source'])!=t['identity']:raise ValueError('校准期间录播文件已改变，请重新导入。')
     result=adjust(rows,length,points,spans,audio,onsets=onsets)
+    if method and result.matched:
+        result.detail+='，'+method+'与整曲交叉核对'
     if recovered and result.matched:
         result.detail+=f'，短段补查找到 {len(recovered)} 句线索'
     if evidence and result.matched:

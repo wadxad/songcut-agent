@@ -37,6 +37,7 @@ def archive(name, source):
 
 
 def offline_archive(cache, models):
+    from songcut_desktop import align_assets
     from setup_runtime import Sources, entries_from_lock, fetch
     from setup_runtime import whisper_model
     model = whisper_model(models)
@@ -45,6 +46,9 @@ def offline_archive(cache, models):
     archive_path = OUT/"offline.zip"
     with ZipFile(archive_path,"w") as out:
         out.write(model, "whisper/"+model.name)
+        for name in align_assets.FILES:
+            path = align_assets.ensure(models/"align", name, True, lambda _: None)
+            out.write(path, "align/"+name)
         with ThreadPoolExecutor(max_workers=6) as pool:
             for wheel in pool.map(lambda entry: fetch(entry, cache, sources=sources), entries_from_lock()):
                 out.write(wheel, "wheels/"+wheel.name)

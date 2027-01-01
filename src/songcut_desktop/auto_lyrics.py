@@ -60,10 +60,12 @@ def choose(t, report, *, online, current=False):
     issues = []
     seen = set()
     read_gap = sync.gap_reader(t,report)
+    from .singing_align import VocalClock
+    clock = VocalClock(t,report) if 10000<=length<=600000 else None
 
     @lru_cache(maxsize=1)
     def analysis():
-        return sync.analyze(dict(t,transcript_language='auto'),length,report,True)
+        return sync.analyze(dict(t,transcript_language='auto',_vocal_clock=clock),length,report,True)
 
     @lru_cache(maxsize=1)
     def samples():
@@ -95,7 +97,7 @@ def choose(t, report, *, online, current=False):
             seen.add(key)
             report(f'正在比对第 {len(seen)} 个歌词版本…')
             result = sync.synchronize(t,rows,cues,report,ref,analysis=analysis,
-                                      read_gap=read_gap,onset_reader=onsets,features=features)
+                                      read_gap=read_gap,onset_reader=onsets,features=features,clock=clock)
             match = Match(origin,result)
             if not best or (match.score,result.tentative) > (best.score,best.result.tentative):best = match
             if match.reliable(length):accepted.append(match)

@@ -1,5 +1,8 @@
 # Windows 版第三方组件
 
+- 普通话歌声对齐采用 [URKTV Small v2](https://huggingface.co/urktv/urktv-align-cmn) 的 int8 ONNX 权重和字典。Copyright 2026 URKTV。原始修改说明随模型安装在 models/align/NOTICE。与下述千问模型均适用 Apache-2.0，条款见 Songcut-LICENSE.txt。
+- [Qwen3-ForcedAligner-0.6B](https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B) © Alibaba Qwen team。词表来自原始仓库，推理使用 [Chris-Kode 的 ONNX 转换](https://huggingface.co/Chris-Kode/qwen3-forced-aligner-0.6b-onnx)，该转换采用整段注意力、内置特征提取、图优化和 4 位量化。上述模型文件均原样分发，精确版本和摘要见 app/songcut_desktop/align_assets.py。
+- 可选人声分离模型 UVR-MDX-NET-Inst_HQ_3 来自 [Ultimate Vocal Remover](https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models)，不随安装包分发。
 - 中文歌词读音辅助匹配采用 [pypinyin](https://github.com/mozillazg/python-pinyin)，MIT 许可随 wheel 的 dist-info/licenses/LICENSE.txt 分发。
 
 - 本地人物取景采用 [nagadomi 的 lbpcascade_animeface](https://github.com/nagadomi/lbpcascade_animeface)，MIT 许可与版权声明保留在 app/songcut_desktop/assets/lbpcascade_animeface.xml 中。
