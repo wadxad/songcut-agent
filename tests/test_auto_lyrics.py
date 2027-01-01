@@ -22,6 +22,7 @@ class AutoLyricsTests(unittest.TestCase):
                            video_mode=core.CONCERT,artist='Tester',song='Fixture',identity=core.stamp(self.path))
         self.rows = [[5000*i+2000,5000*i+4900,chr(0x4e00+i)*6] for i in range(11)]
         self.wrong = [[a,b,'unrelated'] for a,b,_ in self.rows]
+        self.real_analyze=auto.sync.analyze
         self.heard = self.enterContext(patch.object(auto.sync,'analyze',return_value=(self.rows,[])))
         self.real_find = self.book.find
         self.find = self.enterContext(patch.object(auto.songbook,'find',return_value=[
@@ -154,6 +155,89 @@ class AutoLyricsTests(unittest.TestCase):
         self.assertTrue(self.book.available(self.t))
         self.assertFalse(self.t['auto_speech'])
         self.assertEqual(self.book.restore(self.t)['subtitle'],old)
+
+    def test_homophones_recover_scattered_lines_without_rewriting_subtitles(self):
+        # 21/34 exact anchors. The extra syllables only count near the local clock.
+        from songcut_desktop import lyric_evidence as evidence
+        rows=[]
+        heard=[]
+        missing={2,4,6,8,10,12,14,16,18,20,22,24,26}
+        for i in range(34):
+            a=4500*i+2000
+            text='今天下班坐地铁' if i in missing else f'模拟播报编号{i}结束'
+            rows.append([a,a+3400,text])
+            heard.append([a+600,a+4000,'今田夏班做地帖' if i in missing else text])
+        self.assertEqual(len(self.auto.sync.anchors(rows,heard)),21)
+        self.t['end']=156000
+        self.heard.return_value=heard,[(a,b) for a,b,_ in heard]
+        self.find.return_value=[('site',rows,None)]
+        match,why=self.choose()
+        self.assertFalse(why)
+        self.assertEqual(match.result.matched,34)
+        self.assertIn('读音与原字',match.result.detail)
+        self.assertEqual(match.result.rows[2][2],rows[2][2])
+        self.assertEqual(match.result.rows[2][0],heard[2][0])
+        a,b,text=rows[2]
+        self.assertIsNone(evidence.match_line(text,heard,a+3500,b+3500,[]))
+        self.assertIsNone(evidence.match_line(text,heard,a+600,b+600,[(10,600)]))
+        self.assertIsNone(evidence.match_line(text,[[a,b,'金田夏斑做帝帖']],a,b,[]))
+
+    def test_repeat_requires_local_text_and_voice_and_unique_peak(self):
+        import numpy as np
+        from songcut_desktop import lyric_evidence as evidence
+        rng=np.random.default_rng(912)
+        features=rng.normal(size=(6200,16))
+        features/=np.linalg.norm(features,axis=1,keepdims=True)
+        features[3710:4130]=features[700:1120]
+        self.assertEqual(evidence.repeat_offset(features,7000,37000),30100)
+        self.assertIsNone(evidence.repeat_offset(np.zeros_like(features),7000,37000))
+        rows=[list(r) for r in self.rows]
+        rows[1][2]=rows[7][2]='今天下班坐地铁'
+        points={i:a for i,(a,b,_) in enumerate(rows) if i!=7}
+        heard=[[37100,39800,'今天下班做测试']]
+        def run(words,spans):
+            return evidence.supplement(rows,points,words,spans,60000,None,lambda:features)[0]
+        self.assertEqual(run(heard,[(37000,40500)]),{7:37100})
+        self.assertFalse(run([],[(37000,40500)]))
+        self.assertFalse(run(heard,[]))
+        features[3620:4130]=0
+        self.assertFalse(run(heard,[(37000,40500)]))
+        features[:]=1.0
+        self.assertIsNone(evidence.repeat_offset(features,7000,37000))
+
+    def test_short_dense_mistakes_are_rechecked_in_a_local_window(self):
+        from songcut_desktop import lyric_evidence as evidence
+        rows=[list(r) for r in self.rows]
+        rows[3][2]='请核对设备编号'
+        rows[4][2]='维修进度已经更新'
+        words=[[a,b,'完全不相干的内容'] for a,b,_ in rows]
+        points={i:a for i,(a,_,_) in enumerate(rows) if i not in (3,4)}
+        read=Mock(return_value=rows[3:5])
+        found,methods=evidence.supplement(rows,points,words,[],60000,read,None)
+        self.assertEqual(found,{3:17000,4:22000})
+        self.assertEqual(methods,{'局部复听':2})
+        self.assertEqual(read.call_count,1)
+        self.assertFalse(evidence.supplement(rows,{},words,[],60000,read,None)[0])
+        self.assertIsNone(evidence.window(rows,{1:7000,2:12000,5:30500,6:35500},3,60000))
+
+    def test_local_voice_cache_and_failure_without_demucs(self):
+        from songcut_desktop import accompaniment as mdx
+        sync=self.auto.sync
+        with patch.object(sync.sound,'SEPARATOR',self.folder/'missing'), \
+                patch.object(sync.c,'CACHE',self.folder),patch.object(sync.c,'local_model',return_value=('x','y')), \
+                patch.object(sync.sound,'ff',side_effect=ValueError('无录音')), \
+                patch.object(mdx,'prepare',return_value=self.path) as prepare, \
+                patch.object(sync,'mdx_phrases',return_value=[[2500,5600]]) as separate:
+            for _ in range(2):
+                self.assertEqual(self.real_analyze(self.t,60000,lambda _:None,True),([],[[2500,5600]]))
+            separate.assert_called_once()
+            self.assertFalse(prepare.call_args.args[1])
+            self.t['start']=100
+            separate.side_effect=RuntimeError('分离失败')
+            self.assertEqual(self.real_analyze(self.t,59900,lambda _:None,True),([],[]))
+            separate.side_effect=ValueError('已停止')
+            with self.assertRaisesRegex(ValueError,'已停止'):
+                self.real_analyze(self.t,59900,lambda _:None,True)
 
     def test_tentative_lines_not_misreported_as_zero_or_accepted(self):
         self.heard.return_value=(self.rows[:2],[])

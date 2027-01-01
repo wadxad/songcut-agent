@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from functools import lru_cache
+from math import ceil
 import subprocess
 
 from . import core as c
@@ -65,12 +66,24 @@ def choose(t, report, *, online, current=False):
         return sync.analyze(dict(t,transcript_language='auto'),length,report,True)
 
     @lru_cache(maxsize=1)
+    def samples():
+        try:
+            return sync.mono(t['source'],t['start'],length)
+        except (OSError,ValueError,subprocess.SubprocessError):
+            return None
+
+    @lru_cache(maxsize=1)
     def onsets():
         report('正在核对实唱附近的声音起落…')
-        try:
-            return sync.attacks(sync.mono(t['source'],t['start'],length))
-        except (OSError,ValueError,subprocess.SubprocessError):
-            return []
+        pcm=samples()
+        return sync.attacks(pcm) if pcm is not None else []
+
+    @lru_cache(maxsize=1)
+    def features():
+        if length>600000:return None
+        report('正在检查重复唱段的伴奏节奏…')
+        pcm=samples()
+        return sync.spectrum(pcm) if pcm is not None and len(pcm)>=8000 else None
 
     def compare(versions):
         nonlocal best
@@ -82,7 +95,7 @@ def choose(t, report, *, online, current=False):
             seen.add(key)
             report(f'正在比对第 {len(seen)} 个歌词版本…')
             result = sync.synchronize(t,rows,cues,report,ref,analysis=analysis,
-                                      read_gap=read_gap,onset_reader=onsets)
+                                      read_gap=read_gap,onset_reader=onsets,features=features)
             match = Match(origin,result)
             if not best or (match.score,result.tentative) > (best.score,best.result.tentative):best = match
             if match.reliable(length):accepted.append(match)
@@ -132,6 +145,11 @@ def choose(t, report, *, online, current=False):
                 run=run+1 if i in unsure else 0
                 longest=max(longest,run)
             if longest>=4:reason+=f'，连续 {longest} 句缺少可靠时间依据'
+            if not r.omitted:
+                indexes='、'.join(str(i+1) for i in r.review[:6])
+                reason+=f'。第 {indexes}'+(' 等' if len(r.review)>6 else '')+' 句需要复核'
+        if r.matched and r.matched<.72*total:
+            reason+=f'。至少需要 {min(total,max(6,ceil(.72*total)))} 句匹配'
     if best:issues = [x for x in issues if '冲突' in x or '异常' in x]
     if issues:reason += '。'+'。'.join(dict.fromkeys(issues))
     return None,reason+'。'

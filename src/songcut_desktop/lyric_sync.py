@@ -138,7 +138,12 @@ def anchors(rows,cues):
 def phrases(samples):
     n=len(samples)//160
     if n<10:return []
-    db=10*np.log10(1.e-10+np.mean(samples[:n*160].reshape(n,160)**2,axis=1))
+    return active_phrases(np.mean(samples[:n*160].reshape(n,160)**2,axis=1))
+
+
+def active_phrases(power):
+    if len(power)<10:return []
+    db=10*np.log10(1.e-10+power)
     high=float(np.percentile(db,95))
     if high<-65:return []
     active=np.flatnonzero(db>high-17)
@@ -392,13 +397,39 @@ def direction(ms):
     return ('提前' if ms<0 else '延后')+f' {abs(ms)/1000:.2f} 秒'
 
 
+def mdx_phrases(t,model,folder,report):
+    """Keep only intervals. Bound separation memory even on long selections."""
+    from . import accompaniment as mdx
+    sep=mdx.Separator(model)
+    length=t['end']-t['start']
+    def progress(_):
+        report(f'正在本机分离人声，定位起唱和停顿 · {c.clock(start)}…')
+    chunks=[]
+    with mdx.decode(t,folder).open('rb') as stream:
+        for start in range(0,length,30000):
+            end=min(length,start+30000)
+            left=max(0,start-1000)
+            mix=mdx.read(stream,left,min(end+1000,length))
+            if len(mix)<round((end-left)*mdx.RATE/1000)-2646:
+                raise ValueError('录播音轨不完整')
+            vocal=(mix-sep.separate(mix,progress)).mean(axis=1)
+            # 20 ms frames at native rate, same time base as phrases().
+            offset=round((start-left)*mdx.RATE/1000)
+            size=mdx.RATE//50
+            samples=vocal[offset:offset+((end-start)//20)*size]
+            n=len(samples)//size
+            chunks.append(np.mean(samples[:n*size].reshape(n,size)**2,axis=1))
+    return active_phrases(np.concatenate(chunks))
+
+
 def analyze(t,length,report,need_words):
     # Store only word positions and vocal activity. Discard decoded tracks after analysis.
     model=c.local_model() if need_words else None
     language=t.get('transcript_language','auto')
     separate=sound.SEPARATOR.is_file() and sound.WEIGHT.is_file()
     transcribe=model is not None
-    if not (separate or transcribe):return [],[]
+    from . import accompaniment as mdx
+    if not (separate or transcribe or (c.MODELS/'mdx'/mdx.NAME).is_file()):return [],[]
     folder=c.CACHE/'lyrics-timing'
     folder.mkdir(exist_ok=True,parents=True)
     key=hashlib.sha256(c.encode([t['identity'],t['start'],t['end'],2]).encode()).hexdigest()[:24]
@@ -440,12 +471,24 @@ def analyze(t,length,report,need_words):
             c.run_whisper(model,wave,result,progress=report,language=language)
             return json.loads(result.read_text(encoding='utf8'))
         timed,spans=[],[]
-        if transcribe:
-            report('在本机识别本曲的逐词时间…')
-            timed=cached('words-'+hashlib.sha256(f'{model[1]}:{language}'.encode()).hexdigest()[:12],words)
         if separate:
             report('正在定位本场人声的起唱和停顿…')
             spans=cached('phrases',vocals)
+        if not spans:
+            try:
+                def separate_mdx():
+                    path=mdx.prepare(c.MODELS,t.get('_allow_mdx') is True,report)
+                    return mdx_phrases(t,path,base,report) if path else []
+                spans=cached('voice-'+mdx.SHA[:12],separate_mdx)
+            except Exception as exc:
+                # ONNX Runtime's native exceptions do not inherit RuntimeError.
+                if '已停止' in str(exc):raise
+                if not (isinstance(exc,(ImportError,RuntimeError,MemoryError))
+                        or type(exc).__module__.startswith('onnxruntime.')):raise
+                report('人声分离不可用，继续用录播核对…')
+        if transcribe:
+            report('在本机识别本曲的逐词时间…')
+            timed=cached('words-'+hashlib.sha256(f'{model[1]}:{language}'.encode()).hexdigest()[:12],words)
         return timed,spans
 
 
@@ -502,7 +545,7 @@ def recover_gaps(rows,points,words,length,read):
     return recovered
 
 
-def synchronize(t,rows,cues,report,reference=None,*,analysis=None,read_gap=None,onset_reader=None):
+def synchronize(t,rows,cues,report,reference=None,*,analysis=None,read_gap=None,onset_reader=None,features=None):
     length=t['end']-t['start']
     if not rows or length<=0:raise ValueError('请先选好单曲切点和带时间的歌词。')
     if len(rows)>1500 or length>30*60*1000:raise ValueError('自动校准请使用单曲切点和单曲字幕。')
@@ -520,6 +563,7 @@ def synchronize(t,rows,cues,report,reference=None,*,analysis=None,read_gap=None,
     points={}
     spans=[]
     recovered={}
+    evidence={}
     onsets=[]
     if not audio:
         report('正在按演唱顺序匹配歌词…')
@@ -540,9 +584,14 @@ def synchronize(t,rows,cues,report,reference=None,*,analysis=None,read_gap=None,
             else:
                 for i,x in precise.items():
                     if i in points and abs(x-points[i])<=2400:points[i]=x
+            from .lyric_evidence import supplement
             if read_gap:
                 recovered=recover_gaps(rows,points,words,length,read_gap)
-                points.update(recovered)
+            if len(points)+len(recovered)<len(rows):
+                report('正在用原字、读音和局部时间核对未匹配的唱句…')
+                extra,evidence=supplement(rows,points,words,spans,length,read_gap,features,skip=recovered)
+                points.update(extra)
+            points.update(recovered)
             if onset_reader and not spans and len(points)>=max(8,len(rows)*.55):
                 onsets=onset_reader()
     report('核对首句、副歌、间奏和尾句…')
@@ -550,4 +599,6 @@ def synchronize(t,rows,cues,report,reference=None,*,analysis=None,read_gap=None,
     result=adjust(rows,length,points,spans,audio,onsets=onsets)
     if recovered and result.matched:
         result.detail+=f'，短段补查找到 {len(recovered)} 句线索'
+    if evidence and result.matched:
+        result.detail+='，补充线索 · '+'、'.join(f'{name} {n} 句' for name,n in evidence.items())
     return result

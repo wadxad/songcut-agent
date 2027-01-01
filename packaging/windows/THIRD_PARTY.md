@@ -1,5 +1,7 @@
 # Windows 版第三方组件
 
+- 中文歌词读音辅助匹配采用 [pypinyin](https://github.com/mozillazg/python-pinyin)，MIT 许可随 wheel 的 dist-info/licenses/LICENSE.txt 分发。
+
 - 本地人物取景采用 [nagadomi 的 lbpcascade_animeface](https://github.com/nagadomi/lbpcascade_animeface)，MIT 许可与版权声明保留在 app/songcut_desktop/assets/lbpcascade_animeface.xml 中。
 
 Songcut Agent 源码采用 Apache-2.0，见 Songcut-LICENSE.txt。第三方组件保留各自的许可。在线版按需下载，离线版包含同一组固定版本。

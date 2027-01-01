@@ -4,7 +4,7 @@
 
 **Windows x64 · 内置 Python · Apache-2.0**　[下载安装包](https://github.com/wadxad/songcut-agent/releases/latest) · [安装与升级](docs/windows.md) · [桌面图文指南](docs/desktop.md) · [更新记录](CHANGELOG.md)
 
-## v2.1.13 · Agent 自主编导
+## v2.1.14 · Agent 自主编导
 
 双击左侧未导出的单曲，在主界面直接预览和调整切点。发送「开头提前2秒」预填起点，试听后点「保存」。封面在画廊查看，标题与投稿资料在对话中核对。
 

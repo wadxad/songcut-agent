@@ -355,6 +355,7 @@ class Production:
             return
         request=copy.deepcopy(t)
         allow_credit=not current and c.auto_services(self)
+        request['_allow_mdx']=allow_credit
         def state(item):
             return (songbook.preview_key(item),item.get('burn'),item.get('subtitle'),
                     item.get('original_edited'),item.get('original_url'),item.get('original'),item.get('suggested'),
