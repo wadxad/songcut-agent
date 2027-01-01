@@ -141,12 +141,12 @@ class Layout:
         self.marks=[0]+[r[0] for p,r in zip(rows,rows[1:]) if r[0]-p[1]>1450]
         self.marks+= [a for j,(a,_,_) in enumerate(rows) if j and j%5==0 and min(abs(a-b) for b in self.marks)>2400]
         self.marks=sorted(set(self.marks))
-        # Only the subtitle band is shaded. Map each possible channel value once per
-        # scanline, preserving the original float multiply and saturation rounding.
+        # Shade only the subtitle band with one vectorized operation per frame.
         self.shade_y=int(h*.66)
         weights=1-.56*np.clip((np.arange(self.shade_y,h,dtype='float32')/h-.66)/.31,0,1)
         self.values=np.arange(256,dtype='uint8')
-        self.shade=cv.multiply(np.tile(self.values,(len(weights),1)),np.repeat(weights[:,None],256,axis=1),dtype=cv.CV_8U)
+        if self.has_captions:
+            self.shade=np.broadcast_to(weights[:,None,None],(len(weights),w,3)).copy()
 
     def read_image(self,i):
         with Image.open(self.paths[i]) as im:
@@ -242,6 +242,6 @@ class Layout:
             alpha=layer[:,:,3].astype('float32')/255
             cv.blendLinear(layer[:,:,:3].copy(),art,alpha,1-alpha,dst=art)
         if not self.has_captions:return art
-        for line,table in zip(art[self.shade_y:],self.shade):
-            cv.LUT(line,table,dst=line)
+        band=art[self.shade_y:]
+        cv.multiply(band,self.shade,dst=band,dtype=cv.CV_8U)
         return art

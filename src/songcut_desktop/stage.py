@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import time
 from contextlib import ExitStack
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from math import ceil, floor
 from . import video_encoder
@@ -73,12 +74,17 @@ def guide(t):
     return c.video_guide(t['artist'],t['video_mode'])
 
 
-def compose_box(frame,bg,key=None,level=0,shade=None,portrait=False,*,box,captions=True):
+def box_pixels(box,w,h):
+    l,t,r,b=box
+    return ceil(l*w),ceil(t*h),floor(r*w),floor(b*h)
+
+
+def compose_box(frame,bg,key=None,level=0,shade=None,portrait=False,*,box,captions=True,inplace=False):
     """Clip inward at each edge. The source window never follows the background zoom."""
     import cv2 as cv
     fh,fw=frame.shape[:2]
-    l,t,r,b=box
-    crop=frame[ceil(t*fh):floor(b*fh),ceil(l*fw):floor(r*fw)]
+    l,t,r,b=box_pixels(box,fw,fh)
+    crop=frame[t:b,l:r]
     ch,cw=crop.shape[:2]
     h,w=bg.shape[:2]
     top,bottom=((.055,.77) if h>w else (.036,.84)) if captions else (.075,.925)
@@ -86,8 +92,13 @@ def compose_box(frame,bg,key=None,level=0,shade=None,portrait=False,*,box,captio
     sw,sh=round(cw*scale),round(ch*scale)
     x,y=(w-sw)//2,round(((top+bottom)*h-sh)/2)
     edge=max(1,round(min(w,h)*.003))
-    out=bg.copy()
-    cv.rectangle(out,(x-edge,y-edge),(x+sw+edge-1,y+sh+edge-1),(225,240,251),-1)
+    out=bg if inplace else bg.copy()
+    # The resize below covers the interior. Only paint the four exposed edges.
+    color=(225,240,251)
+    out[y-edge:y,x-edge:x+sw+edge]=color
+    out[y+sh:y+sh+edge,x-edge:x+sw+edge]=color
+    out[y:y+sh,x-edge:x]=color
+    out[y:y+sh,x+sw:x+sw+edge]=color
     cv.resize(crop,(sw,sh),dst=out[y:y+sh,x:x+sw],interpolation=cv.INTER_AREA if scale<1 else cv.INTER_LINEAR)
     return out
 
@@ -374,7 +385,6 @@ def render(t,cfg,progress,preview=None,*,reframe=False,avoid_intro=()):
     layout=scenes.Layout(t,work,w,h,rows,env,attack,bg)
     key=method(t)
     box=frame_box(t) if key==BOX else None
-    blend=partial(compose_box,box=box,captions=burn) if box else composite
     target=folder/(name+(' - 带声小样.mp4' if sample else '.mkv'))
     temp=work/('render'+target.suffix)
     fps=30
@@ -383,6 +393,15 @@ def render(t,cfg,progress,preview=None,*,reframe=False,avoid_intro=()):
     common=['ffmpeg','-loglevel','error','-nostdin','-n']
     raw=['-pix_fmt','bgr24','-f','rawvideo']
     scale=f'fps={fps},'+recording_scale(fw,fh)
+    # Crop after scaling, padding and BGR conversion. Odd pixel boundaries must
+    # agree with the editor, even on 4:2:0 recordings and portrait canvases.
+    rw,rh=fw,fh
+    blend=composite
+    if box and t['video_mode']==c.STAGE:
+        left,top,right,bottom=box_pixels(box,fw,fh)
+        rw,rh=right-left,bottom-top
+        scale+=f',format=bgr24,crop={rw}:{rh}:{left}:{top}:exact=1'
+        blend=partial(compose_box,box=(0,0,1,1),captions=burn,inplace=True)
     dec=[*common,*seek,'-an','-frames:v',str(count),'-vf',scale,*raw,'pipe:1']
     audio=['-c:a','aac','-b:a','192k'] if sample else ['-c:a','flac','-sample_fmt','s32']
     use_recording=t['video_mode'] not in (*scenes.MINIMUM,*scenes.LOCAL)
@@ -427,7 +446,14 @@ def render(t,cfg,progress,preview=None,*,reframe=False,avoid_intro=()):
             if use_recording:
                 reader=stack.enter_context(subprocess.Popen(dec,stdout=subprocess.PIPE,stderr=log,**opts))
             writer=stack.enter_context(subprocess.Popen(enc,stdin=subprocess.PIPE,stderr=log,**opts))
+            # At most one read and one write in flight. Compose in presentation
+            # order and join the writer before reusing either buffer two frames later.
+            pool=stack.enter_context(ThreadPoolExecutor(max_workers=2,thread_name_prefix='frames'))
             try:
+                pending=None
+                if reader:
+                    buffers=[np.empty((rh,rw,3),dtype=np.uint8) for _ in range(2)]
+                    incoming=pool.submit(reader.stdout.readinto,buffers[0])
                 for i in range(count):
                     now=time.monotonic()
                     if now-last_report>=.3:
@@ -436,17 +462,20 @@ def render(t,cfg,progress,preview=None,*,reframe=False,avoid_intro=()):
                         last_report=now
                     frame=None
                     if reader:
-                        buf=reader.stdout.read(w*h*3)
-                        if len(buf)!=w*h*3:
+                        frame=buffers[i%2]
+                        if incoming.result()!=frame.nbytes:
                             if i>=count-2:break
                             raise ValueError('录播解码提前结束，请核对切点及工程中的 ffmpeg.log。')
-                        frame=np.frombuffer(buf,dtype='uint8').reshape(fh,fw,3)
+                        if i+1<count:
+                            incoming=pool.submit(reader.stdout.readinto,buffers[(i+1)%2])
                     ms=(intro.start+1000*i/fps if i<lead_frames else offset+1000*(i-lead_frames)/fps)
                     try:result=layout.compose(frame,ms,blend,key)
                     except ValueError as e:raise ValueError(f'单曲 {c.clock(ms)} 处{e}') from None
                     if 0<lead_frames-i<=5:
                         result=cv.convertScaleAbs(result,alpha=(lead_frames-i)/6)
-                    writer.stdin.write(memoryview(result))
+                    if pending:pending.result()
+                    pending=pool.submit(writer.stdin.write,memoryview(result))
+                if pending:pending.result()
                 writer.stdin.close()
                 if reader:
                     reader.stdout.close()

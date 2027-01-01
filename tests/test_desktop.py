@@ -3997,6 +3997,69 @@ class DesktopTests(unittest.TestCase):
             self.assertIsNone(auto_frame.choose(t,lambda _:None))
             read.assert_not_called()
 
+    def test_render_pre_crop_matches_full_frame_and_shade(self):
+        import cv2 as cv
+        import numpy as np
+        from songcut_desktop import scenes,stage
+        from functools import partial
+        rng=np.random.default_rng(233)
+        src=rng.integers(0,256,(720,1280,3),dtype=np.uint8)
+        box=[.235,.113,.656,.858]
+        left,top,right,bottom=stage.box_pixels(box,1280,720)
+        self.assertEqual((left,top,right,bottom),(301,82,839,617))
+        cropped=src[top:bottom,left:right].copy()
+        for w,h in ((1280,720),(720,1280)):
+            bg=rng.integers(0,256,(h,w,3),dtype=np.uint8)
+            layout=scenes.Layout(dict(video_mode=self.core.STAGE),self.folder,w,h,[(0,100,'测试')],[0],[0],bg)
+            ref=scenes.fill(bg,w,h,1.03)
+            scale=min(.92*w/(right-left),(.715 if h>w else .804)*h/(bottom-top))
+            sw,sh=round((right-left)*scale),round((bottom-top)*scale)
+            x=(w-sw)//2
+            y=round(((.055+.77 if h>w else .036+.84)*h-sh)/2)
+            edge=round(min(w,h)*.003)
+            cv.rectangle(ref,(x-edge,y-edge),(x+sw+edge-1,y+sh+edge-1),(225,240,251),-1)
+            cv.resize(src[top:bottom,left:right],(sw,sh),dst=ref[y:y+sh,x:x+sw],
+                      interpolation=cv.INTER_AREA if scale<1 else cv.INTER_LINEAR)
+            start=int(h*.66)
+            weights=1-.56*np.clip((np.arange(start,h,dtype='float32')/h-.66)/.31,0,1)
+            lut=cv.multiply(np.tile(np.arange(256,dtype='uint8'),(len(weights),1)),
+                            np.repeat(weights[:,None],256,axis=1),dtype=cv.CV_8U)
+            for line,table in zip(ref[start:],lut):
+                cv.LUT(line,table,dst=line)
+            compose=partial(stage.compose_box,box=(0,0,1,1),inplace=True)
+            self.assertTrue(np.array_equal(ref,layout.compose(cropped,0,compose,stage.BOX)))
+
+    def test_render_pipeline_odd_crop_intro_and_cancel(self):
+        from songcut_desktop import stage,sound,video_encoder,highlight
+        c=self.core
+        source=self.video()
+        cfg=dict(c.DEFAULTS,output=str(self.folder),video_encoder=video_encoder.CPU)
+        captions=self.folder/'captions.srt'
+        captions.write_text('1\n00:00:00,010 --> 00:00:01,400\n测试\n','utf8')
+        bg=self.folder/'bg.png'
+        c.Image.new('RGB',(240,320),'teal').save(bg)
+        t=c.task(kind='clip',artist='测试',song='预览',start=0,end=1600,duration=4000,
+                 source=str(source),identity=c.stamp(source),subtitle=str(captions),portrait=True,
+                 video_mode=c.STAGE,sound=sound.RAW,stage_scene=str(bg),stage_method=stage.BOX,
+                 frame_box=[.235,.113,.656,.858],intro_enabled=True)
+        times=[]
+        original=stage.scenes.Layout.compose
+        def observe(layout,frame,ms,*args):
+            self.assertEqual(frame.shape,(535,538,3))
+            times.append(round(ms))
+            return original(layout,frame,ms,*args)
+        with patch.object(highlight,'choose',return_value=highlight.Intro(500,1500,'测试')),patch.object(
+                stage.scenes.Layout,'compose',observe):
+            output=stage.render(t,cfg,lambda _:None,preview=0)
+            self.assertEqual(times,[round(500+i*1000/30) for i in range(30)]+[round(i*1000/30) for i in range(48)])
+            self.assertAlmostEqual(c.probe(output)['duration'],2600,delta=100)
+            def cancel(message):
+                if '%' in message:raise RuntimeError('用户取消')
+            with self.assertRaisesRegex(RuntimeError,'用户取消'):
+                stage.render(t,cfg,cancel,preview=0)
+        self.assertFalse(list(self.folder.rglob('render.mp4')))
+        self.assertTrue(Path(output).is_file())
+
     def test_all_preview_modes_on_cpu(self):
         from songcut_desktop import stage,sound,video_encoder
         c=self.core
