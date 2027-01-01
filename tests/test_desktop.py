@@ -1167,6 +1167,125 @@ class DesktopTests(unittest.TestCase):
             upload.assert_not_called()
             remote.assert_not_called()
 
+    def test_progress_family_jump_keeps_draft_checks_and_never_produces(self):
+        from songcut_desktop import providers
+        w,root,clips,source=self.built_songs()
+        clips[1].update(sample=str(source),cover=str(source))
+        clips[2].update(video=str(source),state='已登记发布',bv='BV123')
+        chat=w.chat
+        w.resize(1080,720)
+        w.conversation()
+        self.assertEqual([b.text() for b in chat.phases[2:]],['制作 1','导出 1','投稿 2'])
+        self.assertEqual(chat.picker.items[1].text(4),'待导出')
+        self.assertEqual(chat.current_guide[1],2)
+        chat.picker.restore_selection([5])
+        self.assertEqual(chat.current_guide[1],1)
+        chat.input.setPlainText('未发送的草稿')
+        self.assertTrue(chat.track.isVisible())
+        with patch.object(providers,'chat') as cloud,patch.object(w,'send') as send,patch.object(w,'export') as export:
+            chat.phases[4].click()
+            self.assertEqual(chat.track.list.count(),2)
+            self.assertIn('已登记 1 首',chat.track.note.text())
+            chat.phases[3].click()
+            self.assertEqual(chat.track.list.count(),1)
+            chat.track.list.itemClicked.emit(chat.track.list.item(0))
+            self.assertIs(w.t,clips[1])
+            self.assertEqual(chat.current_guide[1],3)
+            self.assertIsNone(chat.track.opened)
+            chat.tree.setCurrentItem(chat.items[root['id']])
+            self.assertEqual(chat.picker.selected(),[5])
+            self.assertEqual(chat.input.toPlainText(),'未发送的草稿')
+            chat.input.clear()
+            for msg in ('项目进度','这场录播做完几首了？','现在进度怎么样'):
+                reply=self.submit_wait(w,msg)
+                self.assertIn('小城夏天',reply)
+                self.assertIn('已登记发布',reply)
+                self.assertIn('待导出',reply)
+            cloud.assert_not_called()
+            send.assert_not_called()
+            export.assert_not_called()
+
+    def test_progress_recording_advances_and_returns_after_rework(self):
+        w,root,clips,source=self.built_songs()
+        chat=w.chat
+        for clip in clips[1:]:
+            clip.update(sample=str(source),cover=str(source))
+        w.conversation()
+        self.assertEqual(chat.current_guide[1],3)
+        chat.prompts[0].click()
+        self.assertEqual(chat.track.list.count(),3)
+        chat.phases[3].click()
+        self.assertTrue(chat.next_bar.isVisible())
+        for clip in clips:
+            clip.update(video=str(source))
+        w.conversation()
+        self.assertEqual(chat.current_guide[1],4)
+        self.assertEqual(chat.prompts[0].property('command'),'查看投稿')
+        for clip in clips:
+            clip.update(state='已登记发布')
+        w.conversation()
+        self.assertEqual([b.property('state') for b in chat.phases],['done']*5)
+        clips[1].update(state='待编辑',sample='',video='')
+        w.conversation()
+        self.assertEqual(chat.current_guide[1],2)
+        self.assertEqual(chat.picker.items[1].text(4),'待制作小样')
+        chat.running(True)
+        self.assertTrue(chat.track.isVisible())
+        self.assertFalse(chat.track.isEnabled())
+        chat.running(False)
+        self.assertTrue(chat.track.isEnabled())
+
+    def test_progress_only_suggests_current_queue_and_search_matches_child(self):
+        from songcut_desktop import agenda
+        w,root,clips,source=self.built_songs()
+        chat=w.chat
+        clips[2].update(sample=str(source),cover=str(source))
+        todo=[dict(id=t['id'],song=t['song'],stamp=agenda.stamp(t)) for t in clips]
+        agenda.save(w,root['id'],dict(kind='batch',todo=todo))
+        w.conversation()
+        self.assertEqual(chat.prompts[0].property('command'),'继续任务')
+        self.assertIn('2 首',chat.stage_label.text())
+        chat.search.setText('待导出')
+        self.assertEqual(chat.matches,{clips[2]['id']})
+        chat.search.clear()
+        for t in clips:
+            t.update(video=str(source))
+        w.conversation()
+        self.assertEqual(chat.current_guide[1],4)
+        self.assertEqual(chat.prompts[0].property('command'),'查看投稿')
+        self.assertEqual(agenda.read(w,root['id'])['todo'],todo)
+
+    def test_progress_proposal_and_changed_scope_keep_confirmation(self):
+        from songcut_desktop import providers
+        w,t=self.review_song()
+        self.submit_wait(w,'自动歌切')
+        with patch.object(providers,'chat') as cloud:
+            self.assertIn('确认制作',self.submit_wait(w,'项目进度'))
+            t['start']+=200
+            self.assertIn('更新方案',self.submit_wait(w,'项目进度'))
+            self.assertEqual(w.chat.current_guide[1],2)
+            self.assertTrue(t['clip_proposal'])
+            self.assertFalse(t.get('sample'))
+            cloud.assert_not_called()
+
+    def test_progress_product_and_checked_draft_are_distinct_from_published(self):
+        w=self.window()
+        w.cfg.update(uid='12345',profiles={'主播':{'mention':'昵称'}})
+        source=self.video()
+        t=self.core.task(kind='product',video=str(source),cover=str(source),song='示例',artist='主播',
+                         title='示例标题',original='原唱',statement=self.core.STATEMENTS[1],folder=str(self.folder))
+        w.new(t)
+        t.update(state='待人工发布',snap=self.core.snapshot(t,w.cfg),check={'ok':True})
+        w.conversation()
+        chat=w.chat
+        self.assertEqual([b.property('state') for b in chat.phases],['done','skip','skip','skip','now'])
+        self.assertIn('亲自发布',chat.step_tip.text())
+        self.assertIn('待网页发布',self.submit_wait(w,'项目进度'))
+        t.update(state='已登记发布',bv='BV123')
+        w.conversation()
+        self.assertEqual(chat.phases[-1].property('state'),'done')
+        self.assertIn('BV123',self.submit_wait(w,'项目进度'))
+
     def test_walkthrough_new_recording_and_selection(self):
         w=self.window()
         chat=w.chat

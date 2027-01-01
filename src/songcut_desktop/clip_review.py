@@ -57,7 +57,7 @@ def route(t,text,command):
         return 'clip_review','cancel'
     if s in ('上一个方案','换回上一个形式','换回刚才的形式','撤销换形式','撤销换方案','上一种形式','换回上个方案'):
         return 'clip_review','previous'
-    if s in ('查看歌切方案','查看方案','看看方案','歌切方案','项目进度','查看封面和方案'):
+    if s in ('查看歌切方案','查看方案','看看方案','歌切方案','查看封面和方案'):
         return 'clip_review','show'
     if s.rstrip('?？') in ('有哪些形式','有哪些歌切形式','可选形式','查看形式','换什么形式','选择形式','还有什么形式','都有哪些形式','还有哪些形式'):
         return 'clip_review','choices'

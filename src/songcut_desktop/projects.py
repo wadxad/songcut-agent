@@ -7,7 +7,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import agent, core as c
+from . import agent, core as c, project_progress as trail
+from .next_steps import PHASES
 from .design import ProjectItem, ProjectTree, ask, button, row, symbol
 
 KEY = Qt.UserRole
@@ -165,26 +166,29 @@ class ProjectsMixin:
             self.host.select_project(item.data(0,KEY))
             self.refresh(rebuild=False)
 
-    def update_project(self, t):
+    def update_project(self, t, entry=None):
         item = self.items.get(t['id'])
         if item is None:
             return
         name = agent.project_name(t)
         info = [name,KINDS[t['kind']],c.byline(t),t['state']]
         detail = c.byline(t) or KINDS[t['kind']]
-        status = t['state']
-        if t['kind']=='recording':
-            status = f'{item.childCount()} 首单曲' if item.childCount() else '录播'
-        elif t['kind']=='clip':
+        if entry is None:
+            entry=(trail.recording(t,trail.children(t,self.host.tasks,self.host.cfg)) if t['kind']=='recording'
+                   else trail.song(t,self.host.cfg))
+        status=entry.label
+        if t['kind']=='clip':
             detail = c.clock(t['start']).split('.')[0]
-            if status=='待编辑' and t.get('sample'):
-                status = '已有小样'
         info.append(status)
+        if t['kind']!='recording':info.extend([PHASES[entry.phase],entry.stage])
         with QSignalBlocker(self.tree):
             item.setText(0, ('★ ' if t.get('pinned') else '')+name)
-            item.setToolTip(0,'  ·  '.join(filter(None,dict.fromkeys(info))))
+            summary='  ·  '.join(filter(None,dict.fromkeys(info)))
+            item.setData(0,KEY+3,summary)
+            item.setToolTip(0,summary+('\n'+entry.stage if t['kind']=='recording' and item.childCount() else ''))
             if not self.managing:
                 item.setData(0,KEY+1,(item.text(0),detail,'' if detail==status else status))
+                item.setData(0,KEY+2,[entry.state(i) for i in range(5)])
             item.setIcon(0,symbol('record' if t['kind']=='recording' else 'song','#d3bc97'))
 
     def projects(self):
@@ -195,8 +199,14 @@ class ProjectsMixin:
         with QSignalBlocker(tree):
             tree.clear()
             self.items = {t['id']:QTreeWidgetItem() for t in h.tasks}
+            summaries={}
+            groups={}
             for t in ordered(h.tasks):
                 key = t['id']
+                if t['kind']!='recording':
+                    summaries[key]=trail.song(t,h.cfg)
+                    if t['kind']=='clip':
+                        groups.setdefault(t['parent_id'],[]).append(summaries[key])
                 item = self.items[key]
                 item.setData(0,KEY,key)
                 parent = self.items.get(t['parent_id'])
@@ -207,7 +217,7 @@ class ProjectsMixin:
             for t in h.tasks:
                 key = t['id']
                 item = self.items[key]
-                self.update_project(t)
+                self.update_project(t,summaries.get(key) or trail.recording(t,groups.get(key,())))
                 if self.managing:
                     item.setCheckState(0,Qt.Checked if key in checked else Qt.Unchecked)
                 else:
@@ -238,7 +248,7 @@ class ProjectsMixin:
         with QSignalBlocker(self.tree):
             for i in range(self.tree.topLevelItemCount()):
                 parent = self.tree.topLevelItem(i)
-                match = word in parent.toolTip(0).casefold()
+                match = word in (parent.data(0,KEY+3) or '').casefold()
                 if match:
                     self.matches.add(parent.data(0,KEY))
                 visible = match

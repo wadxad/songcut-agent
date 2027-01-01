@@ -41,6 +41,8 @@ def guidance(t,step):
         if first=='全部候选':
             return 1,'当前筛选没有结果。先显示全部歌曲，再试听和勾选。',0
         return 1,'选中一行，点「试听这首」。勾选歌名前的方框后，这里会出现「建立项目」。',0
+    if t['state']=='已登记发布':
+        return 4,'本曲已经登记发布。可查看投稿资料，无需重复上传。',1
     if t['state'] in c.ACTIVE:
         return 4,'请保持投稿页打开。完成后在这里核对填写结果。',0
     if step.stage in ('调整图片','查看图片'):
@@ -48,12 +50,12 @@ def guidance(t,step):
     if first.startswith('用第'):
         return 4,'选一个标题填入投稿资料，再检查其他信息。选择标题不会上传。',0
     if first=='核验原页':
+        if t['state']=='待人工发布':
+            return 4,'资料已填入网页。请在 B 站核对并亲自发布，发布后可说「登记BV」记录结果。',0
         return 4,'先检查上次填写的页面。只补资料用「原页续填」，再次上传会新开一页。',0
     if t.get('video') or t['kind']=='product':
         if first=='打开目录' or first=='选择成片':
             return 4,'请先找到完整视频并重新关联，再准备投稿资料。',0
-        if t['state']=='已登记发布':
-            return 4,'本曲已经登记发布。可查看投稿资料，无需重复上传。',1
         if '投稿预检' in step.commands:
             return 4,'先检查视频、封面和资料。预检不会上传，确认后再点「上传并填稿」。',1
         if '上传并填稿' in step.commands:
@@ -85,12 +87,18 @@ def guidance(t,step):
     return 2,tips.get(first,'先做一段小样，检查取景和声音，再导出整首视频。'),0
 
 
-def walkthrough(step,phase,tip,primary):
+def walkthrough(step,phase,tip,primary,*,details=ROUTE,product=False,finished=False,recording=False):
     lines=[f'## 下一步 · {step.stage}',tip,f'**建议操作**　{step.commands[primary]}','### 从录播到投稿']
     for i,(name,detail) in enumerate(zip(PHASES,ROUTE)):
         label=f'{i+1}. {name}'
-        lines.append((f'**{label} · 当前**' if i==phase else label)+'　'+detail)
-    lines.append('> 金色按钮是推荐操作。若指令出现在输入框，点「发送」执行。输入 / 查看更多指令。')
+        if product and i in (1,2,3):
+            if i==1:lines.append('2–4. 已导入成品，跳过选歌、制作和导出。')
+            continue
+        if i<=phase or recording:
+            detail=details[i]
+        if finished and i==4:detail=step.stage
+        lines.append((f'**{label} · 当前**' if i==phase and not finished else label)+'　'+detail)
+    lines.append('> 点进度条查看阶段详情。金色按钮是推荐操作。若指令出现在输入框，点「发送」执行。')
     return '\n\n'.join(lines)
 
 
@@ -152,6 +160,9 @@ def checked(t, cfg):
 def production(t, pics, cfg):
     if t['state'] in c.ACTIVE:
         return Guide(t['state'], ('项目进度','投稿资料','打开目录'), '本次操作进行中…')
+    if t['state']=='已登记发布':
+        first='播放成片' if Path(t['video']).is_file() else '打开目录'
+        return Guide('已登记发布', (first,'投稿资料','上传并填稿' if checked(t,cfg) else '项目进度'), '查看投稿资料或历史版本…')
     if c.has_draft(t) and checked(t,cfg):
         title='已填稿 · 待网页发布' if t['state']=='待人工发布' else '上次填稿待检查'
         return Guide(title, ('核验原页','原页续填','上传并填稿'), '再次上传会新开一页，只补资料请选「原页续填」…')
@@ -159,8 +170,7 @@ def production(t, pics, cfg):
         if not Path(t['video']).is_file():
             return Guide('成片文件已移动', ('打开目录','选择成片','项目进度'), '请先检查成片所在目录…')
         if checked(t,cfg):
-            label='已登记发布' if t['state']=='已登记发布' else '预检通过 · 待核对'
-            return Guide(label, ('播放成片','投稿资料','上传并填稿'), '点击即上传一次，最后由你在 B 站发布…')
+            return Guide('预检通过 · 待核对', ('播放成片','投稿资料','上传并填稿'), '点击即上传一次，最后由你在 B 站发布…')
         status, command = posting(t)
         state = '成片已导出' if t.get('rendered_mode') else '已有成片'
         if command=='投稿预检':

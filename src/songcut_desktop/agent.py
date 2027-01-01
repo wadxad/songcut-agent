@@ -62,7 +62,7 @@ ACTIONS = {
     '编辑这首':'adjust_candidate','调整这首':'adjust_candidate','调整切点':'edit_current','编辑单曲':'editor','打开剪辑':'editor',
     '打开封面':'art','打开标题与封面':'art','打开剪辑窗口':'editor','打开切点与正片':'editor',
     '调整封面':'art','编辑封面':'art','编辑标题':'art','打开投稿资料':'materials','打开投稿核验':'draft',
-    '设置': 'settings', '主播管理': 'people', '项目进度': 'status', '进度': 'status',
+    '设置': 'settings', '主播管理': 'people', '项目进度': 'progress', '进度': 'progress',
     '下一步': 'walkthrough', '新手指引':'walkthrough', '打开目录': 'folder', '重命名项目': 'rename',
     '自动选曲': 'scan', '综合选曲': 'scan', '识别歌曲': 'scan',
     '自动歌切':'autocut', '自动切歌':'autocut', '一键歌切':'autocut',
@@ -238,8 +238,14 @@ def candidate_action(text):
 def parse(text):
     """Full matches only. A question or a negation must never run an embedded command."""
     s = re.sub(r'^(?:请帮我|麻烦帮我|请|帮我)\s*', '', text.strip(), count=1)
+    if s in ('查看制作','查看导出','查看投稿'):
+        return 'progress',None
     if s.rstrip('。！!') in ACTIONS:
         return ACTIONS[s.rstrip('。！!')], None
+    if re.fullmatch(r'(?:看一下|查看|看看|查一下)?(?:现在|当前|这场|本场|这首歌?|整个)?(?:项目|录播|歌切|制作|整体|全部)?'
+                    r'(?:进度(?:如何|怎么样|到哪了|到哪一步了|总览)?|做(?:到哪(?:一?步)?了|完几首了|了几首)|还差什么|卡在哪了)'
+                    r'[呢啊]?[。？！?!]*', re.sub(r'\s+','',s)):
+        return 'progress', None
     if re.fullmatch(r'(?:那|新手|现在|接下来|然后)?我?(?:不知道|不清楚|不懂)?(?:该|要|应该)?'
                     r'(?:下一步(?:该|要|应该)?(?:怎么做|做什么|干什么|怎么办|点什么|点哪里|点哪个|怎么操作|怎么走|是什么)?'
                     r'|怎么下一步|怎么用|怎么开始|怎么继续|怎么操作|怎么做|做什么|使用流程|新手教程|新手指引)'

@@ -1,3 +1,3 @@
 """Optional Windows dialog and timeline workspace for Songcut Agent."""
 
-__version__ = "2.1.14"
+__version__ = "2.2.0"

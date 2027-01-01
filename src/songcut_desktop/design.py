@@ -322,17 +322,26 @@ class ProjectItem(QStyledItemDelegate):
         font.setPixelSize(12)
         p.setFont(font)
         metrics=p.fontMetrics()
-        subtitle=r.adjusted(30,26,-8,-5)
+        subtitle=r.adjusted(30,24,-8,-7)
+        states=index.data(Qt.UserRole+2)
+        if states:
+            colors={'done':'#72b4a3','now':'#e8bf82','skip':'#34363b','later':'#41454c'}
+            width=(subtitle.width()-12)/5
+            for i,state in enumerate(states):
+                p.fillRect(subtitle.x()+round(i*(width+3)),r.bottom()-4,max(1,int(width)),2,QColor(colors[state]))
         if status:
             color='#72dbc6' if status in ('已预检','已登记发布') else '#ffce97' if status=='待预检' else '#cbb797'
             p.setPen(QColor(color))
-            p.drawText(subtitle,Qt.AlignRight|Qt.AlignVCenter,status)
+            p.drawText(subtitle,Qt.AlignRight|Qt.AlignVCenter,metrics.elidedText(status,Qt.ElideRight,subtitle.width()))
             subtitle.adjust(0,0,-metrics.horizontalAdvance(status)-6,0)
         p.setPen(QColor('#e6dac6' if active else '#a2a5ad'))
         if index.parent().isValid() and metrics.horizontalAdvance(detail)>subtitle.width():
             # Keep the clip's start time legible when the sidebar is narrow.
             detail=detail.strip().rsplit('  ',1)[-1]
-        p.drawText(subtitle,Qt.AlignVCenter,metrics.elidedText(detail,Qt.ElideRight,subtitle.width()))
+            if detail.startswith('00:'):detail=detail[3:]
+            if metrics.horizontalAdvance(detail)>subtitle.width():detail=''
+        if subtitle.width()>12:
+            p.drawText(subtitle,Qt.AlignVCenter,metrics.elidedText(detail,Qt.ElideRight,subtitle.width()))
         p.restore()
 
 

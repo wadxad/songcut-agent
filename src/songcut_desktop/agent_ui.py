@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from . import agent, workbench, chat_report, pictures, picture_ui, next_steps, agenda, memory
 from .projects import ProjectsMixin
+from . import project_progress as trail
+from .progress_ui import Milestones
 from . import updates, __version__
 from . import audio_review
 from . import recognition
@@ -65,9 +67,15 @@ QPushButton#new:hover {background:#3a352d;}
 QPushButton#edge,QPushButton#prompt,QPushButton#planner,QPushButton#commands {border:1px solid #41444b;background:#292c32;color:#dddfe3;}
 QLabel#nextStage {font-size:12px;color:#b9bcc4;}
 QFrame#nextGuide {background:#22252a;border:1px solid #383c43;border-radius:11px;}
-QLabel#phase {border-top:3px solid #42464f;color:#989da8;font-size:11px;padding-top:4px;}
-QLabel#phase[state="done"] {border-color:#71ad9e;color:#a1ccc1;}
-QLabel#phase[state="now"] {border-color:#dfc08e;color:#f3d29e;font-weight:700;}
+QPushButton#phase {border-top:3px solid #42464f;border-radius:0;color:#989da8;font-size:11px;padding:5px 0 3px;}
+QPushButton#phase[state="done"] {border-color:#71ad9e;color:#a1ccc1;}
+QPushButton#phase[state="pending"] {border-color:#7d7568;color:#decfb8;}
+QPushButton#phase[state="skip"] {border-top:2px dashed #555963;color:#999eaa;}
+QPushButton#phase[state="now"] {border-color:#dfc08e;color:#f3d29e;background:#343029;font-weight:700;}
+QPushButton#phase:hover,QPushButton#phase:checked {background:#414047;color:#fff0d2;}
+QListWidget#phaseList {background:#1b1d21;border-radius:6px;color:#e4dfd5;font-size:12px;}
+QListWidget#phaseList::item {padding:5px 8px;}
+QListWidget#phaseList::item:hover,QListWidget#phaseList::item:selected {background:#40392e;color:#f4d6a0;}
 QLabel#stepTitle {font-size:14px;font-weight:600;color:#f4eee6;}
 QLabel#stepTip {font-size:12px;color:#c6cbd4;}
 QPushButton#guideLink {font-size:11px;color:#e1c398;padding:3px 2px;}
@@ -410,7 +418,7 @@ class SongPicker(QFrame):
         tree.setItemDelegate(workbench.SongDelegate(tree))
         tree.setRootIsDecorated(False)
         tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        tree.setHeaderLabels(['编号','歌名 / 原唱','时长','录播起点','识曲状态','演唱状态'])
+        tree.setHeaderLabels(['编号','歌名 / 原唱','时长','录播起点','识曲 / 进度','演唱状态'])
         tree.header().setStretchLastSection(False)
         for i,width in [(0,65),(2,64),(3,95),(4,90),(5,88)]:
             tree.header().setSectionResizeMode(i,QHeaderView.Fixed)
@@ -434,10 +442,14 @@ class SongPicker(QFrame):
             if (state in ('有插话','疑似插话') or (note or part).get('talk') in ('短句','频繁')
                     or part.get('ced',{}).get('overlap')):
                 self.speech.add(n)
-            title='已建项目' if child else '已确认' if verified else '待核实' if part.get('song') else '待识曲'
+            entry=chat.entries.get(child['id']) if child else None
+            title=entry.label if entry else '已建项目' if child else '已确认' if verified else '待核实' if part.get('song') else '待识曲'
             item=QTreeWidgetItem(tree,[f'{n:02}',name,workbench.compact(part['end']-part['start']),
                                        c.clock(part['start'])[:8],title,state])
             item.setForeground(4,QColor('#9dcab8' if verified or child else '#dfbc86'))
+            if entry:
+                item.setToolTip(4,'已建项目  ·  '+entry.stage)
+                if not entry.finished:item.setForeground(4,QColor('#e6c38c'))
             item.setForeground(5,QColor('#ecae82' if state in ('有插话','疑似插话','可能缺段','疑似连唱') else '#b3b6bd'))
             item.setForeground(2,QColor('#b9bdc5'))
             item.setForeground(3,QColor('#b9bdc5'))
@@ -517,6 +529,8 @@ class Chat(ProjectsMixin, QFrame):
     def __init__(self, host):
         super().__init__()
         self.host = host
+        self.family=()
+        self.entries={}
         self.history = agent.History(host.store)
         memory.initialize(host.store.conn)
         self.drafts = {}
@@ -611,6 +625,7 @@ class Chat(ProjectsMixin, QFrame):
         body.setContentsMargins(0,0,0,16)
         body.setSpacing(12)
         self.pages = QStackedWidget()
+        self.pages.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Ignored)
         body.addWidget(self.pages, 1)
         welcome = QWidget()
         self.pages.addWidget(welcome)
@@ -662,20 +677,14 @@ class Chat(ProjectsMixin, QFrame):
         work.addWidget(bar)
         self.working.hide()
         body.addWidget(self.working)
-        self.next_bar=QFrame()
-        self.next_bar.setObjectName('nextGuide')
+        self.track=Milestones(self)
+        self.phases=self.track.buttons
+        body.addWidget(self.track)
+        self.next_bar=QWidget()
         self.next_bar.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Minimum)
         steps=QVBoxLayout(self.next_bar)
         steps.setSpacing(7)
-        steps.setContentsMargins(11,11,11,11)
-        track=QHBoxLayout()
-        track.setSpacing(4)
-        self.phases=[]
-        for name in next_steps.PHASES:
-            label=caption(name,'phase',True)
-            self.phases.append(label)
-            track.addWidget(label,1)
-        steps.addLayout(track)
+        steps.setContentsMargins(0,0,0,0)
         self.stage_label=caption('', 'stepTitle')
         self.stage_label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         self.guide_help=button('新手指引',lambda:self.submit('新手指引'),'guideLink')
@@ -698,7 +707,7 @@ class Chat(ProjectsMixin, QFrame):
             self.prompts.append(prompt)
             actions.addWidget(prompt)
         steps.addLayout(actions)
-        body.addWidget(self.next_bar)
+        self.track.stack.addWidget(self.next_bar)
         self.hints=QListWidget()
         self.hints.setObjectName('hints')
         self.hints.setFocusPolicy(Qt.NoFocus)
@@ -764,7 +773,7 @@ class Chat(ProjectsMixin, QFrame):
             self.pending_prompt=''
         self.send_hint.setVisible(bool(self.pending_prompt))
         self.commands.setVisible(not filled)
-        self.next_bar.setVisible(not filled and self.working.isHidden())
+        self.next_bar.setVisible(not filled and self.working.isHidden() and self.track.list.isHidden())
 
     def leave_picture(self):
         self.picture_focus=False
@@ -774,9 +783,7 @@ class Chat(ProjectsMixin, QFrame):
 
     def update_guide(self, *, choosing_title=False):
         root=self.host.t
-        clip_count=0
-        if root and root['kind']=='recording':
-            clip_count=sum(t['kind']=='clip' and t['parent_id']==root['id'] for t in self.host.tasks)
+        clip_count=len(self.family)
         step,self.command_list=next_steps.guide(
             self.host.t, picker=self.picker, picture=self.gallery.key,
             focus=self.picture_focus, siblings=not self.pictures_btn.isHidden(),
@@ -788,19 +795,16 @@ class Chat(ProjectsMixin, QFrame):
                 and root['state'] not in c.ACTIVE
                 and not (root.get('sample') and Path(root['sample']).is_file())
                 and not (self.picker and self.picker.selected())
-                and agenda.read(self.host,root['id']).get('todo')):
+                and (resuming:=trail.resumable(self.host,root,self.family))):
             self.command_list.insert(0,'继续任务')
-            step=next_steps.Guide('有未完成任务',('继续任务','查看任务',step.commands[0]),
+            step=next_steps.Guide(f'可继续制作 {resuming} 首',('继续任务','查看任务',step.commands[0]),
                                   '说「继续任务」，从已保存的进度接着做…')
         phase,tip,primary=next_steps.guidance(root,step)
+        if self.family and step.commands[0]=='做已建项目歌切':
+            step,phase,tip,primary=trail.family_guide(root,self.family,step)
+            self.command_list=list(dict.fromkeys([*step.commands,*self.command_list]))
         self.current_guide=(step,phase,tip,primary)
-        for i,label in enumerate(self.phases):
-            state='done' if i<phase else 'now' if i==phase else 'later'
-            if label.property('state')!=state:
-                label.setProperty('state',state)
-                label.style().unpolish(label)
-                label.style().polish(label)
-            label.setToolTip(next_steps.ROUTE[i])
+        self.track.refresh(phase)
         self.history_link.setVisible(bool(root and root.get('render_history') and not root.get('locked')))
         self.stage_label.setText(step.stage)
         self.stage_label.setAccessibleName(f'第 {phase+1} 步，{next_steps.PHASES[phase]}，'+step.stage)
@@ -821,7 +825,8 @@ class Chat(ProjectsMixin, QFrame):
                 btn.style().unpolish(btn)
                 btn.style().polish(btn)
             btn.setAccessibleName(('下一步，' if i==primary else '')+command)
-            btn.setToolTip('在对话中查看投稿资料' if command=='投稿资料' else
+            btn.setToolTip('展开该阶段的单曲清单' if command in ('查看制作','查看导出','查看投稿') else
+                           '在对话中查看投稿资料' if command=='投稿资料' else
                            '按当前方案制作小样，不会导出或上传' if command=='确认制作' else
                            '保留当前封面，换一种歌切形式供你确认' if command=='换一个形式' else
                            '查看本曲封面和方案' if command=='查看歌切方案' else
@@ -835,7 +840,13 @@ class Chat(ProjectsMixin, QFrame):
 
     def walkthrough(self):
         self.update_guide()
-        return next_steps.walkthrough(*self.current_guide)
+        return next_steps.walkthrough(*self.current_guide,details=self.track.info,recording=bool(self.family),
+                                      product=self.track.product,finished=self.track.finished)
+
+    def progress_report(self):
+        self.family=trail.children(self.host.t,self.host.tasks,self.host.cfg)
+        self.update_guide()
+        return trail.report(self.host.t,self.family,self.current_guide,self.picker.selected() if self.picker else ())
 
     def click_hint(self,item):
         if item and item.text()=='上传并填稿':
@@ -845,6 +856,8 @@ class Chat(ProjectsMixin, QFrame):
 
     def fill_prompt(self, text):
         if self.host.busy:return
+        if text in ('查看制作','查看导出','查看投稿'):
+            return self.track.inspect(next_steps.PHASES.index(text[2:]))
         # Independent posting and review controls keep any unsent message intact.
         if self.input.toPlainText().strip() and text not in (
                 '投稿资料','上传并填稿','确认制作','换一个形式','查看歌切方案','查看任务','更新方案'):
@@ -951,6 +964,8 @@ class Chat(ProjectsMixin, QFrame):
             self.drafts[self.project] = self.input.toPlainText()
             self.input.setPlainText(self.drafts.get(key,''))
             self.project = key
+        self.family=trail.children(t,h.tasks,h.cfg)
+        self.entries={r.key:r for r in self.family}
         if rebuild:
             self.projects()
         self.heading.setText(agent.project_name(t))
@@ -965,7 +980,7 @@ class Chat(ProjectsMixin, QFrame):
         if t:
             self.artist.setCurrentIndex(max(0,self.artist.findData(t['artist'])))
             self.artist.setEnabled(not t['locked'])
-            self.tag.setText('录播' if t['kind']=='recording' else t['state'])
+            self.tag.setText('录播' if t['kind']=='recording' else trail.song(t,h.cfg).label)
         if not t:
             title, intro = '从一场录播开始', '我会找出每首歌。你只需试听、勾选，再确认封面和视频形式。'
         elif t['kind']=='recording':
@@ -1057,7 +1072,8 @@ class Chat(ProjectsMixin, QFrame):
     def set_picker(self,flags,preserve=False):
         old=self.picker
         h=self.host
-        children=[(k,t.get('song'),t.get('original')) for k,t in h.existing().items()]
+        children=[(k,t.get('song'),t.get('original'),self.entries[t['id']].label if t['id'] in self.entries else '')
+                  for k,t in h.existing().items()]
         revision=c.encode([h.t['candidates'],h.t.get('audio_notes'),children])
         if (preserve and old and old.parts is h.t['candidates'] and old.flags==flags
                 and old.revision==revision):
@@ -1220,6 +1236,7 @@ class Chat(ProjectsMixin, QFrame):
         if busy:
             self.show_task()
         self.working.setVisible(busy)
+        self.track.running(busy)
         self.compose_state()
         self.stop.setVisible(not self.host.cancel_btn.isHidden())
         self.stop.setEnabled(self.host.cancel_btn.isEnabled())

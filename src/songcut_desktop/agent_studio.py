@@ -896,8 +896,8 @@ class AgentStudio(PlannerMixin, ToolHost):
         if action=='task_status' and t:
             self.reply=agenda.status(self)
             return
-        if action=='status':
-            self.reply = agent.summary(t)
+        if action in ('status','progress'):
+            self.reply = self.chat.progress_report() if t and action=='progress' else agent.summary(t)
             if t and t['locked'] and t['state'] in c.ACTIVE:
                 self.reply += '\n上传完成后会自动核验，请保持原页面打开。'
             return
