@@ -104,7 +104,9 @@ class Audition(QWidget):
             self.cues=[]
             return False
         self.target.clear()
-        self.target.addItems([f'{i+1:02}   {s.splitlines()[0]}' for i,(_,_,s) in enumerate(self.cues)])
+        for i,(_,_,s) in enumerate(self.cues):
+            mark='待听 · ' if self.grid.item(i,0).data(Qt.UserRole) else ''
+            self.target.addItem(f'{i+1:02}   {mark}{s.splitlines()[0]}')
         self.target.setCurrentIndex(max(0,self.grid.currentRow()))
         self.tick(self.clock)
         return True

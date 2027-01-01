@@ -409,7 +409,7 @@ class Production:
                 self.load()
                 msg+=' 已恢复「'+t['video_mode']+'」，可重新制作小样。'
             if result.review:
-                msg+=f'\n{len(result.review)} 句建议试听，已在「试听调整」中标黄。'
+                msg+=f'\n{len(result.review)} 句时间待核对。点「微调歌词」逐句试听。'
             self.say(msg)
             if resume:resume()
             else:self.reply=msg
@@ -426,7 +426,7 @@ class Production:
         if not rows:return self.warn('没有可用的时间轴，请重新自动对词。')
         if existing and t.get('lyric_review') and t.get('lyric_key')==songbook.signature(t):
             review=[i for i in t['lyric_review'] if 0<=i<len(rows)]
-            detail='黄色行按附近唱句和人声推算，点「下一处待听」可依次核对。'
+            detail='待听句的时间由附近唱句和人声推算。'+('点「下一处待听」逐句核对。' if len(review)>1 else '点「试听这句」重听。')
             origin='已校对 · '+t.get('lyric_origin','').split(' · ')[0]
         origin=origin or '单曲字幕 · 已校对'
         self.pause_preview()

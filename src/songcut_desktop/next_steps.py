@@ -14,11 +14,11 @@ class Guide:
 
 PHASES=('导入','选歌','制作','导出','投稿')
 ROUTE=(
-    '导入一场录播，或导入已有成品直接准备投稿。',
+    '点「导入录播」，或「导入已有成品」直接准备投稿。',
     '在录播中点「自动歌切」并发送，试听、勾选，再点「建立项目」并发送。',
-    '打开左侧单曲，点「自动歌切」。看过封面和形式后，确认制作小样。',
-    '小样只是一段预览。满意后点「导出正片」，将整首视频存到电脑。',
-    '补齐投稿资料，预检通过后点「上传并填稿」。最后在 B 站网页核对并发布。',
+    '打开左侧单曲，发送「自动歌切」。看过封面和形式后，发送「确认制作」。',
+    '点「播放小样」试听。满意后发送「导出正片」，将整首视频存到电脑。',
+    '核对「投稿资料」，发送「投稿预检」。通过后发送「上传并填稿」，最后在 B 站网页核对并发布。',
 )
 
 
@@ -71,6 +71,8 @@ def guidance(t,step):
         return 4,tip or ('在下方输入「原唱：歌手名」补齐原唱，再检查投稿资料。'
                          if not t.get('original') else '打开投稿资料，按提示补齐缺少的信息。'),len(step.commands)-1
     if first=='播放小样':
+        if '微调歌词' in step.commands:
+            return 3,'点「微调歌词」逐句试听，确认时间后可导出正片。',1
         if songbook.recording_only(t):
             return 3,'当前是录播原画原声，保留现场插话。试听满意后点「导出正片」。',1
         tip=('无需再对词。试听满意后点「导出正片」，把无歌词完整版保存到电脑。'
@@ -99,7 +101,7 @@ def walkthrough(step,phase,tip,primary,*,details=ROUTE,product=False,finished=Fa
             detail=details[i]
         if finished and i==4:detail=step.stage
         lines.append((f'**{label} · 当前**' if i==phase and not finished else label)+'　'+detail)
-    lines.append('> 点进度条查看阶段详情。金色按钮是推荐操作。若指令出现在输入框，点「发送」执行。')
+    lines.append('> 青绿色下划线可直接打开，金色下划线先填入输入框，点「发送」执行。金色按钮是推荐操作。')
     return '\n\n'.join(lines)
 
 
@@ -190,6 +192,10 @@ def production(t, pics, cfg):
         if songbook.uncaptioned(t):
             return Guide('录播直出 · 无歌词小样' if songbook.recording_only(t) else '无歌词小样已就绪', ('播放小样','导出正片','自动对词'),
                          '可说「导出正片」或直接告诉我哪里要改…')
+        if (t.get('subtitle') and t.get('lyric_review') and t.get('lyric_key')==songbook.signature(t)
+                and not t.get('check') and not t.get('locked') and Path(t['subtitle']).is_file()):
+            return Guide(f"小样已就绪 · {len(t['lyric_review'])} 句待听", ('播放小样','导出正片','微调歌词'),
+                         '点「微调歌词」核对时间，或告诉我哪里要调整…')
         return Guide('小样已就绪', ('播放小样','导出正片','查看图片' if pics else '成片设置'),
                      '试听满意后，可发送「导出正片」…')
     if not t['artist']:
@@ -273,6 +279,8 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
                     actions.append('重做成片')
                     if c.intro_active(t):actions.append('换一段前置')
                 actions += ['调整切点','成片设置','自动对词','消除说话声','查看歌切方案','规划歌切形式']
+                if t.get('subtitle') and not (t.get('video') or t.get('check') or t.get('clip_proposal') or t.get('locked')):
+                    actions.append('微调歌词')
                 if t['video_mode']!=c.LIVE:
                     actions += ['自动判断精彩前置','调整精彩前置','关闭精彩前置']
                 actions += ['制作小样','导出正片']

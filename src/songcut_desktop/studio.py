@@ -1343,7 +1343,7 @@ class ToolHost(QMainWindow,Production):
         if restore:changes.update(restore,lyric_fallback=None,lyric_return=None)
         self.stage_change(**changes)
         if restore:self.load()
-        self.say('已恢复上一版歌词，点「试听调整」检查。')
+        self.say('已恢复上一版歌词，点「微调歌词」检查。')
 
     def render_sample(self,*,reframe=False):
         if not self.times():return

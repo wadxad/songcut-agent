@@ -728,6 +728,80 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(t['video_mode'],self.core.PV)
         self.assertNotIn('render_history',t)
 
+    def test_chat_links_keep_drafts_and_never_post(self):
+        from songcut_desktop.agent_ui import ChatMessage
+        from PySide6.QtCore import Qt
+        w,t=self.rendered_clip()
+        chat=w.chat
+        chat.append('user','「上传并填稿」')
+        chat.append('assistant','「投稿资料」「上传并填稿」「原唱：歌手名」「导出正片」')
+        def message(i):
+            return chat.stream.itemAt(chat.stream.count()+i).widget().findChild(ChatMessage)
+        self.assertEqual(message(-2).text(),'「上传并填稿」')
+        label=message(-1)
+        self.assertFalse(label.openExternalLinks())
+        self.assertTrue(label.textInteractionFlags() & Qt.TextSelectableByMouse)
+        def click(key):
+            label.linkActivated.emit(key)
+            self.app.processEvents()
+        with patch.object(w,'request') as request:
+            click('step:1')
+            self.assertEqual(chat.input.toPlainText(),'上传并填稿')
+            self.assertTrue(chat.send_hint.isVisible())
+            click('step:2')
+            self.assertEqual(chat.input.toPlainText(),'原唱：')
+            chat.send()
+            request.assert_not_called()
+            chat.input.insertPlainText('小明')
+            click('step:3')
+            click('file:///unknown')
+            request.assert_not_called()
+            click('step:0')
+            request.assert_called_once_with('投稿资料')
+            self.assertEqual(chat.input.toPlainText(),'原唱：小明')
+            chat.follow_link('another-project','投稿资料')
+            with patch.object(w,'busy',True):
+                click('step:0')
+            self.assertEqual(request.call_count,1)
+
+    def test_chat_lyrics_link_opens_first_flagged_line(self):
+        from songcut_desktop import songbook
+        from songcut_desktop.agent_ui import ChatMessage
+        from songcut_desktop.lyric_ui import Audition
+        from PySide6.QtWidgets import QDialog,QPushButton
+        from PySide6.QtTest import QTest
+        w=self.window()
+        src=self.video()
+        sub=self.folder/'test.srt'
+        sub.write_text(''.join(f'{i+1}\n00:00:0{i},000 --> 00:00:0{i},800\n测试{i}\n\n' for i in range(4)),'utf8')
+        t=self.core.task(kind='clip',artist='测试',song='测试',source=str(src),identity=self.core.stamp(src),
+                         start=0,end=4000,duration=4000,subtitle=str(sub),sample=str(src),lyric_review=[1,3])
+        t['lyric_key']=songbook.signature(t)
+        w.new(t)
+        w.conversation()
+        chat=w.chat
+        original='2 句建议试听，已在「试听调整」中标黄。'
+        chat.append('assistant',original)
+        chat.refresh()
+        self.assertIn('微调歌词',chat.command_list)
+        self.assertIn('微调歌词',[btn.text() for btn in chat.prompts])
+        msg=chat.stream.itemAt(chat.stream.count()-1).widget().findChild(ChatMessage)
+        self.assertIn('微调歌词',msg.text())
+        self.assertEqual(chat.history.recent(chat.project)[-1],('assistant',original))
+        seen=[]
+        def visit(dialog):
+            panel=dialog.findChild(Audition)
+            seen.append(panel.target.currentText())
+            next(b for b in dialog.findChildren(QPushButton) if b.text()=='下一处待听').click()
+            seen.append(panel.target.currentText())
+            dialog.reject()
+        with patch.object(QDialog,'exec',visit),patch.object(Audition,'listen') as listen:
+            msg.linkActivated.emit('step:0')
+            QTest.qWait(50)
+        self.assertEqual(seen,['02   待听 · 测试1','04   待听 · 测试3'])
+        self.assertEqual(listen.call_count,2)
+        self.assertEqual(t['lyric_review'],[1,3])
+
     def test_markdown_history_and_disclosures(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest

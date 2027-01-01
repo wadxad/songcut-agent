@@ -3,6 +3,32 @@ from songcut_desktop.chat_report import report, render
 
 
 class ReportTests(unittest.TestCase):
+    def test_links_only_use_local_command_handles(self):
+        from songcut_desktop import agent,chat_report
+        links={}
+        html=render('点「试听调整」或**「打开目录」**。\n**建议操作**　确认制作\n'
+                    '「原唱：歌手名」「06重新识曲」「上传并填稿」「导出正片」\n'
+                    '「上传并填稿并发布」「file:///test」[设置](https://x) <a href="step:2">危险</a>',links)
+        self.assertEqual(list(links.values()),['微调歌词','打开目录','确认制作','原唱：','06重新识曲','上传并填稿','导出正片'])
+        self.assertEqual(html.count('<a '),7)
+        self.assertEqual(html.count('text-decoration:underline'),7)
+        self.assertIn('&lt;a ',html)
+        self.assertNotIn('href="https',html)
+        self.assertTrue(all(agent.parse(cmd) for cmd in chat_report.OPEN))
+        self.assertFalse({'自动歌切','确认制作','生成封面','上传并填稿','导出正片','查原唱'} & chat_report.OPEN)
+
+    def test_help_receipts_and_old_lyric_message(self):
+        from songcut_desktop import agent
+        links={}
+        html=render('2 句建议试听，已在「试听调整」中标黄。',links)
+        self.assertIn('微调歌词',html)
+        self.assertNotIn('标黄',html)
+        self.assertEqual(links,{'step:0':'微调歌词'})
+        render(report(agent.HELP).markdown,links)
+        render(report('成片已导出并通过解码检查。\nexample.mkv').markdown,links)
+        for label in ('查看图片','调整切点','生成标题','投稿资料','播放成片','打开目录','自动歌切'):
+            self.assertIn(label,links.values())
+
     def test_old_disagreement_keeps_the_original_record_and_reports_votes(self):
         raw=('第 38 首 · 区间 · 待识曲\n仅复核第 38 首，本次采样 5 处。\n'
              +''.join(f'02:2{i}:00  ·  《{name}》\n' for i,name in enumerate('甲乙甲甲甲'))

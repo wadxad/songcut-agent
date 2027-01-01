@@ -180,7 +180,8 @@ def describe(t):
         parts=[]
         for key,name in (('video','正片'),('sample','小样')):
             if row.get(key):
-                parts.append(name+('' if available(row,key) else '（已移动或变化）'))
+                play='播放历史'+('成片' if key=='video' else '小样')+str(i)
+                parts.append('「'+play+'」' if available(row,key) else name+'（已移动或变化）')
         lines.append(f"**{i:02}**　{row['mode']} · {'、'.join(parts)}  \n{Path(row['video'] or row['sample']).parent.name}")
-    lines.append('可说「播放历史成片1」「播放历史小样1」。切回原形式时，参数和文件一致会自动恢复。')
+    lines.append('点击带下划线的版本试听。切回原形式时，参数和文件一致会自动恢复。')
     return '\n\n'.join(lines)

@@ -1,10 +1,10 @@
 """Agent 的项目导航、消息流和输入框。"""
 from PySide6.QtCore import Qt, Signal, QTimer, QPointF
-from PySide6.QtGui import QColor, QPainter, QPen, QLinearGradient
+from PySide6.QtGui import QColor, QPainter, QPen, QLinearGradient, QCursor
 from PySide6.QtWidgets import (
     QWidget, QSplitter, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame, QSizePolicy, QPushButton,
     QPlainTextEdit, QComboBox, QTreeWidgetItem, QLabel, QScrollArea, QStackedWidget,
-    QListWidget, QProgressBar, QGraphicsDropShadowEffect, QTreeWidget, QHeaderView, QMenu,
+    QListWidget, QProgressBar, QGraphicsDropShadowEffect, QTreeWidget, QHeaderView, QMenu, QToolTip,
 )
 
 import json
@@ -23,7 +23,7 @@ from . import performers
 from .design import ProjectHeading, button, symbol, logo, row, divider, ask
 
 
-DIRECT={'新手指引','帮助','导入录播','导入成品','播放小样','播放成片','打开目录','导出正片',
+DIRECT={'新手指引','帮助','导入录播','导入成品','播放小样','播放成片','打开目录','导出正片','微调歌词',
         '投稿资料','查原唱','投稿预检','上传并填稿','确认制作','换一个形式','查看歌切方案','查看任务','更新方案',
         '试听这首','查看疑点','调整这首','调整切点','查看勾选的歌曲','查看图片','查看候选标题','成片设置',
         '选择主播','选择成片','选择封面','创作声明','查看分镜','项目进度','全部候选','查看历史成片','换一段前置'}
@@ -220,7 +220,7 @@ class Input(QPlainTextEdit):
             return
         term=text[1:].strip().casefold()
         aliases={'做已建项目歌切':'批量歌切 批量做歌切','导出正片':'导出成品 导出成片 导出视频','播放成片':'播放成品 预览成片',
-                 '打开目录':'打开成片目录 打开成品目录','勾选的歌名重新识别':'重新识曲'}
+                 '打开目录':'打开成片目录 打开成品目录','勾选的歌名重新识别':'重新识曲','微调歌词':'试听调整 歌词试听 待听'}
         matches=[s for s in self.chat.command_list if term in s.casefold() or term in aliases.get(s,'')]
         menu.addItems(matches)
         menu.setVisible(bool(menu.count()))
@@ -228,9 +228,10 @@ class Input(QPlainTextEdit):
         menu.setCurrentRow(0)
 
     def fill(self,item):
-        if item and item.text()=='投稿资料':
+        if item and item.text() in ('投稿资料','微调歌词'):
+            command=item.text()
             self.clear()
-            return self.chat.submit('投稿资料')
+            return self.chat.submit(command)
         if item:
             self.setPlainText(item.text())
             self.moveCursor(self.textCursor().MoveOperation.End)
@@ -257,14 +258,37 @@ class Input(QPlainTextEdit):
 
 class ChatMessage(QLabel):
     """Qt may cache the old chat width while the splitter is moving."""
-    def __init__(self,text,user):
+    def __init__(self,text,user,chat=None):
         super().__init__()
         self.setObjectName('user' if user else 'answer')
         self.setTextFormat(Qt.PlainText if user else Qt.RichText)
         self.setWordWrap(True)
-        self.setText(text if user else chat_report.render(text))
+        links={} if not user and chat else None
+        self.setText(text if user else chat_report.render(text,links))
         self.setAlignment(Qt.AlignTop|Qt.AlignLeft)
-        self.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        flags=Qt.TextSelectableByMouse
+        if links:
+            project=chat.project
+            flags |= Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard
+            self.setOpenExternalLinks(False)
+            self.setMouseTracking(True)
+            def activate(key):
+                if key in links:
+                    QToolTip.hideText()
+                    # The action may rebuild this label and open a nested dialog.
+                    QTimer.singleShot(0,chat,lambda:chat.follow_link(project,links[key]))
+            def hover(key):
+                if key not in links:
+                    QToolTip.hideText()
+                    return
+                command=links[key]
+                hint=('点击打开歌词试听，定位到待核对的唱句' if command=='微调歌词' else
+                      '点击打开 · '+command if chat_report.opens(command) else
+                      '点击填入，补全后发送' if command.endswith('：') else '点击填入，发送后执行 · '+command)
+                QToolTip.showText(QCursor.pos(),hint,self)
+            self.linkActivated.connect(activate)
+            self.linkHovered.connect(hover)
+        self.setTextInteractionFlags(flags)
         # Override the minimum size hint from long paths in older messages.
         self.setMinimumWidth(min(156,38+self.fontMetrics().horizontalAdvance(text[:24])) if user else 1)
 
@@ -827,6 +851,7 @@ class Chat(ProjectsMixin, QFrame):
             btn.setAccessibleName(('下一步，' if i==primary else '')+command)
             btn.setToolTip('展开该阶段的单曲清单' if command in ('查看制作','查看导出','查看投稿') else
                            '在对话中查看投稿资料' if command=='投稿资料' else
+                           '打开歌词试听，从第一处待核对的唱句开始' if command=='微调歌词' else
                            '按当前方案制作小样，不会导出或上传' if command=='确认制作' else
                            '保留当前封面，换一种歌切形式供你确认' if command=='换一个形式' else
                            '查看本曲封面和方案' if command=='查看歌切方案' else
@@ -854,6 +879,23 @@ class Chat(ProjectsMixin, QFrame):
             return self.submit('上传并填稿')
         self.input.fill(item)
 
+    def follow_link(self,project,command):
+        h=self.host
+        if project!=self.project or project!=(h.t['id'] if h.t else ''):
+            return
+        if h.busy or h.action:
+            QToolTip.showText(QCursor.pos(),'当前任务完成后再点这里。',self)
+            return
+        if command in ('查看制作','查看导出','查看投稿'):
+            return self.track.inspect(next_steps.PHASES.index(command[2:]))
+        if chat_report.opens(command):
+            return self.submit(command)
+        if self.input.toPlainText().strip() and not self.pending_prompt:
+            QToolTip.showText(QCursor.pos(),'已保留正在编辑的内容。请先发送或清空输入框。',self.input)
+            self.input.setFocus()
+            return
+        self.prefill(command)
+
     def fill_prompt(self, text):
         if self.host.busy:return
         if text in ('查看制作','查看导出','查看投稿'):
@@ -864,7 +906,12 @@ class Chat(ProjectsMixin, QFrame):
             return
         if text in DIRECT:
             return self.submit(text)
+        self.prefill(text)
+
+    def prefill(self,text):
         self.pending_prompt=text if text!='/' else ''
+        self.send_hint.setText('请补全内容后再发送。' if text.endswith('：') else
+                               '已填入指令，可修改。点「发送」或按回车执行。')
         self.input.setPlainText(text)
         self.input.moveCursor(self.input.textCursor().MoveOperation.End)
         self.input.setFocus()
@@ -1130,7 +1177,7 @@ class Chat(ProjectsMixin, QFrame):
         toggle.setAccessibleName(title)
         toggle.setCursor(Qt.PointingHandCursor)
         toggle.setObjectName("disclosure")
-        content = ChatMessage(detail,False)
+        content = ChatMessage(detail,False,self)
         content.hide()
         stack.addWidget(toggle)
         stack.addWidget(content)
@@ -1168,7 +1215,7 @@ class Chat(ProjectsMixin, QFrame):
         else:
             layout.addWidget(brand(22 if self.compact or self.show_gallery or self.desk.single else 30),0,Qt.AlignTop)
         report = chat_report.Report(text) if user else chat_report.report(text)
-        msg=ChatMessage(report.markdown,user)
+        msg=ChatMessage(report.markdown,user,self)
         if report.sections:
             stack = QVBoxLayout()
             stack.setSpacing(5)
@@ -1245,6 +1292,9 @@ class Chat(ProjectsMixin, QFrame):
 
     def send(self):
         text = self.input.toPlainText().strip()
+        if self.pending_prompt and text==self.pending_prompt and text.endswith('：'):
+            self.input.setFocus()
+            return
         if text and self.host.busy and self.host.project_batch:
             self.input.clear()
             agenda.steer(self.host,text)

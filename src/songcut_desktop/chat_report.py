@@ -19,19 +19,92 @@ _NUMBERS = re.compile(r"(待核歌名|优先试听|歌名有依据，完整度�
 _LITERAL = re.compile(r"\x60([^\x60\n]+)\x60|\*\*([^*\n]+)\*\*")
 
 
-def inline(text):
-    """Only generate trusted formatting. Media, links and raw HTML stay inert."""
+# Saved model responses are untrusted. Never inherit the composer's DIRECT set.
+OPEN = frozenset("""
+微调歌词 调整切点 成片设置 手动取景 查看分镜 查看精彩前置 查看歌切方案 查看图片 查看封面
+播放小样 播放成片 播放修复音轨 查看历史成片 打开目录 投稿资料 查看候选标题
+新手指引 项目进度 查看任务 查看记忆 帮助 主播管理 设置 导入录播 导入成品
+查看制作 查看导出 查看投稿
+候选歌曲 全部候选 试听这首 调整这首 查看疑点 查看复听结果 查看勾选的歌曲
+""".split())
+_FILL = frozenset("""
+继续制作 原唱是谁
+自动歌切 自动选曲 本地分段 本地转写 精修分段 智能精修 补查漏识 重查这首 重新识曲
+复核待定歌名 勾选推荐 清空勾选 合并勾选片段 勾选的歌名重新识别 建立项目 做已建项目歌切
+确认制作 更新方案 换一个形式 封面换一种形式 换个视频形式 取消方案 上一个方案
+规划歌切形式 自动对词 重新对词 用粤语转写 用粤语重查这首 整场用粤语转写
+制作小样 生成背景 生成封面 补画分镜 消除说话声 保存切点 还原切点 恢复逐次确认
+自动判断精彩前置 开启精彩前置 关闭精彩前置 调整精彩前置 换一段前置 重做成片
+这张调亮一点 这张调暖一点 撤销改图 导出正片 继续任务 查原唱 重新核实原唱
+生成标题 换一批标题 选择封面 选择成片 选择主播 创作声明 投稿预检 上传并填稿 核验原页 原页续填 登记BV
+""".split()) | {'AI 重新取景','换成多图 PV','封面调暖一点','改成多图 PV'}
+_ALIASES = {'试听调整':'微调歌词','试听调整歌词':'微调歌词','历史版本':'查看历史成片',
+            '查看方案':'查看歌切方案','模型与路径设置':'设置','导入已有成品':'导入成品'}
+_FIELDS = {'原唱：歌手名':'原唱：','歌名：歌曲名称':'歌名：','歌名：曲名':'歌名：',
+           '主播：名字':'主播：','标题：新标题':'标题：','标题：自定义内容':'标题：'}
+_QUOTED = re.compile(r'「([^「」\n]{1,20})」|“([^“”\n]{1,20})”')
+
+
+def opens(command):
+    return command in OPEN or bool(re.fullmatch(r'播放历史(?:成片|小样)[1-9][0-9]{0,3}',command))
+
+
+def action(label):
+    command = _ALIASES.get(label,label)
+    if opens(command) or command in _FILL or re.fullmatch(
+            r'\d{1,4}重新识曲|用第\d{1,2}个标题|第\d{1,4}首用粤语(?:转写|重查)',command):
+        return command
+    return _FIELDS.get(label)
+
+
+def inline(text, links=None):
+    """Only numeric handles generated here can become Qt anchors."""
+    def anchor(label):
+        command = action(label) if links is not None else None
+        if not command:
+            return label
+        key = f'step:{len(links)}'
+        links[key] = command
+        color = '#88dfd1' if opens(command) else '#f1c682'
+        return f'<a href="{key}" style="color:{color};text-decoration:underline;">{label}</a>'
+
+    def quoted(s):
+        return _QUOTED.sub(lambda m: m[0][0]+anchor(m[1] or m[2])+m[0][-1],s)
+
     def style(m):
         if m[1]:
-            return f'<span style="background-color:#34363a;color:#f0d29e;">{m[1]}</span>'
-        return f'<b style="color:#f1ce92;">{m[2]}</b>'
-    return _LITERAL.sub(style, escape(text))
+            return f'<span style="background-color:#34363a;color:#f0d29e;">{anchor(m[1])}</span>'
+        return f'<b style="color:#f1ce92;">{quoted(m[2])}</b>'
+    parts = []
+    start = 0
+    escaped = escape(text)
+    for m in _LITERAL.finditer(escaped):
+        parts.extend((quoted(escaped[start:m.start()]),style(m)))
+        start = m.end()
+    return ''.join(parts)+quoted(escaped[start:])
 
 
-def render(markdown):
+def guidance_line(line, help_page):
+    line = line.replace('句建议试听，已在「试听调整」中标黄。','句时间待核对。点「微调歌词」逐句试听。')
+    line = line.replace('点「试听调整」检查','点「微调歌词」检查')
+    line = line.replace('先播放小样','先点「播放小样」')
+    line = line.replace('「上传并填稿」会立即上传一次','发送「上传并填稿」会上传一次')
+    line = line.replace('点击「上传并填稿」直接上传一次。再次点击','发送「上传并填稿」上传一次。再次发送')
+    prefix = '**建议操作**　'
+    if line.startswith(prefix) and action(label:=line[len(prefix):]):
+        return prefix+'「'+label+'」'
+    if help_page:
+        return '　·　'.join('「'+part+'」' if action(part) else part for part in line.split('　·　'))
+    return line
+
+
+def render(markdown, links=None):
     """A small, selectable Markdown subset for narrow Qt labels."""
     out = []
+    help_page = '导入录播后可以说\n' in markdown
     for line in markdown.splitlines():
+        if links is not None:
+            line = guidance_line(line,help_page)
         top = 8 if out else 0
         if not line.strip():
             if out:
@@ -52,7 +125,7 @@ def render(markdown):
             line = line[2:]
         if line.startswith('**待核歌名**'):
             top = 12
-        content = inline(line).replace('　', '&nbsp;&nbsp;&nbsp;')
+        content = inline(line,links).replace('　', '&nbsp;&nbsp;&nbsp;')
         out.append(f'<p style="margin:0;margin-top:{top}px;{style}">{content}</p>')
     return ''.join(out)
 
@@ -84,10 +157,11 @@ def report(text):
         if shots:
             sections.append(('分镜草案',shots))
         return Report(main,tuple(sections))
-    if len(lines)>=2 and lines[0] in ('成片已导出并通过解码检查。','已生成带声小样。'):
-        sample = lines[0]=='已生成带声小样。'
+    if len(lines)>=2 and lines[0] in ('成片已导出并通过解码检查。','已生成带声小样。','制作小样已完成。','导出正片已完成。'):
+        sample = '小样' in lines[0]
         name = re.split(r'[\\/]',lines[1])[-1]
         body = ['## '+('小样已生成' if sample else '成片已导出'), '**'+name+'**'+('' if sample else '　·　解码检查通过')]
+        body.append('「播放小样」　「导出正片」' if sample else '「播放成片」　「打开目录」　「投稿资料」')
         details = [('文件位置',lines[1])]
         for line in lines[2:]:
             if line.startswith('单曲位置　'):
