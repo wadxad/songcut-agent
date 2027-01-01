@@ -202,3 +202,59 @@ class PostingTests(unittest.TestCase):
                     "e=>[e.files.length,e.files[0].name,e.files[0].size]"),[1,video.name,119850534])
             finally:
                 owner.close()
+
+    def test_manager_only_registers_one_confirmed_version(self):
+        from songcut_desktop import submission_status as ss
+        vid=Path(self.t['check']['video'])
+        vid.touch()
+        self.t.update(title='测试 标题',video=str(vid),state='待处理')
+        self.t['snap']['video']=ss.c.stamp(vid)
+        self.t['check']['title']=self.t['title']
+        row=dict(title=' 测试  标题 ',duration='00:03:20',date='2099年01月01日 00:01:23',
+                 status='',success=True,href='https://www.bilibili.com/video/BV0123456789/')
+        counts=dict(全部稿件=1,已发布=1,进行中=0,未通过=0)
+        with patch.object(ss.c,'probe',return_value={'duration':199100}):
+            msg,change=ss.match(self.t,counts,[row])
+            self.assertEqual(change['bv'],'BV0123456789')
+            self.assertEqual(change['state'],'已登记发布')
+            for rows in ([],[row,row],[dict(row,title='其他')],[dict(row,date='2020年01月01日 00:00:00')],
+                         [dict(row,duration='00:03:23')],[dict(row,success=False)],
+                         [dict(row,href='https://example.org/video/BV0123456789/')]):
+                self.assertFalse(ss.match(self.t,counts,rows)[1])
+            for state in ('审核中','定时发布','未通过','转码中'):
+                result=ss.match(self.t,counts,[dict(row,status=state)])[1]
+                self.assertEqual(result,dict(manager_status=state))
+            self.assertFalse(ss.match(dict(self.t,bv='BV9876543210'),counts,[row])[1])
+            vid.write_bytes(b'new')
+            self.assertFalse(ss.match(self.t,counts,[row])[1])
+
+    def test_manager_account_and_separate_tab(self):
+        from songcut_desktop import submission_status as ss
+        ctx=MagicMock()
+        t=dict(self.t,title='你好',song='你好 (Live版)')
+        with patch.object(self.p,'browser',side_effect=lambda uid,open_window,action:action(ctx)), \
+             patch.object(ss,'read_list',return_value=({},[])) as query,patch.object(self.p,'upload') as upload:
+            ctx.new_page.return_value.is_closed.return_value=False
+            result=ss.lookup([t,dict(t,snap=dict(uid='456'))],'123',lambda _:None)
+            self.assertIn('暂未查到',result[0][0])
+            self.assertIn('账号',result[1][0])
+            query.assert_called_once_with(ctx.new_page.return_value,'你好')
+            ctx.new_page.return_value.close.assert_called_once()
+            upload.assert_not_called()
+
+    def test_manager_routes_and_batch_scope(self):
+        from songcut_desktop import submission_status as ss,agent
+        for sentence in ('查投稿状态','去稿件管理里搜是否上传成功','上传成功了吗？','核验原页','这首发布了吗'):
+            self.assertEqual(agent.parse(sentence),('submission',None))
+        self.assertNotEqual(agent.parse('不要查投稿状态'),('submission',None))
+        host=MagicMock()
+        host.cfg=self.cfg
+        host.t=dict(kind='recording',id='parent')
+        child=dict(self.t,kind='clip',song='标题',title='标题',parent_id='parent',state='待人工发布')
+        host.tasks=[child,dict(child,state='已登记发布'),dict(child,parent_id='other'),dict(child,state='上传中')]
+        host.run.side_effect=lambda msg,fn,done:done(fn(print))
+        with patch.object(ss,'lookup',return_value=[('已发布',dict(state='已登记发布',bv='BV0123456789'))]) as search:
+            ss.run(host)
+            self.assertEqual(search.call_args.args[0],[child])
+            host.record.assert_called_once()
+            self.assertIn('已发布',host.reply)

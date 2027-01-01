@@ -126,7 +126,7 @@ def browser(uid,open_window=False,action=None):
             if result["state"]!="ready":raise ValueError(result["message"])
             return action(context)
     except Error:
-        raise ValueError("网页未按预期响应，请检查专用 Chrome 的登录、上传进度或未填项。可核验原页，再次上传会新开一页。") from None
+        raise ValueError("网页未按预期响应，请检查专用 Chrome 的登录、上传进度或未填项。可「查投稿状态」，再次上传会新开一页。") from None
 
 
 def draft_record(t):
@@ -348,7 +348,7 @@ def verify(frame,d,record,mode):
         details=(" 缺少标签「"+"、".join(absent)+"」。" if absent else "")
         if extra:details+=" 额外标签「"+"、".join(extra)+"」。"
         raise ValueError("请在原页核对"+"、".join(missing)+"，未确认发布。"+details)
-    return dict(job="",state="待人工发布",message="填稿核验通过，请在专用 Chrome 核对并亲自发布。")
+    return dict(job="",state="待人工发布",message="填稿核验通过，请在专用 Chrome 核对并亲自发布。提交后点「查投稿状态」。")
 
 
 def upload(t,cfg,mode):

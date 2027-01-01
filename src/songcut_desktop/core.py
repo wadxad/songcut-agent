@@ -298,7 +298,7 @@ def restore_posting_state(t):
     # Only a live background job needs protection across restarts.
     changed=False
     if t['state'] in ACTIVE and not t.get('job'):
-        t.update(state='待处理',message='上次填稿中断，可核验原页。再次上传会新开一页。')
+        t.update(state='待处理',message='上次填稿中断，可「查投稿状态」。再次上传会新开一页。')
         changed=True
     elif t.get('locked') and t['state']=='待处理':
         t['message']='上次填稿未核验。可检查原页，或点击「上传并填稿」新开一页。'

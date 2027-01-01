@@ -4,6 +4,10 @@
 
 **Windows x64 · 内置 Python · Apache-2.0**　[下载安装包](https://github.com/wadxad/songcut-agent/releases/latest) · [安装与升级](docs/windows.md) · [桌面图文指南](docs/desktop.md) · [更新记录](CHANGELOG.md)
 
+## v2.3.4 · 从稿件管理查投稿状态
+
+在 B 站提交后点「查投稿状态」。声帧会在投稿专用 Chrome 里搜索稿件，核对版本后登记已发布视频的 BV。关掉原投稿页也能查。在父录播发送同一句，可批量核对这场已填稿、待确认的单曲。
+
 ## v2.3.3 · 加快视频合成
 
 常规歌切只传递人物框内的画面，读帧、合成和编码可以同时进行。无需额外设置，保留原有分辨率、编码质量和音频处理。

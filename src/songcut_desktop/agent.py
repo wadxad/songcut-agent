@@ -105,7 +105,7 @@ ACTIONS = {
     '选择成片': 'pick_video', '查看封面': 'view_cover', '创作声明': 'statement',
     '另存投稿包': 'package', '投稿预检': 'check', '预检': 'check', '准备投稿': 'check',
     '投稿': 'publish', '上传并填稿': 'publish', '发布视频': 'publish', '发布到B站': 'publish',
-    '发布': 'publish', '上传': 'publish', '投稿核验': 'draft', '核验原页': 'verify',
+    '发布': 'publish', '上传': 'publish', '投稿核验': 'draft', '核验原页': 'submission', '查投稿状态':'submission', '稿件管理':'submission', '查上传状态':'submission',
     '原页续填': 'resume', '登记BV': 'register', '检查账号': 'account',
     '做歌切并发布视频': 'produce', '做歌切并发布': 'produce', '制作并投稿': 'produce',
     '剪好并投稿': 'produce', '继续制作': 'produce',
@@ -248,6 +248,9 @@ def parse(text):
     if re.fullmatch(r'(?:给我|帮忙)?(?:重新|再|自动|联网)?(?:查一查|查找|查询|查|找|补查|核实|核对|复核|识别|补齐|补全)'
                     r'(?:一下|下|一遍)?(?:这首歌曲?|这首|当前歌曲|当前单曲)?的?原唱(?:歌手)?(?:是谁|一下|并填入投稿资料)?',credit):
         return 'lookup_credit',None
+    if re.fullmatch(r'(?:去|在)?(?:B站)?(?:稿件管理里?)?(?:帮我)?(?:查一下|查查|查询|查下|查|看看|搜一下|搜索|搜|核验|检查)?'
+                    r'(?:本场|全部|这首歌?|当前单曲|稿件)?(?:是否|有没有)?(?:投稿|上传|发布|审核)(?:状态|进度|结果|情况|成功了?吗?|通过了?吗?|了吗|了没)',credit):
+        return 'submission',None
     if s in ('查看制作','查看导出','查看投稿'):
         return 'progress',None
     if s.rstrip('。！!') in ACTIONS:
@@ -384,7 +387,7 @@ def materials(t, cfg):
         return Path(path).name+('' if Path(path).is_file() else '（找不到文件）')
     missing_fields=missing(t)
     if active or (checked and t['state'] in ('待人工发布','已登记发布','待处理')):
-        status=t['state']
+        status=(t.get('manager_status') or t['state']) if c.has_draft(t) else t['state']
         if t['state']=='已登记发布' and t.get('bv'):status+=' · '+t['bv']
     elif checked:
         status='预检通过，尚未上传'
@@ -420,6 +423,7 @@ def materials(t, cfg):
             lines.append('! 标签和活动合计超过 10 个，请删减。')
         if not t['original']:lines.append('> 原唱尚未确定。发送「查原唱」自动核对，或发「原唱：歌手名」手动填写。')
         if not t['title']:lines.append('> '+('发送「查看候选标题」选用已有标题。' if t.get('titles') else '可发送「生成标题」。'))
+        if c.has_draft(t):lines.append('> 已在 B 站提交？点「查投稿状态」查询稿件管理。')
         if not missing_fields and not checked:lines.append('> 可发送「投稿预检」检查文件和音轨。')
     return '\n'.join(lines)
 
@@ -453,7 +457,7 @@ def summary(t):
     if t['title']:
         info.append('标题  '+t['title'])
     if t['state'] in (*c.ACTIVE,'待人工发布','已登记发布') or c.has_draft(t):
-        info.append(t['message'] or '请核验原投稿页。')
+        info.append(t['message'] or '可点「查投稿状态」核对稿件管理。')
     else:
         items = missing(t)
         info.append('投稿还缺' + '、'.join(items) if items else

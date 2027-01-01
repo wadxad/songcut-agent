@@ -18,7 +18,7 @@ ROUTE=(
     '在录播中点「自动歌切」并发送，试听、勾选，再点「建立项目」并发送。',
     '打开左侧单曲，发送「自动歌切」。看过封面和形式后，发送「确认制作」。',
     '点「播放小样」试听。满意后发送「导出正片」，将整首视频存到电脑。',
-    '核对「投稿资料」，发送「投稿预检」。通过后发送「上传并填稿」，最后在 B 站网页核对并发布。',
+    '核对「投稿资料」，发送「投稿预检」。通过后发送「上传并填稿」，在 B 站亲自发布后点「查投稿状态」。',
 )
 
 
@@ -49,10 +49,10 @@ def guidance(t,step):
         return (4 if t.get('video') else 3 if t.get('sample') else 2), '正在查看图片。点「返回制作流程」继续，也可以直接说想怎么改。',0
     if first.startswith('用第'):
         return 4,'选一个标题填入投稿资料，再检查其他信息。选择标题不会上传。',0
-    if first=='核验原页':
-        if t['state']=='待人工发布':
-            return 4,'资料已填入网页。请在 B 站核对并亲自发布，发布后可说「登记BV」记录结果。',0
-        return 4,'先检查上次填写的页面。只补资料用「原页续填」，再次上传会新开一页。',0
+    if first=='查投稿状态':
+        if t.get('manager_status'):
+            return 4,'上次查询为「'+t['manager_status']+'」。点「查投稿状态」刷新结果，无需重新上传。',0
+        return 4,'请在 B 站核对并亲自发布。之后点「查投稿状态」自动登记 BV，关掉原页也能查。',0
     if t.get('video') or t['kind']=='product':
         if first=='打开目录' or first=='选择成片':
             return 4,'请先找到完整视频并重新关联，再准备投稿资料。',0
@@ -169,8 +169,10 @@ def production(t, pics, cfg):
         first='播放成片' if Path(t['video']).is_file() else '打开目录'
         return Guide('已登记发布', (first,'投稿资料','上传并填稿' if checked(t,cfg) else '项目进度'), '查看投稿资料或历史版本…')
     if c.has_draft(t) and checked(t,cfg):
+        if t.get('manager_status'):
+            return Guide('稿件管理 · '+t['manager_status'],('查投稿状态','投稿资料','播放成片'),'可查询最新投稿状态…')
         title='已填稿 · 待网页发布' if t['state']=='待人工发布' else '上次填稿待检查'
-        return Guide(title, ('核验原页','原页续填','上传并填稿'), '再次上传会新开一页，只补资料请选「原页续填」…')
+        return Guide(title, ('查投稿状态','原页续填','上传并填稿'), '再次上传会新开一页，只补资料请选「原页续填」…')
     if t['video']:
         if not Path(t['video']).is_file():
             return Guide('成片文件已移动', ('打开目录','选择成片','项目进度'), '请先检查成片所在目录…')
@@ -235,6 +237,7 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
         if clip_count:
             batch = '做已建项目歌切'
             actions.insert(0,batch)
+            actions.append('查投稿状态')
             if not picker or not picker.selected():
                 step = Guide(f'已建 {clip_count} 首 · 批量制作或继续选歌',
                              (batch, *step.commands[:2]), '说「做已建项目歌切」批量补齐小样和封面…')
@@ -258,8 +261,9 @@ def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, 
         if t['state'] in c.ACTIVE:
             actions += ['项目进度','投稿资料','投稿核验']
         else:
+            if t.get('title') or t.get('bv'):actions.append('查投稿状态')
             if c.has_draft(t):
-                actions += ['核验原页','原页续填','登记BV']
+                actions += ['原页续填','登记BV']
             actions += ['生成标题','生成封面','创作声明','投稿资料','选择成片','选择封面','继续制作']
             if t.get('song'):
                 actions.append('重新核实原唱' if t.get('original') else '查原唱')

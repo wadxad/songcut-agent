@@ -638,6 +638,7 @@ class ToolHost(QMainWindow,Production):
         self.pending.start(350)
 
     def invalidate(self):
+        self.t.pop('manager_status',None)
         self.t.pop('snap',None)
         self.t.pop('check',None)
         self.t['job']=''
@@ -728,7 +729,7 @@ class ToolHost(QMainWindow,Production):
         from .agent import project_name
         t=copy.deepcopy(self.t)
         t['project_name']=project_name(t)[:84]+' · 副本'
-        for k in ('snap','check','agent_run','agent_checkpoint','pinned','draft_attempt','clip_proposal'): t.pop(k,None)
+        for k in ('snap','check','agent_run','agent_checkpoint','pinned','draft_attempt','manager_status','clip_proposal'): t.pop(k,None)
         t.update(id=c.task()['id'],state='待编辑',locked=False,job='',log=[],message='新版本，请核对文件并另存投稿包。',bv='')
         self.new(t)
 
@@ -1645,6 +1646,7 @@ class ToolHost(QMainWindow,Production):
         if self.busy or t['state'] in c.ACTIVE:return
         if mode=='fill':
             t['draft_attempt']=c.uuid.uuid4().hex
+            t.pop('manager_status',None)
         self.record(t,dict(state='上传中' if mode=='fill' else '核验中',job='',message='正在操作专用 Chrome。'))
         self.load()
         self.run('等待账号核验和原页操作…',lambda _:c.publish(t,self.cfg,mode),
@@ -1680,7 +1682,7 @@ class ToolHost(QMainWindow,Production):
         if ok:
             m=c.re.fullmatch(r'(?:https?://(?:www\.)?bilibili\.com/video/)?(BV[A-Za-z0-9]{10})/?(?:\?.*)?',bv.strip())
             if not m:return self.warn('BV 号格式不正确。')
-            self.record(self.t,dict(state='已登记发布',bv=m[1],message='人工登记  '+m[1]))
+            self.record(self.t,dict(state='已登记发布',manager_status='',bv=m[1],message='人工登记  '+m[1]))
 
     def closeEvent(self,event):
         if self.busy or getattr(self,'polling',False):

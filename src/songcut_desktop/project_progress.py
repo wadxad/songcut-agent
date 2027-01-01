@@ -48,8 +48,8 @@ def song(t, cfg):
     if finished:
         label='已登记发布'
     elif phase==4:
-        if step.commands[0]=='核验原页':
-            label='待网页发布' if t['state']=='待人工发布' else '待核验'
+        if step.commands[0]=='查投稿状态':
+            label=t.get('manager_status') or ('待网页发布' if t['state']=='待人工发布' else '待核验')
         elif step.commands[0]=='播放成片':
             label=('待上传' if '投稿资料' in step.commands and '上传并填稿' in step.commands
                    else '待预检' if '投稿预检' in step.commands else '待补资料')
@@ -145,7 +145,7 @@ def details(t,rows,selected=()):
     post=('已登记发布  '+t.get('bv','') if t['state']=='已登记发布' else
           '待补'+'、'.join(missing) if missing else
           '封面已移动' if not Path(t['cover']).is_file() else video if not Path(t['video']).is_file()
-          else '资料已齐  ·  '+t['state'])
+          else '资料已齐  ·  '+(t.get('manager_status') or t['state']))
     skip='已导入成品，跳过此步骤。'
     return (source+'  ·  '+name,skip if product else c.clip_name(t)+'  ·  '+agent.span(t),
             skip if product else '  ·  '.join([mode,cover,sample]),
@@ -163,6 +163,8 @@ def report(t,rows,guide,selected=()):
             if subset:
                 lines.append(f'### {ns.PHASES[i]} · {len(subset)} 首')
                 lines.extend(f'- {r.name}　·　{r.label}' for r in subset)
+        if any(row.phase==4 and not row.finished for row in rows):
+            lines.append('已在 B 站提交？点「查投稿状态」一次核对本场待查稿件。')
     else:
         lines.extend(f'- **{name}**　{detail}' for i,(name,detail) in enumerate(zip(ns.PHASES,info))
                      if t['kind']!='product' or i in (0,4))

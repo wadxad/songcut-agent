@@ -1355,7 +1355,16 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual([b.property('state') for b in chat.phases],['done','skip','skip','skip','now'])
         self.assertIn('亲自发布',chat.step_tip.text())
         self.assertIn('待网页发布',self.submit_wait(w,'项目进度'))
-        t.update(state='已登记发布',bv='BV123')
+        from songcut_desktop import submission_status
+        with patch.object(submission_status,'lookup',return_value=[('已发布',dict(state='已登记发布',bv='BV123'))]) as search:
+            btn=next(b for b in chat.prompts if b.property('command')=='查投稿状态')
+            btn.click()
+            end=time.monotonic()+5
+            while w.busy and time.monotonic()<end:
+                self.app.processEvents()
+                time.sleep(.01)
+            self.assertEqual(search.call_count,1)
+            self.assertEqual(t['state'],'已登记发布')
         w.conversation()
         self.assertEqual(chat.phases[-1].property('state'),'done')
         self.assertIn('BV123',self.submit_wait(w,'项目进度'))
@@ -1574,7 +1583,8 @@ class DesktopTests(unittest.TestCase):
         self.assertIn('上传并填稿',steps())
         self.assertIn('投稿预检',steps())
         t.update(locked=False,state='待人工发布',snap=self.core.snapshot(t,cfg))
-        self.assertIn('核验原页',steps())
+        self.assertEqual('查投稿状态',steps()[0])
+        self.assertNotIn('核验原页',steps())
         self.assertIn('上传并填稿',steps())
         self.assertIn('生成标题',next_steps.guide(t,cfg=cfg)[1])
         t.update(bv='BV123',state='已登记发布')
@@ -1652,30 +1662,35 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual(len(calls),i)
                 self.assertEqual(w.chat.input.toPlainText(),'保留草稿')
             self.assertEqual(len(set(calls)),3)
-            self.submit_wait(w,'核验原页')
-            self.assertEqual(calls[-1],('verify',calls[2][1]))
+            from songcut_desktop import submission_status
+            with patch.object(submission_status,'lookup',return_value=[('审核中',dict(manager_status='审核中'))]) as search:
+                self.assertIn('审核中',self.submit_wait(w,'核验原页'))
+                self.assertEqual(search.call_count,1)
+                self.assertIn('审核中',self.submit_wait(w,'项目进度'))
+            self.assertEqual(len(calls),3)
+            self.assertFalse(t.get('bv'))
             w.chat.input.setPlainText('/上传并填稿')
             w.chat.hints.itemClicked.emit(w.chat.hints.currentItem())
             wait()
-            self.assertEqual(len(calls),5)
+            self.assertEqual(len(calls),4)
             self.submit_wait(w,'投稿核验')
-            self.assertEqual(len(calls),5)
+            self.assertEqual(len(calls),4)
             self.submit_wait(w,'上传并填稿')
             wait()
-            self.assertEqual(len(calls),6)
+            self.assertEqual(len(calls),5)
             w.conversation()
             self.submit_wait(w,'标题：新标题')
             self.assertEqual(t['title'],'新标题')
             self.assertNotIn('snap',t)
             self.assertIn('上传并填稿',w.chat.command_list[:3])
-            self.assertEqual(len(calls),6)
+            self.assertEqual(len(calls),5)
             with patch.object(c,'script',return_value='{"state":"mismatch"}'):
                 self.submit_wait(w,'上传并填稿')
-                self.assertEqual(len(calls),6)
+                self.assertEqual(len(calls),5)
             with patch.object(w,'confirm_upload',return_value=False) as confirm:
                 self.submit_wait(w,'发布视频')
                 confirm.assert_called_once()
-                self.assertEqual(len(calls),6)
+                self.assertEqual(len(calls),5)
 
     def test_export_report_keeps_paths_and_repair_times_collapsed(self):
         from songcut_desktop import chat_report

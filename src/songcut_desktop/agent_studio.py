@@ -904,6 +904,9 @@ class AgentStudio(PlannerMixin, ToolHost):
         if not t:
             self.reply = agent.summary(None)
             return
+        if action=='submission':
+            from . import submission_status
+            return submission_status.run(self)
         if action=='credit_help':
             self.reply='在单曲中发送「查原唱」联网核对并补齐空缺。只想查看可问「原唱是谁」。'
             return

@@ -106,7 +106,7 @@ def reopen(t):
         if ((t.get('video') and row.get('video')==t['video']) or
                 (t.get('sample') and row.get('sample')==t['sample'])):
             row['retired']=True
-    for k in ('snap','check','agent_run','agent_checkpoint','draft_attempt','intro_preview','render_marks'):
+    for k in ('snap','check','agent_run','agent_checkpoint','draft_attempt','manager_status','intro_preview','render_marks'):
         t.pop(k,None)
     t.update(video='',sample='',folder='',rendered_mode='',state='待编辑',job='',
              message='已回到制作阶段，原文件保留在历史版本。')
