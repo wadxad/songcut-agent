@@ -206,6 +206,44 @@ class AutoLyricsTests(unittest.TestCase):
         features[:]=1.0
         self.assertIsNone(evidence.repeat_offset(features,7000,37000))
 
+    def test_cross_edition_timing_needs_adjacent_unique_words_and_local_agreement(self):
+        from songcut_desktop import lyric_evidence as ev
+        rows=[[5000*i+1000,5000*i+6000,chr(0x4e00+i)*8] for i in range(10)]
+        other=[list(r) for r in rows]
+        other[3][0]+=1750
+        prior={}
+        self.assertIs(ev.edition_intervals(other,[],prior),other)
+        heard=[[a+300,b+300,s] for a,b,s in other]
+        timed=ev.edition_intervals(rows,heard,prior)
+        self.assertEqual(timed[3][0],other[3][0])
+        self.assertEqual(timed[2][1],timed[3][0])
+        self.assertEqual(rows[3][0],16000)
+        self.assertEqual([r[2] for r in timed],[r[2] for r in rows])
+        self.assertIs(ev.edition_intervals(rows,heard[:3],prior),rows)
+        rows[9][2]=rows[3][2]
+        self.assertIs(ev.edition_intervals(rows,heard,prior),rows)
+
+    @unittest.skipUnless(find_spec("ToJyutping"),"optional Cantonese dictionary")
+    def test_cantonese_fragments_require_voice_and_literal_evidence(self):
+        from songcut_desktop import lyric_evidence as ev
+        rows=[[5000*i+1000,5000*i+5000,chr(0x4e00+i)*8] for i in range(12)]
+        rows[2][2]='今天我要搭車去公司上班'
+        keys=ev.readings(rows[2][2])
+        self.assertEqual(keys[5],ev.readings('车')[0])
+        points={j:rows[j][0] for j in (0,1,4,6,8,10,11)}
+        def heard(text):
+            return [(11000+i*290,11290+i*290,ch) for i,ch in enumerate(text)]
+        speech=heard('今添我要搭車去公思上班')
+        spans=[(11000,14200)]
+        self.assertEqual(ev.check_readings(rows,points,spans,speech,speech,60000),{2:11000})
+        self.assertFalse(ev.check_readings(rows,points,[(30000,50000)],speech,speech,60000))
+        self.assertFalse(ev.check_readings(rows,{},spans,speech,speech,60000))
+        self.assertFalse(ev.check_readings(rows,{**points,4:34000,6:35000},spans,speech,speech,60000))
+        unrelated=heard('请阅读下方的操作指南')
+        self.assertFalse(ev.check_readings(rows,points,spans,unrelated,unrelated,60000))
+        with patch.object(ev,'readings',return_value=keys):
+            self.assertIsNone(ev.fragment('12345678901',keys,speech,11000,15000))
+
     def test_short_dense_mistakes_are_rechecked_in_a_local_window(self):
         from songcut_desktop import lyric_evidence as evidence
         rows=[list(r) for r in self.rows]

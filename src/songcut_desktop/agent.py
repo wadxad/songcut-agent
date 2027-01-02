@@ -47,6 +47,7 @@ ACTIONS = {
     '查看记忆':'memory','查看任务':'task_status','质量检查':'inspect','检查人设一致性':'inspect_art','继续任务':'resume_task',
     '更新方案':'refresh_proposal',
     '查看图片':'pictures','这张调亮一点':'pictures','这张调暖一点':'pictures','上一张图':'pictures','下一张图':'pictures','对比上一版':'pictures','撤销改图':'pictures',
+    '添加文件夹':'recording_folder','录播文件夹':'recording_folder','刷新录播文件夹':'refresh_folders',
     '导入录播': 'import', '新建项目': 'import', '导入成品': 'product', '导入已有成品': 'product',
     '帮助': 'help', '你能做什么': 'help', '项目工具': 'editor', '剪辑工具': 'editor',
     '录播选曲': 'editor', '切点与正片': 'editor', '标题与封面': 'art',
@@ -240,6 +241,8 @@ def candidate_action(text):
 def parse(text):
     """Full matches only. A question or a negation must never run an embedded command."""
     s = re.sub(r'^(?:请帮我|麻烦帮我|请|帮我)\s*', '', text.strip(), count=1)
+    folder=re.fullmatch(r'(?:添加|导入)(?:录播)?文件夹[：:\s]*([^\r\n]+)',s)
+    if folder:return 'recording_folder',folder[1].strip()
     credit=re.sub(r'\s+','',s).rstrip('。！!？?')
     if re.fullmatch(r'(?:这首歌?|当前歌曲)?的?原唱(?:是|叫)?谁(?:啊|呢)?',credit):
         return 'lookup_credit','read'

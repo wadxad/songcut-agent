@@ -87,6 +87,9 @@ def choose(t, report, *, online, current=False):
         pcm=samples()
         return sync.spectrum(pcm) if pcm is not None and len(pcm)>=8000 else None
 
+    if clock is not None:clock.features=features
+    prior={}
+
     def compare(versions):
         nonlocal best
         accepted = []
@@ -96,8 +99,12 @@ def choose(t, report, *, online, current=False):
             if key in seen:continue
             seen.add(key)
             report(f'正在比对第 {len(seen)} 个歌词版本…')
-            result = sync.synchronize(t,rows,cues,report,ref,analysis=analysis,
+            from .lyric_evidence import edition_intervals
+            split=[w for _,part in clock.parts for w in part] if clock else []
+            timed=edition_intervals(rows,split,prior) if not current else rows
+            result = sync.synchronize(t,timed,cues,report,ref,analysis=analysis,
                                       read_gap=read_gap,onset_reader=onsets,features=features,clock=clock)
+            if timed is not rows:result.detail+='，已按实唱核对不同版本的分句间隔'
             match = Match(origin,result)
             if not best or (match.score,result.tentative) > (best.score,best.result.tentative):best = match
             if match.reliable(length):accepted.append(match)

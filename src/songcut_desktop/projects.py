@@ -1,5 +1,6 @@
 """Agent project navigation and local, reversible project management."""
 import sqlite3
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtWidgets import (
@@ -184,8 +185,14 @@ class ProjectsMixin:
         with QSignalBlocker(self.tree):
             item.setText(0, ('★ ' if t.get('pinned') else '')+name)
             summary='  ·  '.join(filter(None,dict.fromkeys(info)))
+            tip=summary
+            if t['kind']=='recording' and t.get('source'):
+                source=Path(t['source'])
+                summary+='  ·  '+source.name
+                tip=source.name+'\n'+str(source.parent)+'\n'+tip
+                if item.childCount():tip+='\n'+entry.stage
             item.setData(0,KEY+3,summary)
-            item.setToolTip(0,summary+('\n'+entry.stage if t['kind']=='recording' and item.childCount() else ''))
+            item.setToolTip(0,tip)
             if not self.managing:
                 item.setData(0,KEY+1,(item.text(0),detail,'' if detail==status else status))
                 item.setData(0,KEY+2,[entry.state(i) for i in range(5)])
@@ -222,7 +229,7 @@ class ProjectsMixin:
                     item.setCheckState(0,Qt.Checked if key in checked else Qt.Unchecked)
                 else:
                     more = button('•••',lambda k=key:self.project_menu(k),'more')
-                    more.setToolTip('项目操作')
+                    more.setToolTip(item.toolTip(0)+'\n项目操作' if t['kind']=='recording' else '项目操作')
                     more.setAccessibleName(agent.project_name(t)+' 的项目操作')
                     more.setFocusPolicy(Qt.NoFocus)
                     tree.setItemWidget(item,1,more)

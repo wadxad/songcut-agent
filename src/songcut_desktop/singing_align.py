@@ -262,6 +262,7 @@ class VocalClock:
         self.scores = self.net = self.vocab = self.qvocab = None
         self.disabled = False
         self.tries = 0
+        self.features = None
 
     def capture(self, samples, rate, folder):
         from . import sound
@@ -336,4 +337,10 @@ class VocalClock:
             return corroborate(rows,original,split,{},spans), '分段人声'
         matches = {**verified_fragments(keys,positions,words),**verified_fragments(keys,positions,heard)}
         points = corroborate(rows,original,{**matches,**split},positions,spans,forced=cantonese)
+        if cantonese and len(points)<.72*len(rows):
+            from .lyric_evidence import check_readings
+            extra=check_readings(rows,points,spans,words,heard,self.length,self.features)
+            if extra:
+                points={**points,**extra}
+                method+=f'、粤语读音与原字 {len(extra)} 句'
         return points, ('原录播分段 · ' if self.mixed else '')+method

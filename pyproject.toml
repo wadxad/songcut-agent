@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "songcut-agent"
-version = "2.3.4"
+version = "2.4.0"
 description = "Human-in-the-loop LangGraph workflows for selecting, cutting and preparing song clips"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -23,7 +23,7 @@ identify = ["nodejs-wheel>=22,<25"]
 desktop = [
     "PySide6>=6.8,<7", "requests>=2.32,<3", "Pillow>=11,<14",
     "opencv-python-headless>=4.11,<5", "ffmpeg-binaries==1.1.0",
-    "playwright>=1.66.1,<2", "pypinyin>=0.55,<1",
+    "playwright>=1.66.1,<2", "pypinyin>=0.55,<1", "ToJyutping==3.3.0",
 ]
 whisper = ["openai-whisper>=20240930"]
 cuda = ["torch>=2.3", "safetensors>=0.5,<1"]

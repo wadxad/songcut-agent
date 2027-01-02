@@ -95,6 +95,75 @@ class DesktopTests(unittest.TestCase):
         w.conversation()
         return w,t
 
+    def test_recording_folders_watch_and_preserve_current(self):
+        from songcut_desktop import recording_folders as rf,agent
+        import shutil
+        w=self.window()
+        root=self.folder/'视频 目录'
+        nested=root/'子目录'
+        nested.mkdir(parents=True)
+        source=self.video()
+        name='录制-123-20261225-120000-123-周末歌会.MKV'
+        saved=nested/name
+        def put(path):
+            shutil.copyfile(source,path)
+            os.utime(path,(time.time()-100,)*2)
+        def wait():
+            end=time.monotonic()+8
+            while w.library.busy and time.monotonic()<end:
+                self.app.processEvents()
+                time.sleep(.03)
+            self.assertFalse(w.library.busy)
+        put(saved)
+        put(root/'旧稿.part.mkv')
+        pending=root/'写入中.mkv'
+        shutil.copyfile(source,pending)
+        (root/'notes.txt').write_text('ok')
+        self.assertEqual(agent.parse('添加文件夹'),('recording_folder',None))
+        self.assertIn('后台扫描',self.submit_wait(w,'添加文件夹：'+str(root)))
+        wait()
+        self.assertEqual(w.store.load()[0][rf.SETTING],[str(root)])
+        self.assertEqual(len(w.tasks),1,w.library.reports)
+        t=w.t
+        self.assertEqual(t['source'],str(saved.resolve()))
+        self.assertEqual(agent.project_name(t),'周末歌会')
+        t['project_name']='重命名'
+        w.chat.update_project(t)
+        item=w.chat.items[t['id']]
+        self.assertEqual(item.toolTip(0).splitlines()[0],name)
+        w.chat.search.setText('20261225')
+        self.assertFalse(item.isHidden())
+        w.chat.search.clear()
+        w.chat.input.setPlainText('保留输入')
+        os.utime(pending,(time.time()-120,)*2)
+        w.library.add(str(nested))
+        wait()
+        self.assertEqual(len(w.tasks),2)
+        self.assertIs(w.t,t)
+        self.assertEqual(w.chat.input.toPlainText(),'保留输入')
+        self.assertEqual(w.chat.tree.currentItem(),w.chat.items[t['id']])
+        w.library.change([])
+        self.assertTrue(saved.is_file())
+        self.assertEqual(len(w.tasks),2)
+
+    def test_recording_folders_archives_errors_and_cancel(self):
+        from songcut_desktop import recording_folders as rf
+        root=self.folder
+        for name in ('a.mkv','b.flv','c.ts','d.mp4','e.avi'):
+            f=root/name
+            f.write_bytes(b'ok')
+            os.utime(f,(time.time()-180,)*2)
+        known=rf.known_paths([self.core.task(kind='recording',source=str(root/'a.mkv'))])
+        def probe(p):
+            if p.suffix=='.flv':raise ValueError('no video')
+            return {'duration':20000}
+        with patch.object(rf.c,'probe',side_effect=probe),patch.object(rf,'recording_open',side_effect=lambda p:p.suffix=='.ts'):
+            files,stats=rf.scan([str(root/'missing'),str(root),str(root)],known,set())
+            self.assertEqual({Path(s[0]).suffix for s,_ in files},{'.mp4','.avi'})
+            self.assertIn('不可用',stats[str(root/'missing')])
+            self.assertFalse(rf.scan([str(root)],known,{root})[0])
+            self.assertFalse(rf.scan([str(root)],known,set(),lambda:True)[0])
+
     def test_new_performer_only_needs_name_and_preserves_project(self):
         from songcut_desktop import performers
         from PySide6.QtCore import Qt

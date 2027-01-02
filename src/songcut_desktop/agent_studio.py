@@ -41,12 +41,15 @@ class AgentStudio(PlannerMixin, ToolHost):
         self.chat = Chat(self)
         self.setCentralWidget(self.chat)
         self.mcp = DesktopRequests(self)
+        from .recording_folders import Library
+        self.library=Library(self)
         self.settings_window.finished.connect(self.conversation)
         self.conversation()
 
     def closeEvent(self, event):
         super().closeEvent(event)
         if event.isAccepted():
+            self.library.close()
             self.chat.save_checks()
             self.chat.desk.stop_wave()
             self.chat.monitor.reset()
@@ -868,6 +871,20 @@ class AgentStudio(PlannerMixin, ToolHost):
         t = self.t
         common = {'import':self.add_source, 'product':self.add_product, 'people':lambda:self.manage_performers(create=arg=='new'),
                   'settings':self.open_settings, 'folder':self.open_dir}
+        if action=='recording_folder':
+            if arg:
+                self.reply=self.library.add(arg)
+            else:
+                self.library.show()
+                self.reply=f'已添加 {len(self.library.roots)} 个录播文件夹，后台会自动查找新录播。' if self.library.roots else '尚未添加录播文件夹。'
+            return
+        if action=='refresh_folders':
+            if not self.library.roots:
+                self.reply='先点左侧「添加文件夹」，或发送「添加文件夹」加完整路径。'
+                return
+            self.library.refresh()
+            self.reply='正在扫描录播文件夹。新录播会出现在左侧项目中。'
+            return
         if action in common:
             return common[action]()
         if action=='confirm_services':

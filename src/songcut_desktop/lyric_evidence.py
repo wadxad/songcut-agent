@@ -136,3 +136,112 @@ def supplement(rows,points,words,spans,length,read,features,*,skip=()):
                     found[i]=pos
                     counts['局部复听']+=1
     return found,counts
+
+
+def readings(text):
+    import ToJyutping
+    return [sound.rstrip('123456') if sound else ch
+            for ch,sound in ToJyutping.get_jyutping_list(text)]
+
+
+def fragment(key, sounds, words, start, end):
+    """Measure ordered literal and phonetic support across a whole timed line."""
+    heard=[]
+    for x,y,text in words:
+        if x>=end+450 or y<=start-900 or y-x>3000:continue
+        chars=normalized(text)
+        for j,ch in enumerate(chars):
+            at=x+(y-x)*j//len(chars)
+            if start-900<=at<end+450:heard.append((ch,at))
+    if not 4<=len(heard)<=100:return
+    tokens=readings(''.join(ch for ch,_ in heard))
+    if len(tokens)!=len(heard):return
+    blocks=SequenceMatcher(None,sounds,tokens,autojunk=False).get_matching_blocks()
+    hits=[(i+k,j+k) for i,j,n in blocks for k in range(n)]
+    n=len(key)
+    if len(hits)<max(4,.4*n) or max(b.size for b in blocks)<3:return
+    literal=sum(key[i]==heard[j][0] for i,j in hits)
+    if literal<max(4,.32*n):return
+    first,left=hits[0]
+    last,right=hits[-1]
+    if first>2 or last<.72*(n-1) or right-left+1>1.35*n:return
+    duration=heard[right][1]-heard[left][1]
+    if not 100*(last-first)<=duration<=800*(last-first):return
+    estimate=heard[left][1]-round(first*duration/(last-first))
+    if abs(estimate-start)>850:return
+    return estimate,len(hits)>=.55*n and literal>=.4*n
+
+
+def check_readings(rows,points,spans,words,split,length,features=None):
+    """Recover sparse Chinese text on a stable timeline, never from pronunciation alone."""
+    if not spans or not words or not split or len(points)<max(6,len(rows)*.30):return {}
+    offsets=[at-rows[i][0] for i,at in points.items()]
+    delta=round(median(offsets))
+    ids=[i for i,at in points.items() if abs(at-rows[i][0]-delta)<=750]
+    if len(ids)<max(6,.85*len(points)) or max(points[i] for i in ids)-min(points[i] for i in ids)<length*.5:
+        return {}
+    keys=[normalized(s.splitlines()[0]) if s.strip() else '' for _,_,s in rows]
+    if len({keys[i] for i in ids})<5:return {}
+    extra={}
+    pending={}
+    for i,token in enumerate(keys):
+        if i in points or not 8<=len(token)<=40 or len(set(token))<5:continue
+        if not all('\u4e00'<=ch<='\u9fff' for ch in token):continue
+        start=rows[i][0]+delta
+        if min(abs(start-points[j]) for j in ids)>32000:continue
+        end=min(length,rows[i][1]+delta,start+10500)
+        if not 0<=start<end or not any(x<=start+750 and y>start+120 for x,y in spans):continue
+        try:sounds=readings(token)
+        except ImportError:return {}
+        if len(sounds)!=len(token):continue
+        hits=[m for source in (words,split) if (m:=fragment(token,sounds,source,start,end))]
+        if not hits or (len(hits)==2 and abs(hits[0][0]-hits[1][0])>450):continue
+        if len(hits)==1 and not hits[0][1]:
+            pending[i]=hits[0][0]
+            continue
+        extra[i]=round(median(at for at,_ in hits))
+    if features and pending:
+        # A weaker fragment needs a distinct spectral peak in another rendition
+        # of exactly this line. Never bootstrap one weak match from another.
+        trusted={**points,**extra}
+        budget=32
+        for i,pos in pending.items():
+            for j,at in trusted.items():
+                if not budget or keys[i]!=keys[j] or abs(at-pos)<10000:continue
+                budget-=1
+                shift=repeat_offset(features(),at,pos)
+                if shift is not None and abs(at+shift-pos)<=450:
+                    extra[i]=at+shift
+                    break
+    return extra
+
+
+def edition_intervals(rows,split,prior):
+    """Resolve a single bad timestamp only when two adjacent unique lines were sung
+    at the spacing of another edition. Never import its wording or absolute clock.
+    """
+    from .lyric_sync import anchors
+    if len(rows)>250:return rows
+    keys=[normalized(text.splitlines()[0]) if text.strip() else '' for _,_,text in rows]
+    freq=Counter(keys)
+    heard=anchors(rows,split) if split and prior else {}
+    result=rows
+    for i in range(1,len(rows)):
+        pair=tuple(keys[i-1:i+1])
+        if any(freq[k]!=1 or len(k)<6 for k in pair):continue
+        gap=rows[i][0]-rows[i-1][0]
+        if not 1500<=gap<=10000:continue
+        previous=prior.setdefault(pair,set())
+        if previous and i in heard and i-1 in heard:
+            sung=heard[i]-heard[i-1]
+            offset=heard[i-1]-rows[i-1][0]
+            hits=[p for p in previous if abs(p-sung)<=350]
+            if (len(hits)==1 and 1200<=abs(sung-gap)<=3000 and
+                    sum(abs(at-rows[j][0]-offset)<700 for j,at in heard.items() if j!=i)>=3):
+                target=rows[i-1][0]+sung
+                if rows[i][1]-target>=1000 and result[i-1][0]+1000<target:
+                    if result is rows:result=[list(r) for r in rows]
+                    result[i][0]=target
+                    result[i-1][1]=min(target,result[i-1][0]+8500)
+        previous.add(gap)
+    return result

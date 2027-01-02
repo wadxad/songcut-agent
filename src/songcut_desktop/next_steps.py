@@ -227,7 +227,7 @@ def production(t, pics, cfg):
 def guide(t, *, picker=None, picture='', focus=False, siblings=False, cfg=None, choosing_title=False,
           clip_count=0):
     """Return the visible steps and the same ranking for the slash menu."""
-    general = ['导入录播','导入成品','主播管理','设置','帮助','停止云端规划']
+    general = ['导入录播','添加文件夹','刷新录播文件夹','导入成品','主播管理','设置','帮助','停止云端规划']
     if not t:
         step = Guide('开始创作', ('导入录播','导入成品','帮助'), '输入「导入录播」开始，或问我能做什么…')
         actions = []
