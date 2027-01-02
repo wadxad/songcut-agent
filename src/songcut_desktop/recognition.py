@@ -1,5 +1,7 @@
 """综合选曲中的补查。联网前由 Agent 一次性说明服务和数据范围。"""
 import copy
+import hashlib
+import threading
 import ctypes
 import json
 import os
@@ -72,7 +74,62 @@ def prefer_singing(seg,points):
     return points
 
 
+_gate=threading.Lock()
+_next_request=0.
+_cooldown_until=0.
+
+
+def _cache_file(stamp,start):
+    digest=hashlib.sha256(json.dumps([stamp,start]).encode()).hexdigest()
+    return c.CACHE/'fingerprint-v1'/(digest+'.json')
+
+
+def _cached_hit(path):
+    try:
+        if 0<=time.time()-path.stat().st_mtime<30*86400:
+            hit=json.loads(path.read_text('utf8'))
+            if (isinstance(hit,dict) and isinstance(hit.get('song'),str) and hit['song']
+                    and isinstance(hit.get('artist'),str)):
+                return hit
+    except (OSError,ValueError):pass
+
+
 def fingerprint(source,start,tools):
+    global _next_request,_cooldown_until
+    cached=_cache_file(c.stamp(source),start)
+    folder=cached.parent
+    pause=folder/'resume-at'
+    with _gate:
+        hit=_cached_hit(cached)
+        if hit:return hit
+        now=time.time()
+        try:
+            resume=float(pause.read_text('ascii'))
+            if now<resume<=now+600:_cooldown_until=max(_cooldown_until,resume)
+        except (OSError,ValueError):pass
+        if now<_cooldown_until:raise ncm.RateLimited('网易云指纹识曲冷却中')
+        delay=_next_request-time.monotonic()
+        if delay>0:time.sleep(delay)
+        try:
+            hit=_lookup(source,start,tools)
+        except ncm.RateLimited:
+            _cooldown_until=time.time()+600
+            try:
+                folder.mkdir(parents=True,exist_ok=True)
+                pause.write_text(str(_cooldown_until),'ascii')
+            except OSError:pass
+            raise
+        finally:
+            _next_request=time.monotonic()+2
+        if hit:
+            try:
+                folder.mkdir(parents=True,exist_ok=True)
+                cached.write_text(json.dumps(hit),'utf8')
+            except OSError:pass
+        return hit
+
+
+def _lookup(source,start,tools):
     node,js=tools
     if js is None:
         hit=ncm.match(ncm.encode(source,start,c.MODELS,node))
@@ -90,6 +147,8 @@ def fingerprint(source,start,tools):
     if not isinstance(result,dict):raise ValueError('识曲响应格式异常')
     if not result.get('success'):
         if result.get('error')=='no match':return None
+        if str(result.get('code')) in ('405','429') or '操作频繁' in str(result.get('error')):
+            raise ncm.RateLimited('网易云指纹识曲限流')
         raise ValueError('网易云识曲暂不可用')
     name=selection.clean_title(result.get('title'))
     if not name:return None
@@ -351,6 +410,7 @@ def child_updates(root,results,tasks,*,recheck=False,focused=False):
     return updates
 
 
+LIMITED='网易云指纹限流'
 PAUSED='连续请求失败，暂停指纹识曲'
 SKIPPED='重试 3 次仍失败，本轮跳过此曲'
 
@@ -358,7 +418,7 @@ SKIPPED='重试 3 次仍失败，本轮跳过此曲'
 def interrupted(part):
     """A successful no-match is different from a probe the service never processed."""
     log=part.get('probe_log',())
-    return (part.get('probe_note') in (PAUSED,SKIPPED) or
+    return (part.get('probe_note') in (PAUSED,SKIPPED,LIMITED) or
             bool(log and log[-1]['status'].startswith(('请求超时','指纹服务异常','指纹提取失败'))))
 
 
@@ -371,6 +431,8 @@ def interruption_report(parts):
     numbers=missed_numbers(parts)
     if not numbers:return ''
     ids='、'.join(f'{i:02}' for i in numbers[:12])+(' 等' if len(numbers)>12 else '')
+    if any(p.get('probe_note')==LIMITED for p in parts):
+        return f'网易云指纹限流 · 仍有 {len(numbers)} 首待核（{ids}），稍后可说「补查漏识」。'
     return f'指纹未查完 · {len(numbers)} 首（{ids}），可说「补查漏识」继续。'
 
 
@@ -383,11 +445,14 @@ class ProbeHealth:
         self.waits=0
         self.delay=0
         self.stopped=False
+        self.limited=False
         self.recovered=0
 
     def failed(self,exc):
         self.failures+=1
         code=getattr(exc,'code',None)
+        if isinstance(exc,ncm.RateLimited):
+            self.stopped=self.limited=True
         if code in (401,403):
             self.stopped=True
         if code==429 or (code==503 and getattr(exc,'headers',None)):
@@ -583,7 +648,7 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
         log=session.logs.setdefault(c.interval(seg),[]) if session else []
         used=session.samples.setdefault(c.interval(seg),{}) if session else {}
         hits=[v for v in used.values() if v]
-        if not tools or health.stopped:
+        if not tools or (health.stopped and not health.limited):
             seg['probe_note']='指纹工具不可用' if not tools else PAUSED
             if log:seg.update(probe_log=log,probe_count=len(log))
             if hits:seg['matches']=hits
@@ -609,6 +674,16 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
                 for p in nearby_starts(seg,hits,log):
                     yield p,True
         for j,(start,extra) in enumerate(probes(),1):
+            if health.limited:
+                seg['probe_note']=LIMITED
+                hit=_cached_hit(_cache_file(root['identity'],start))
+                if hit and start not in used:
+                    cached=dict(hit,at=start)
+                    hits.append(cached)
+                    used[start]=cached
+                    log.append(dict(at=start,status='命中',song=hit['song'],extra=extra,cached=True))
+                    seg['probe_count']+=1
+                continue
             if not health.ready(progress):
                 seg['probe_note']=PAUSED
                 break
@@ -622,6 +697,14 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
                 hit=health.lookup(root['source'],start,tools,progress,entry)
             except (ValueError,OSError,IndexError) as exc:
                 if '已停止' in str(exc):raise
+                if health.limited:
+                    seg['probe_note']=LIMITED
+                    entry['status']=LIMITED
+                    log.append(entry)
+                    note='网易云提示操作频繁，指纹请求将冷却 10 分钟。可用的其他识曲方式会继续。'
+                    issues.append(note)
+                    progress(note)
+                    continue
                 status=('指纹提取失败' if '提取' in str(exc) or '采样过短' in str(exc) else
                         '请求超时' if isinstance(exc,TimeoutError) else '指纹服务异常')
                 if getattr(exc,'code',None):

@@ -114,6 +114,10 @@ def _song(entry, depth=0):
             return dict(song=clean(title), artist=clean(" / ".join(s for s in names if isinstance(s,str))))
 
 
+class RateLimited(ValueError):
+    """A service-level refusal, even when the HTTP request succeeded."""
+
+
 def match(encoded):
     payload = urllib.parse.urlencode(dict(sessionId=str(uuid.uuid4()), algorithmCode="shazam_v2",
         duration="6", rawdata=encoded, times="2", decrypt="1")).encode()
@@ -121,6 +125,9 @@ def match(encoded):
         data=payload, headers={"Accept":"application/json", "User-Agent":"Songcut-Agent/0.9"})
     with urllib.request.urlopen(request, timeout=15) as response:
         doc = json.loads(response.read(1024*1024))
+    if isinstance(doc,dict) and (str(doc.get("code")) in ("405","429") or
+                                 any("操作频繁" in str(doc.get(k)) for k in ("msg","message"))):
+        raise RateLimited("网易云指纹识曲限流，请稍后再试。")
     if not isinstance(doc,dict) or doc.get("code",200) != 200 or not isinstance(doc.get("data"),dict):
         raise ValueError("网易云识曲服务不可用。")
     return _song(doc["data"].get("result"))

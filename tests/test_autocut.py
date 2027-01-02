@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+import time
 from unittest.mock import Mock, patch
 
 from songcut_agent.autocut import recording_loop, clip_loop
@@ -93,6 +94,46 @@ class AutoRecordingTests(unittest.TestCase):
             self.assertIn("自动合并",self.host.reply)
             polish.undo(self.host)
             self.assertEqual([s["start"] for s in self.root["candidates"]],[0,200000,400000])
+
+    def test_service_body_405_pauses_only_fingerprint_and_keeps_recovery(self):
+        r=self.auto.recognition
+        response=Mock()
+        response.read.return_value=b'{"code":405,"msg":"busy"}'
+        with patch.object(r.ncm.urllib.request,'urlopen') as send:
+            send.return_value.__enter__.return_value=response
+            with self.assertRaises(r.ncm.RateLimited):r.ncm.match('fixture')
+        def recover(root,targets,*args,**kwargs):
+            self.assertEqual(len(targets),2)
+            targets[1].update(song='核实曲目',recognition='高把握 · 已核实')
+        with patch.object(r,'fingerprint',side_effect=r.ncm.RateLimited()) as fp, \
+             patch.object(self.auto.song_evidence,'available',return_value=True), \
+             patch.object(self.auto.song_evidence,'recover',side_effect=recover) as fallback, \
+             patch.object(r.time,'sleep',side_effect=AssertionError('no retries')):
+            self.auto.AutoRun(self.host).start()
+        self.assertEqual(fp.call_count,1)
+        fallback.assert_called_once()
+        self.assertEqual(r.missed_numbers(self.root['candidates']),[1])
+        self.assertIn('限流',self.host.reply)
+        self.assertEqual(self.root['candidates'][2]['song'],'手工歌名')
+
+    def test_fingerprint_cache_and_persistent_cooldown(self):
+        r=self.auto.recognition
+        src=self.root['source']
+        hit=dict(song='作品',artist='甲')
+        with patch.object(r.c,'CACHE',Path(src).parent),patch.object(r,'_cooldown_until',0), \
+             patch.object(r,'_next_request',0),patch.object(r.time,'sleep') as wait, \
+             patch.object(r,'_lookup',side_effect=[hit,r.ncm.RateLimited(),None,hit]) as send:
+            self.assertEqual(r.fingerprint(src,0,None),hit)
+            with self.assertRaises(r.ncm.RateLimited):r.fingerprint(src,12000,None)
+            wait.assert_called_once()
+            r._cooldown_until=0
+            with self.assertRaises(r.ncm.RateLimited):r.fingerprint(src,24000,None)
+            self.assertEqual(r.fingerprint(src,0,None),hit)
+            self.assertEqual(send.call_count,2)
+            with patch.object(r.time,'time',return_value=time.time()+601):
+                self.assertIsNone(r.fingerprint(src,12000,None))
+                self.assertEqual(r.fingerprint(src,12000,None),hit)
+            self.assertEqual(send.call_count,4)
 
     def test_first_hits_then_retry_only_unresolved_and_preserve_manual(self):
         hits = []
