@@ -74,6 +74,7 @@ def prefer_singing(seg,points):
     return points
 
 
+COOLDOWN_SECONDS=60
 _gate=threading.Lock()
 _next_request=0.
 _cooldown_until=0.
@@ -105,7 +106,7 @@ def fingerprint(source,start,tools):
         now=time.time()
         try:
             resume=float(pause.read_text('ascii'))
-            if now<resume<=now+600:_cooldown_until=max(_cooldown_until,resume)
+            if now<resume<=now+COOLDOWN_SECONDS:_cooldown_until=max(_cooldown_until,resume)
         except (OSError,ValueError):pass
         if now<_cooldown_until:raise ncm.RateLimited('网易云指纹识曲冷却中')
         delay=_next_request-time.monotonic()
@@ -113,7 +114,7 @@ def fingerprint(source,start,tools):
         try:
             hit=_lookup(source,start,tools)
         except ncm.RateLimited:
-            _cooldown_until=time.time()+600
+            _cooldown_until=time.time()+COOLDOWN_SECONDS
             try:
                 folder.mkdir(parents=True,exist_ok=True)
                 pause.write_text(str(_cooldown_until),'ascii')
@@ -701,7 +702,7 @@ def resolve_titles(root,items,results,groups,cfg,progress,deep,tools,children,is
                     seg['probe_note']=LIMITED
                     entry['status']=LIMITED
                     log.append(entry)
-                    note='网易云提示操作频繁，指纹请求将冷却 10 分钟。可用的其他识曲方式会继续。'
+                    note='网易云提示操作频繁，指纹请求将冷却 1 分钟。可用的其他识曲方式会继续。'
                     issues.append(note)
                     progress(note)
                     continue

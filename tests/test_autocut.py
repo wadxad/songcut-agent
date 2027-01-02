@@ -130,7 +130,12 @@ class AutoRecordingTests(unittest.TestCase):
             with self.assertRaises(r.ncm.RateLimited):r.fingerprint(src,24000,None)
             self.assertEqual(r.fingerprint(src,0,None),hit)
             self.assertEqual(send.call_count,2)
-            with patch.object(r.time,'time',return_value=time.time()+601):
+            resume=r._cooldown_until
+            self.assertAlmostEqual(resume-time.time(),60,delta=1)
+            with patch.object(r.time,'time',return_value=resume-1):
+                with self.assertRaises(r.ncm.RateLimited):r.fingerprint(src,12000,None)
+            self.assertEqual(send.call_count,2)
+            with patch.object(r.time,'time',return_value=resume):
                 self.assertIsNone(r.fingerprint(src,12000,None))
                 self.assertEqual(r.fingerprint(src,12000,None),hit)
             self.assertEqual(send.call_count,4)
