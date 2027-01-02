@@ -114,15 +114,27 @@ QProgressBar {border:0;background:#d9e1f3;max-height:5px;}
 QProgressBar::chunk {background:#7051df;}
 """.replace("$CHEVRON",(Path(__file__).parent/"assets"/"down.svg").as_posix())
 
-def performer_icon(name):
-    """A stable color for each display name, independent of sorting and restarts."""
+BADGE_COLORS=(
+    ('晴蓝','#25394c','#a5d5fc'),('玫瑰粉','#462e3a','#f5b8d1'),
+    ('杏橙','#40312b','#ffc797'),('雾蓝紫','#303449','#bbbfff'),
+    ('青柠','#363e2c','#cfdd9d'),('薄荷绿','#203e3b','#8ee0cb'),
+    ('丁香紫','#3e314a','#dcc0ff'),('香槟金','#453a28','#f2ce90'))
+
+
+def initial_of(name):
+    ch=next((ch for ch in name if ch.isalnum()),'')
+    return ch.upper() if ch.isascii() else ch
+
+
+def preferred_color(name):
     from zlib import crc32
-    initial=next((ch for ch in name if ch.isalnum()),'')
+    return crc32(name.strip().casefold().encode())%len(BADGE_COLORS)
+
+
+def performer_icon(name,slot=None):
+    initial=initial_of(name)
     if not initial:return None
-    palette=(('#25394c','#a5d5fc'),('#462e3a','#f5b8d1'),('#40312b','#ffc797'),
-             ('#303449','#bbbfff'),('#363e2c','#cfdd9d'),('#203e3b','#8ee0cb'),
-             ('#3e314a','#dcc0ff'),('#453a28','#f2ce90'))
-    bg,fg=palette[crc32(name.strip().casefold().encode())%len(palette)]
+    _,bg,fg=BADGE_COLORS[preferred_color(name) if slot is None else slot]
     pix=QPixmap(96,96)
     pix.fill(Qt.transparent)
     q=QPainter(pix)
@@ -135,28 +147,9 @@ def performer_icon(name):
     font.setBold(True)
     q.setFont(font)
     q.setPen(QColor(fg))
-    q.drawText(pix.rect(),Qt.AlignCenter,initial.upper() if initial.isascii() else initial)
+    q.drawText(pix.rect(),Qt.AlignCenter,initial)
     q.end()
     pix.setDevicePixelRatio(3)
-    return QIcon(pix)
-
-
-def avatar(name,i):
-    pix=QPixmap(80,80)
-    pix.fill(Qt.transparent)
-    q=QPainter(pix)
-    q.setRenderHint(QPainter.Antialiasing)
-    q.setPen(Qt.NoPen)
-    q.setBrush(QColor(['#6451cc','#b44877','#206f82','#9f501e','#216d55'][i%5]))
-    q.drawEllipse(0,0,80,80)
-    font=QFont('Microsoft YaHei UI')
-    font.setPixelSize(43)
-    font.setBold(True)
-    q.setFont(font)
-    q.setPen(QColor('white'))
-    q.drawText(pix.rect(),Qt.AlignCenter,name[:1])
-    q.end()
-    pix.setDevicePixelRatio(2)
     return QIcon(pix)
 
 

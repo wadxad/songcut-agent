@@ -200,7 +200,8 @@ class Library:
             h.tasks[:0]=new
             h.nodes.update({t['id']:t for t in new})
             if h.t is None:
-                h.select_project(new[0]['id'])
+                from .projects import ordered
+                h.select_project(ordered(new)[0]['id'])
                 h.chat.refresh()
             else:
                 h.chat.projects()

@@ -4,6 +4,10 @@
 
 **Windows x64 · 内置 Python · Apache-2.0**　[下载安装包](https://github.com/wadxad/songcut-agent/releases/latest) · [安装与升级](docs/windows.md) · [桌面图文指南](docs/desktop.md) · [更新记录](CHANGELOG.md)
 
+## v2.4.2 · 录播时间排序与自动配色
+
+左侧父录播按录制时间倒序显示。新主播自动分配首字颜色。可在「••• → 主播首字颜色」手动换色或重新自动配色。
+
 ## v2.4.1 · 按主播辨认录播
 
 左侧用彩色首字区分主播，并从录播文件名显示日期和时间。可搜索主播名、日期或完整文件名。未绑定的主播提示仅供辨认，不会写入投稿资料。

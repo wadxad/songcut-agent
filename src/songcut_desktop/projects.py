@@ -2,6 +2,7 @@
 import re
 import sqlite3
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QSignalBlocker
@@ -12,21 +13,46 @@ from PySide6.QtWidgets import (
 
 from . import agent, core as c, project_progress as trail
 from .next_steps import PHASES
-from .design import performer_icon, ProjectItem, ProjectTree, ask, button, row, symbol
+from .design import BADGE_COLORS, performer_icon, ProjectItem, ProjectTree, ask, button, row, symbol
 
 KEY = Qt.UserRole
 KINDS = {'recording': '录播', 'clip': '单曲', 'product': '成品'}
 
 
-def recording_label(t):
-    """Read only the recorder's explicit room, local timestamp and folder label."""
-    source=Path(t.get('source',''))
-    match=re.match(r'^录制-(\d+)-(\d{8}-\d{6})(?:-|$)',source.stem)
-    room=match[1] if match else ''
-    when=''
+@lru_cache(maxsize=2048)
+def filename_time(stem):
+    recorder=re.match(r'^录制-(\d+)-(\d{8}-\d{6})(?:-(\d{3}))?(?:-|$)',stem)
+    if recorder:
+        try:
+            at=datetime.strptime(recorder[2],'%Y%m%d-%H%M%S')
+            return recorder[1],at.replace(microsecond=int(recorder[3] or 0)*1000)
+        except ValueError:return '',None
+    # Also accept common recorder/date export names such as 2026-12-31 16-30-20.
+    match=re.search(r'(?<!\d)(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})[ T_-]'
+                    r'(\d{2})[-_.]?(\d{2})(?:[-_.]?(\d{2}))?(?!\d)',stem)
     if match:
-        try:when=datetime.strptime(match[2],'%Y%m%d-%H%M%S').strftime('%m/%d %H:%M')
+        try:return '',datetime(*(int(v or 0) for v in match.groups()))
         except ValueError:pass
+    return '',None
+
+
+def recording_time(t):
+    """Prefer the recorder's local wall clock, including sub-second file splits."""
+    source=Path(t.get('source',''))
+    room,at=filename_time(source.stem)
+    if at:return room,at
+    # Use the import snapshot, avoiding disk or disconnected network drives on repaint.
+    stamp=t.get('identity')
+    if isinstance(stamp,(tuple,list)) and len(stamp)==3 and isinstance(stamp[2],int) and stamp[2]>0:
+        try:return '',datetime.fromtimestamp(stamp[2]/1e9)
+        except (OverflowError,ValueError,OSError):pass
+    return '',None
+
+
+def recording_label(t):
+    source=Path(t.get('source',''))
+    room,at=recording_time(t)
+    when=at.strftime('%m/%d %H:%M') if at else ''
     folder=re.fullmatch(r'(\d+)\s*-\s*(.+)',source.parent.name)
     if room and folder and folder[1]==room:
         return room,when,folder[2].strip()
@@ -45,8 +71,15 @@ def room_names(tasks):
 
 
 def ordered(tasks):
-    return sorted(tasks, key=lambda t: (not t.get('pinned', False),
-                                        t.get('suggested', t)['start'] if t['parent_id'] else -1))
+    # Preserve independent products' positions, pin groups and child clip order.
+    items=sorted(tasks,key=lambda t:(not t.get('pinned',False),
+                                    t.get('suggested',t)['start'] if t['parent_id'] else -1))
+    for pinned in (True,False):
+        slots=[i for i,t in enumerate(items) if t['kind']=='recording' and bool(t.get('pinned'))==pinned]
+        recordings=sorted((items[i] for i in slots),key=lambda t:recording_time(t)[1] or datetime.min,
+                          reverse=True)
+        for i,t in zip(slots,recordings):items[i]=t
+    return items
 
 
 def recycle_dialog(host, removed):
@@ -227,6 +260,7 @@ class ProjectsMixin:
                 source=Path(t['source'])
                 summary+='  ·  '+source.name
                 tip=source.name+'\n'+str(source.parent)+'\n'+tip
+                if when and not filename_time(source.stem)[1]:tip+='\n时间取自导入时的文件修改日期'
                 if hint:tip+='\n'+hint
                 if item.childCount():tip+='\n'+entry.stage
             item.setData(0,KEY+3,summary)
@@ -234,7 +268,9 @@ class ProjectsMixin:
             if not self.managing:
                 item.setData(0,KEY+1,(item.text(0),detail,'' if detail==status else status))
                 item.setData(0,KEY+2,[entry.state(i) for i in range(5)])
-            icon=performer_icon(label) if label and not item.parent() else None
+            owner=t['artist'] or self.profile_aliases.get(label.casefold(),label)
+            icon=self.host.badges.icon(owner,label) if label and not item.parent() else None
+            item.setData(0,KEY+6,owner if icon else '')
             item.setData(0,KEY+4,when)
             item.setData(0,KEY+5,label if icon else '')
             item.setIcon(0,icon or symbol('record' if t['kind']=='recording' else 'song','#d3bc97'))
@@ -243,6 +279,8 @@ class ProjectsMixin:
         h = self.host
         tree = self.tree
         self.room_labels=room_names(h.tasks)
+        self.profile_aliases={v['name'].strip().casefold():k for k,v in h.cfg.get('profiles',{}).items()
+                              if v.get('name')}
         expanded = {k for k,v in self.items.items() if v.isExpanded()}
         checked = set(self.checked()) if self.managing else set()
         with QSignalBlocker(tree):
@@ -403,6 +441,17 @@ class ProjectsMixin:
         t = h.nodes[key]
         menu = QMenu(self)
         pin = menu.addAction('取消置顶' if t.get('pinned') else '置顶')
+        choices={}
+        name=item.data(0,KEY+5)
+        owner=item.data(0,KEY+6)
+        if owner and name:
+            colors=menu.addMenu('主播首字颜色')
+            selected=h.badges.color(owner,name)
+            for i,(title,_,_) in enumerate(BADGE_COLORS):
+                choice=colors.addAction(performer_icon(name,i),title+('  ✓' if i==selected else ''))
+                choices[choice]=i
+            colors.addSeparator()
+            choices[colors.addAction('重新自动配色')]=-1
         rename = menu.addAction('重命名项目\tF2')
         folder = menu.addAction('打开目录')
         duplicate = menu.addAction('复制为新版本') if t['kind']!='recording' else None
@@ -415,6 +464,9 @@ class ProjectsMixin:
         if result==pin:
             t['pinned'] = not t.get('pinned')
             h.persist()
+            self.projects()
+        elif result in choices:
+            h.badges.color(owner,name,choose=choices[result])
             self.projects()
         elif result==rename:
             self.submit('重命名项目')

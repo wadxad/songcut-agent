@@ -82,6 +82,7 @@ class ToolHost(QMainWindow,Production):
         super().__init__()
         self.store=store
         self.cfg,self.tasks=store.load()
+        self.badges=performers.BadgeColors(store.conn)
         self.busy=self.loading=False
         self.t=None
         self.worker=None
@@ -124,7 +125,14 @@ class ToolHost(QMainWindow,Production):
         self.poller.timeout.connect(self.poll)
         self.poller.start(5500)
         self.cursor=0
-        self.refresh_list(0)
+        # Keep unfinished work in focus. Finished clips should not open the tree
+        # scrolled past all newer recordings just because they were saved last.
+        initial=0
+        if self.tasks and (self.tasks[0]['kind']=='recording' or self.tasks[0]['state']=='已登记发布'):
+            from .projects import ordered
+            first=next((v for v in ordered(self.tasks) if not v['parent_id']),None)
+            if first and first['kind']=='recording':initial=self.tasks.index(first)
+        self.refresh_list(initial)
 
     def field(self,name,obj):
         self.fields[name]=obj
@@ -505,9 +513,9 @@ class ToolHost(QMainWindow,Production):
             selector=self.artist
             selector.clear()
             selector.addItem('选择演唱者','')
-            for i,key in enumerate(self.performers):
+            for key in self.performers:
                 name=performers.profile(self.cfg,key)['name']
-                selector.addItem(avatar(name,i),name,key)
+                selector.addItem(self.badges.icon(key,name) or QIcon(),name,key)
             selector.addItem(self.add_performer_label,None)
             if self.t:selector.setCurrentIndex(max(0,selector.findData(self.t['artist'])))
         finally:self.loading=prior

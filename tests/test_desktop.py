@@ -95,6 +95,66 @@ class DesktopTests(unittest.TestCase):
         w.conversation()
         return w,t
 
+    def test_sidebar_recording_clock_sort_with_pins_products_and_clips(self):
+        from songcut_desktop import projects
+        def make(name,**attrs):
+            return self.core.task(kind='recording',source=name+'.flv',**attrs)
+        old=make('录制-123-20261231-235959-700-夜晚',identity=['copy',9,2200000000000000000])
+        late=make('录制-123-20270101-000001-015-新年')
+        early=make('录制-123-20270101-000001-009-第一段')
+        live=make('歌回 2027-01-01 00-00-02')
+        pinned=make('录制-123-20250101-090001-123-置顶',pinned=True)
+        missing=make('无日期')
+        fallback=make('录制-123-20261332-030000-000-损坏',identity=['stored',50,1600000000000000000])
+        product=self.core.task(kind='product')
+        a=self.core.task(kind='clip',parent_id=old['id'],start=5000)
+        b=self.core.task(kind='clip',parent_id=old['id'],start=1000)
+        inputs=[missing,a,product,old,early,fallback,late,b,live,pinned]
+        result=projects.ordered(inputs)
+        self.assertEqual(result,[pinned,live,product,late,early,old,fallback,missing,b,a])
+        self.assertIs(inputs[0],missing)
+        self.assertEqual(projects.recording_label(live)[1],'01/01 00:00')
+        self.assertEqual(projects.recording_time(late)[1].microsecond,15000)
+        self.assertEqual(projects.recording_time(fallback)[1].year,2020)
+
+    def test_sidebar_saved_palette_distribution_and_rename(self):
+        from songcut_desktop import performers,design
+        w=self.window()
+        colors=w.badges
+        n=len(design.BADGE_COLORS)
+        names=['新主播'+str(i) for i in range(n)]
+        slots=[colors.color(k,k) for k in names]
+        self.assertEqual(len(set(slots)),n)
+        for i in range(n):colors.color('其他'+str(i),'其他'+str(i))
+        self.assertEqual(colors.color('fresh','晴空',choose=4),4)
+        self.assertNotEqual(colors.color('fresh2','晴天'),4)
+        self.assertEqual(colors.color('fresh','晨间'),4)
+        self.assertEqual(performers.BadgeColors(w.store.conn).color('fresh','晨间'),4)
+        self.assertEqual([colors.color(k,k) for k in reversed(names)],slots[::-1])
+        self.assertIsNone(colors.color('',''))
+        self.assertIn(colors.color('fresh','晨间',choose=-1),range(n))
+
+    def test_sidebar_palette_menu_follows_same_performer_not_room(self):
+        from songcut_desktop import projects,design
+        w=self.window()
+        roots=[self.core.task(kind='recording',source=f'123-清风/录制-123-2026122{i}-120000-999-午间.flv') for i in (1,2)]
+        for t in roots:w.new(t)
+        w.conversation()
+        old=w.badges.color('清风','清风')
+        pick=(old+2)%len(design.BADGE_COLORS)
+        class Menu(projects.QMenu):
+            def exec(self,pos):
+                submenu=next(a.menu() for a in self.actions() if a.text()=='主播首字颜色')
+                return submenu.actions()[pick]
+        with patch.object(projects,'QMenu',Menu):
+            w.chat.project_menu(roots[0]['id'])
+        self.assertEqual(w.badges.color('清风','清风'),pick)
+        for t in roots:
+            self.assertEqual(w.chat.items[t['id']].icon(0).pixmap(26,26).toImage(),
+                             design.performer_icon('清风',pick).pixmap(26,26).toImage())
+            self.assertFalse(t['artist'])
+        self.assertEqual(w.chat.tree.topLevelItem(0).data(0,projects.KEY),roots[1]['id'])
+
     def test_sidebar_room_label_is_visual_only_and_searchable(self):
         from songcut_desktop import projects
         from PySide6.QtCore import Qt

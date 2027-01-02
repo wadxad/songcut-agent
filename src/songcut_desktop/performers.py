@@ -76,6 +76,44 @@ def new_profile(name):
     return dict(profile({},name.strip()),mention=handle,default_tags=tags)
 
 
+class BadgeColors:
+    """Local navigator preferences, separate from posting profiles and project data."""
+    def __init__(self,conn):
+        self.conn=conn
+        with conn:
+            conn.execute('create table if not exists performer_colors '
+                         '(owner text primary key, initial text not null, slot integer not null)')
+        self.saved={key:(initial,slot) for key,initial,slot in
+                    conn.execute('select owner,initial,slot from performer_colors')
+                    if slot in range(len(BADGE_COLORS))}
+
+    def color(self,key,name,*,choose=None):
+        owner=key.strip().casefold()
+        initial=initial_of(name)
+        previous=self.saved.get(owner)
+        if not initial or not owner:return None
+        if choose is None and previous:
+            slot=previous[1]
+        elif choose in range(len(BADGE_COLORS)):
+            slot=choose
+        else:
+            from collections import Counter
+            others=[v for k,v in self.saved.items() if k!=owner]
+            used=Counter(s for _,s in others)
+            similar=Counter(s for ch,s in others if ch==initial)
+            preferred=preferred_color(name)
+            slot=min(range(len(BADGE_COLORS)),key=lambda i:
+                     (similar[i],used[i],(i-preferred)%len(BADGE_COLORS)))
+        if previous!=(initial,slot):
+            with self.conn:
+                self.conn.execute('insert or replace into performer_colors values (?,?,?)',(owner,initial,slot))
+            self.saved[owner]=(initial,slot)
+        return slot
+
+    def icon(self,key,name):
+        return performer_icon(name,self.color(key,name))
+
+
 def profile(cfg,key):
     values=dict(name=key,mode=c.default_mode(key),policy=c.policies(key)[0],agent_art=False,agent_ref='',
                 matte=stage.profile({'artist':key}),pictures=str(art.ART_DIR.get(key,'')),
@@ -433,9 +471,9 @@ class Manager(QDialog):
         self.list.currentItemChanged.connect(self.changed)
         current=studio.t['artist'] if studio.t else ''
         self.list.blockSignals(True)
-        for i,key in enumerate(studio.performers):
+        for key in studio.performers:
             name=profile(studio.cfg,key)['name']
-            item=QListWidgetItem(avatar(name,i),name)
+            item=QListWidgetItem(studio.badges.icon(key,name) or QIcon(),name)
             item.setData(Qt.UserRole,key)
             item.setToolTip(name)
             self.list.addItem(item)
