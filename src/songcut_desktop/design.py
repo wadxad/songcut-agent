@@ -114,6 +114,33 @@ QProgressBar {border:0;background:#d9e1f3;max-height:5px;}
 QProgressBar::chunk {background:#7051df;}
 """.replace("$CHEVRON",(Path(__file__).parent/"assets"/"down.svg").as_posix())
 
+def performer_icon(name):
+    """A stable color for each display name, independent of sorting and restarts."""
+    from zlib import crc32
+    initial=next((ch for ch in name if ch.isalnum()),'')
+    if not initial:return None
+    palette=(('#25394c','#a5d5fc'),('#462e3a','#f5b8d1'),('#40312b','#ffc797'),
+             ('#303449','#bbbfff'),('#363e2c','#cfdd9d'),('#203e3b','#8ee0cb'),
+             ('#3e314a','#dcc0ff'),('#453a28','#f2ce90'))
+    bg,fg=palette[crc32(name.strip().casefold().encode())%len(palette)]
+    pix=QPixmap(96,96)
+    pix.fill(Qt.transparent)
+    q=QPainter(pix)
+    q.setRenderHint(QPainter.Antialiasing)
+    q.setPen(Qt.NoPen)
+    q.setBrush(QColor(bg))
+    q.drawRoundedRect(pix.rect(),29,29)
+    font=QFont('Microsoft YaHei UI')
+    font.setPixelSize(55 if not initial.isascii() else 59)
+    font.setBold(True)
+    q.setFont(font)
+    q.setPen(QColor(fg))
+    q.drawText(pix.rect(),Qt.AlignCenter,initial.upper() if initial.isascii() else initial)
+    q.end()
+    pix.setDevicePixelRatio(3)
+    return QIcon(pix)
+
+
 def avatar(name,i):
     pix=QPixmap(80,80)
     pix.fill(Qt.transparent)
@@ -294,9 +321,13 @@ class ProjectItem(QStyledItemDelegate):
         title,detail,status=info
         tree=self.parent()
         current=tree.currentIndex()
+        when=index.data(Qt.UserRole+4)
+        badge=index.data(Qt.UserRole+5)
         if current.parent()==index and not tree.isExpanded(index):
             child=current.data(Qt.UserRole+1)
-            if child:detail='当前 · '+child[0].split('·',1)[-1].strip()
+            if child:
+                detail='当前 · '+child[0].split('·',1)[-1].strip()
+                when=''
         p.save()
         p.setRenderHint(QPainter.Antialiasing)
         r=option.rect.adjusted(0,2,-1,-2)
@@ -310,27 +341,49 @@ class ProjectItem(QStyledItemDelegate):
                 p.setBrush(QColor('#dec090'))
                 p.drawRoundedRect(r.x()+1,r.y()+10,3,r.height()-20,1.5,1.5)
         icon=index.data(Qt.DecorationRole)
-        if icon:icon.paint(p,QRect(r.x()+8,r.y()+9,16,16))
+        compact=bool(when and r.width()<156)
+        inset=30
+        if badge:
+            size=23 if compact else 27
+            icon.paint(p,QRect(r.x()+7,r.y()+(3 if compact else 11),size,size))
+            inset=size+14
+        elif icon:
+            icon.paint(p,QRect(r.x()+8,r.y()+9,16,16))
         font=QFont('Microsoft YaHei UI')
         font.setPixelSize(14)
         font.setBold(active)
         p.setFont(font)
         p.setPen(QColor('#ffffff' if active else '#e0e0e2'))
-        text_rect=r.adjusted(30,5,-7,-26)
-        p.drawText(text_rect,Qt.AlignVCenter,p.fontMetrics().elidedText(title,Qt.ElideRight,text_rect.width()))
+        text_rect=r.adjusted(inset,4,-5,-26)
+        visible=p.fontMetrics().elidedText(title,Qt.ElideRight,text_rect.width())
+        if when and visible!=title:
+            # Let the actual stream title distinguish recordings on narrow rails.
+            head,sep,tail=title.partition('】')
+            if sep and tail.strip() and head.startswith(('【','★ 【')) and len(visible)<=len(head)+4:
+                visible=p.fontMetrics().elidedText(('★ ' if title.startswith('★ ') else '')+
+                                                   tail.strip(),Qt.ElideRight,text_rect.width())
+        p.drawText(text_rect,Qt.AlignVCenter,visible)
         font.setBold(False)
         font.setPixelSize(12)
         p.setFont(font)
         metrics=p.fontMetrics()
-        subtitle=r.adjusted(30,24,-8,-7)
+        subtitle=r.adjusted(7 if compact else inset,26 if compact else 24,-6,-7)
         states=index.data(Qt.UserRole+2)
         if states:
             colors={'done':'#72b4a3','now':'#e8bf82','skip':'#34363b','later':'#41454c'}
             width=(subtitle.width()-12)/5
             for i,state in enumerate(states):
                 p.fillRect(subtitle.x()+round(i*(width+3)),r.bottom()-4,max(1,int(width)),2,QColor(colors[state]))
+        if when and status and metrics.horizontalAdvance(detail+'  '+status)>subtitle.width():
+            status='已登记' if status.startswith('已登记 ') else status.replace('已建 ','已建').replace(' 首','首')
+            if metrics.horizontalAdvance(detail+'  '+status)>subtitle.width():
+                font.setPixelSize(11)
+                p.setFont(font)
+                metrics=p.fontMetrics()
+            if status.startswith('已建') and metrics.horizontalAdvance(detail+'  '+status)>subtitle.width():
+                status='已建'
         if status:
-            color='#72dbc6' if status in ('已预检','已登记发布') else '#ffce97' if status=='待预检' else '#cbb797'
+            color='#72dbc6' if status=='已预检' or status.startswith('已登记') else '#ffce97' if status=='待预检' else '#cbb797'
             p.setPen(QColor(color))
             p.drawText(subtitle,Qt.AlignRight|Qt.AlignVCenter,metrics.elidedText(status,Qt.ElideRight,subtitle.width()))
             subtitle.adjust(0,0,-metrics.horizontalAdvance(status)-6,0)

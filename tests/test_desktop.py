@@ -95,6 +95,52 @@ class DesktopTests(unittest.TestCase):
         w.conversation()
         return w,t
 
+    def test_sidebar_room_label_is_visual_only_and_searchable(self):
+        from songcut_desktop import projects
+        from PySide6.QtCore import Qt
+        w=self.window()
+        name='录制-100001-20261227-090709-012-【歌杂】示例标题.flv'
+        root=self.core.task(kind='recording',source='100001-晨光/'+name,project_name='重命名')
+        loose=self.core.task(kind='recording',source='input/'+name)
+        child=self.core.task(kind='clip',parent_id=root['id'],artist='晨光',song='单曲',start=4000,end=56000)
+        for t in (root,loose,child):w.new(t)
+        w.select_project(root['id'])
+        w.conversation()
+        chat=w.chat
+        for t in (root,loose):
+            item=chat.items[t['id']]
+            self.assertEqual(item.data(0,Qt.UserRole+5),'晨光')
+            self.assertEqual(item.data(0,Qt.UserRole+4),'12/27 09:07')
+            self.assertIn('未绑定',item.toolTip(0))
+            self.assertEqual(item.toolTip(0).splitlines()[0],name)
+            self.assertFalse(t['artist'])
+        self.assertIn('同房间提示',chat.items[loose['id']].toolTip(0))
+        self.assertFalse(chat.items[child['id']].data(0,Qt.UserRole+5))
+        for query in ('晨光','12/27','09:07','重命名','20261227'):
+            chat.search.setText(query)
+            self.assertFalse(chat.items[root['id']].isHidden(),query)
+        chat.search.clear()
+        root.update(artist='主播标识',artist_label='✨晚霞')
+        chat.projects()
+        item=chat.items[root['id']]
+        self.assertEqual(item.data(0,Qt.UserRole+5),'✨晚霞')
+        self.assertNotIn('未绑定',item.toolTip(0))
+        self.assertEqual(child['artist'],'晨光')
+        self.assertEqual(projects.recording_label(dict(source='200002-其他/'+name))[2],'')
+
+    def test_sidebar_conflicting_rooms_and_unknown_performers(self):
+        from songcut_desktop import projects,design
+        name='录制-123-20261227-091015-000-歌会.flv'
+        rows=[dict(kind='recording',source=x+'/'+name,artist='') for x in ('123-示例','123-其他')]
+        self.assertEqual(projects.room_names(rows),{})
+        self.assertEqual(projects.recording_label(dict(source='input/demo.flv')),('','',''))
+        self.assertFalse(projects.recording_label(dict(source='录制-123-20260231-091015-000-歌会.flv'))[1])
+        self.assertIsNone(design.performer_icon('— 🎵'))
+        def image(s):return design.performer_icon(s).pixmap(26,26).toImage()
+        self.assertEqual(image('晨光'),image('晨光'))
+        self.assertNotEqual(image('晨光'),image('晚霞'))
+        self.assertNotEqual(image('✨晚霞'),image('✨晨光'))
+
     def test_recording_folders_watch_and_preserve_current(self):
         from songcut_desktop import recording_folders as rf,agent
         import shutil

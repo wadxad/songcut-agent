@@ -1,5 +1,7 @@
 """Agent project navigation and local, reversible project management."""
+import re
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QSignalBlocker
@@ -10,10 +12,36 @@ from PySide6.QtWidgets import (
 
 from . import agent, core as c, project_progress as trail
 from .next_steps import PHASES
-from .design import ProjectItem, ProjectTree, ask, button, row, symbol
+from .design import performer_icon, ProjectItem, ProjectTree, ask, button, row, symbol
 
 KEY = Qt.UserRole
 KINDS = {'recording': '录播', 'clip': '单曲', 'product': '成品'}
+
+
+def recording_label(t):
+    """Read only the recorder's explicit room, local timestamp and folder label."""
+    source=Path(t.get('source',''))
+    match=re.match(r'^录制-(\d+)-(\d{8}-\d{6})(?:-|$)',source.stem)
+    room=match[1] if match else ''
+    when=''
+    if match:
+        try:when=datetime.strptime(match[2],'%Y%m%d-%H%M%S').strftime('%m/%d %H:%M')
+        except ValueError:pass
+    folder=re.fullmatch(r'(\d+)\s*-\s*(.+)',source.parent.name)
+    if room and folder and folder[1]==room:
+        return room,when,folder[2].strip()
+    return room,when,''
+
+
+def room_names(tasks):
+    # Never infer credit from another clip, a title, or a conflicting room.
+    names={}
+    for t in tasks:
+        if t['kind']!='recording':continue
+        room,_,folder=recording_label(t)
+        label=c.byline(t).strip() or folder
+        if room and label:names.setdefault(room,set()).add(label)
+    return {room:next(iter(group)) for room,group in names.items() if len(group)==1}
 
 
 def ordered(tasks):
@@ -173,7 +201,16 @@ class ProjectsMixin:
             return
         name = agent.project_name(t)
         info = [name,KINDS[t['kind']],c.byline(t),t['state']]
-        detail = c.byline(t) or KINDS[t['kind']]
+        label=c.byline(t).strip()
+        detail=label or KINDS[t['kind']]
+        when=hint=''
+        if t['kind']=='recording':
+            room,when,folder=recording_label(t)
+            if not label:
+                label=folder or self.room_labels.get(room,'')
+                if label:hint=('目录提示' if folder else '同房间提示')+' · '+label+'（未绑定）'
+            detail=when or label or '录播'
+            info.extend([label,when])
         if entry is None:
             entry=(trail.recording(t,trail.children(t,self.host.tasks,self.host.cfg)) if t['kind']=='recording'
                    else trail.song(t,self.host.cfg))
@@ -190,17 +227,22 @@ class ProjectsMixin:
                 source=Path(t['source'])
                 summary+='  ·  '+source.name
                 tip=source.name+'\n'+str(source.parent)+'\n'+tip
+                if hint:tip+='\n'+hint
                 if item.childCount():tip+='\n'+entry.stage
             item.setData(0,KEY+3,summary)
             item.setToolTip(0,tip)
             if not self.managing:
                 item.setData(0,KEY+1,(item.text(0),detail,'' if detail==status else status))
                 item.setData(0,KEY+2,[entry.state(i) for i in range(5)])
-            item.setIcon(0,symbol('record' if t['kind']=='recording' else 'song','#d3bc97'))
+            icon=performer_icon(label) if label and not item.parent() else None
+            item.setData(0,KEY+4,when)
+            item.setData(0,KEY+5,label if icon else '')
+            item.setIcon(0,icon or symbol('record' if t['kind']=='recording' else 'song','#d3bc97'))
 
     def projects(self):
         h = self.host
         tree = self.tree
+        self.room_labels=room_names(h.tasks)
         expanded = {k for k,v in self.items.items() if v.isExpanded()}
         checked = set(self.checked()) if self.managing else set()
         with QSignalBlocker(tree):
