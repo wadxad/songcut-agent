@@ -1,4 +1,5 @@
 """Agent project navigation and local, reversible project management."""
+import os
 import re
 import sqlite3
 from datetime import datetime
@@ -68,6 +69,30 @@ def room_names(tasks):
         label=c.byline(t).strip() or folder
         if room and label:names.setdefault(room,set()).add(label)
     return {room:next(iter(group)) for room,group in names.items() if len(group)==1}
+
+
+def recording_key(stamp):
+    if not stamp or len(stamp)!=3 or not stamp[0]:
+        return None
+    return os.path.normcase(os.path.normpath(stamp[0])),stamp[1],stamp[2]
+
+
+def recording_groups(tasks):
+    # Use resolved paths saved at import. Never stat offline drives while painting.
+    groups={}
+    parents={t.get('parent_id') for t in tasks}
+    for t in tasks:
+        if t.get('kind')=='recording':
+            key=recording_key(t.get('identity'))
+            if key:
+                groups.setdefault(key,[]).append(t)
+    def rank(t):
+        return (t['id'] in parents,len(t.get('candidates') or []),bool(t.get('transcript')),
+                bool(t.get('pinned')),bool(t.get('artist')),bool(t.get('project_name')))
+    for group in groups.values():
+        if len(group)>1:
+            group.sort(key=rank,reverse=True)
+    return groups
 
 
 def ordered(tasks):
@@ -261,6 +286,11 @@ class ProjectsMixin:
                 summary+='  ·  '+source.name
                 tip=source.name+'\n'+str(source.parent)+'\n'+tip
                 if when and not filename_time(source.stem)[1]:tip+='\n时间取自导入时的文件修改日期'
+                if t['id'] in self.same_source:
+                    tip+='\n同一录播有多个项目，点「管理」查看全部'
+                    summary+='  ·  重复录播'
+                    if self.managing:
+                        item.setText(0,'[同源] '+item.text(0))
                 if hint:tip+='\n'+hint
                 if item.childCount():tip+='\n'+entry.stage
             item.setData(0,KEY+3,summary)
@@ -278,6 +308,22 @@ class ProjectsMixin:
     def projects(self):
         h = self.host
         tree = self.tree
+        self.same_source=set()
+        self.folded_sources=set()
+        parents={t.get('parent_id') for t in h.tasks}
+        for group in recording_groups(h.tasks).values():
+            if len(group)<2:continue
+            self.same_source.update(t['id'] for t in group)
+            # Keep every working branch accessible. Only fold unused imports.
+            primary=group[0]
+            if (any(t is h.t for t in group) and primary['id'] not in parents and
+                    not any(primary.get(k) for k in ('pinned','candidates','transcript','project_name','notes','job','artist'))):
+                primary=h.t
+            for t in group:
+                if (t['id'] not in parents and t is not primary and t is not h.t and
+                        not any(t.get(k) for k in ('pinned','candidates','transcript','project_name','notes','job'))
+                        and t.get('artist') in ('',group[0].get('artist'))):
+                    self.folded_sources.add(t['id'])
         self.room_labels=room_names(h.tasks)
         self.profile_aliases={v['name'].strip().casefold():k for k,v in h.cfg.get('profiles',{}).items()
                               if v.get('name')}
@@ -335,6 +381,9 @@ class ProjectsMixin:
         with QSignalBlocker(self.tree):
             for i in range(self.tree.topLevelItemCount()):
                 parent = self.tree.topLevelItem(i)
+                if not self.managing and parent.data(0,KEY) in self.folded_sources:
+                    parent.setHidden(True)
+                    continue
                 match = word in (parent.data(0,KEY+3) or '').casefold()
                 if match:
                     self.matches.add(parent.data(0,KEY))

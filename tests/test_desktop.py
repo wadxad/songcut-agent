@@ -95,6 +95,41 @@ class DesktopTests(unittest.TestCase):
         w.conversation()
         return w,t
 
+    def test_sidebar_duplicate_source_preserves_work_and_management(self):
+        w=self.window()
+        def root(path='A.flv',mtime=2):
+            return self.core.task(kind='recording',source=path,identity=[path,1,mtime])
+        a,b,other,changed=root(),root('a.flv'),root('sub/A.flv'),root(mtime=3)
+        child=self.core.task(kind='clip',parent_id=a['id'],song='单曲')
+        for t in (a,b,other,changed,child):w.new(t)
+        w.conversation()
+        chat=w.chat
+        self.assertTrue(chat.items[b['id']].isHidden())
+        self.assertEqual(chat.matches,{t['id'] for t in (a,child,other,changed)})
+        chat.toggle_manage()
+        self.assertFalse(chat.items[b['id']].isHidden())
+        self.assertIn('同源',chat.items[b['id']].text(0))
+        chat.toggle_manage()
+        b['notes']='独立版本'
+        chat.projects()
+        self.assertEqual(len(chat.matches),5)
+
+    def test_sidebar_manual_reimport_opens_existing_recording(self):
+        from songcut_desktop import studio
+        w=self.window()
+        with tempfile.TemporaryDirectory() as folder:
+            p=Path(folder)/'test.flv'
+            p.write_bytes(b'x')
+            t=self.core.task(kind='recording',source=str(p),identity=self.core.stamp(p))
+            w.new(t)
+            w.new(self.core.task(kind='recording',source='other.flv'))
+            w.conversation()
+            with patch.object(studio.QFileDialog,'getOpenFileName',return_value=(str(p),'')),patch.object(self.core,'probe') as probe:
+                w.add_source()
+            probe.assert_not_called()
+            self.assertEqual(w.t['id'],t['id'])
+            self.assertEqual(len(w.tasks),2)
+
     def test_sidebar_recording_clock_sort_with_pins_products_and_clips(self):
         from songcut_desktop import projects
         def make(name,**attrs):

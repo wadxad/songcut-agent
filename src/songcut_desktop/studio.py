@@ -783,10 +783,26 @@ class ToolHost(QMainWindow,Production):
     def add_source(self):
         f=QFileDialog.getOpenFileName(self,'导入录播','','视频 (*.mkv *.mp4 *.flv *.ts *.mov *.avi *.webm *.m4v)')[0]
         if not f:return
+        from .projects import recording_groups,recording_key
+        try:stamp=c.stamp(f)
+        except (OSError,ValueError,RuntimeError) as exc:return self.warn(str(exc))
+        def reuse():
+            existing=recording_groups(self.tasks).get(recording_key(stamp))
+            if not existing:return False
+            if self.chat:self.chat.search.clear()
+            self.select_project(existing[0]['id'])
+            self.reply='这条录播已经导入，已打开已有项目。'
+            return True
+        if reuse():return
+        def probe(_):
+            meta=c.probe(f)
+            if c.stamp(f)!=stamp:raise ValueError('文件正在变化，请等待录制完成后再导入。')
+            return meta
         def loaded(meta):
+            if reuse():return
             artist=performers.identify(self.cfg,self.performers,f,meta.pop('performer',''))
-            self.new(c.task(kind='recording',source=f,identity=c.stamp(f),artist=artist,end=meta['duration'],**meta))
-        self.run('正在读取时长与音轨…',lambda _:c.probe(f),loaded)
+            self.new(c.task(kind='recording',source=f,identity=stamp,artist=artist,end=meta['duration'],**meta))
+        self.run('正在读取时长与音轨…',probe,loaded)
 
     def add_product(self):
         f=QFileDialog.getExistingDirectory(self,'选择本次歌曲版本目录')
